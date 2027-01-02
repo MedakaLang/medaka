@@ -89,6 +89,7 @@ types.tc_diag_text
 types.tc_drive
 types.tc_effects
 types.tc_env
+types.tc_expr_shape
 types.tc_goal_preds
 types.tc_goals
 types.tc_grant_state

@@ -25,9 +25,9 @@ impl Conf C where
 wide : C -> <FileRead "cfg/*"> String
 wide c = rd (joined c)
 
--- What a method's type cannot say in the alias's place is refused, as it is
--- in a function where the function refuses it: a name of another label, and
--- an exact argument of a pattern parameter.
+-- An argument the alias's parameter does not take is refused, as it is in a
+-- function's type: a name of another label, and an exact argument of a pattern
+-- parameter.
 type Under (p : Authority FileRead*) a = <FileRead p> a
 
 interface Odd a where
@@ -36,9 +36,9 @@ interface Odd a where
 
 main = println 1
 
--- A parameter left in the expansion is never taken for a binder of the
--- method's own, whatever the method names its arguments, and not for an
--- authority the caller chooses where it fills an index.
+-- An alias's parameter is never taken for an argument of the method, whatever
+-- the method names its own, so `same` is held to nothing of `p`'s and is
+-- accepted.  An index is one more place an argument is judged.
 data Box (q : Authority FileRead) = Box String
 
 type Held (p : Authority FileRead*) = Box p
@@ -47,8 +47,8 @@ interface Named a where
   same : a -> (p : String @FileRead) -> Reads *
   index : a -> Held "cfg/a"
 
--- An impl's head and a `requires` are read with the alias expanded too, and
--- refuse the same.
+-- An impl's head states no authority on its own type; a row on an arrow in it
+-- and a `requires` may.
 interface W a where
   w : a -> Int
 

@@ -27,7 +27,8 @@ shown root (Site path (Loc _ line col _ _)) =
   "\{inRoot}:\{intToString line}:\{intToString col}"
 
 everyName : Filter
-everyName = Filter { fiText = "", fiKind = None, fiScope = InProject }
+everyName =
+  Filter { fiText = "", fiKind = None, fiScope = InProject, fiExported = False }
 
 -- The methods the operators of `alwaysApplied` call.
 operatorMethods : List String
@@ -50,7 +51,12 @@ unlistedOperators snap =
           (at => insertInPlace (shown "" at) () listed)
           (references snap False (OfSymbol s)).rfOperators)
     (search snap everyName
-      ++ search snap Filter { fiText = "", fiKind = None, fiScope = InLibrary })
+      ++ search snap Filter {
+        fiText = "",
+        fiKind = None,
+        fiScope = InLibrary,
+        fiExported = False,
+      })
   let paths =
     unique
       (map

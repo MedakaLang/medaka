@@ -5,6 +5,8 @@
 // Serves the playground/ directory as static files.  No backend compilation —
 // the Medaka compiler runs fully client-side as a WasmGC module (dist/playground.wasm).
 // See playground/compiler-worker.js and playground/compile.mjs for the client-side flow.
+// The dev tree's index.html and 404.html are templates; fill() does here what
+// build_site.sh does for the deploy.
 //
 // Before starting, build the dist assets (once, gitignored):
 //   bash playground/build_playground_wasm.sh
@@ -63,7 +65,23 @@ const MIME = {
   '.wasm': 'application/wasm',
   '.mdk':  'text/plain; charset=utf-8',
   '.ico':  'image/x-icon',
+  '.svg':  'image/svg+xml',
+  '.png':  'image/png',
+  '.jpg':  'image/jpeg',
+  '.xml':  'application/xml',
+  '.json': 'application/json',
+  '.md':   'text/markdown; charset=utf-8',
 };
+
+// ── Page templates ────────────────────────────────────────────────────────────
+// A hand-written page with its <!-- site-… --> comments still in it gets the
+// header, footer and stylesheets of the site. The deployed layout has none left.
+async function fill(filePath, data) {
+  const html = data.toString('utf8');
+  if (!html.includes('<!-- site-')) return data;
+  const { fillTemplate } = await import('./render_docs.mjs');
+  return Buffer.from(fillTemplate(html, path.basename(filePath), path.resolve(__dirname, '..')));
+}
 
 // ── Static file handler ───────────────────────────────────────────────────────
 function handleStatic(req, res) {
@@ -74,7 +92,7 @@ function handleStatic(req, res) {
   // route the deploy does not actually have.
   const cleanPath = req.url.split('?')[0].replace(/\/$/, '/index.html');
   // Resolve canonically: join first, then resolve to collapse any '..' segments.
-  const filePath = path.resolve(path.join(PLAYGROUND, cleanPath));
+  let filePath = path.resolve(path.join(PLAYGROUND, cleanPath));
 
   // Security: prevent path traversal outside playground/.
   if (!filePath.startsWith(PLAYGROUND + path.sep) && filePath !== PLAYGROUND) {
@@ -83,13 +101,25 @@ function handleStatic(req, res) {
     return;
   }
 
-  fs.readFile(filePath, (err, data) => {
+  // Pages are linked without their extension, and the host serves `x.html` at
+  // `/guide/x`. A name can hold a dot (`/stdlib/async.task`), so the test is
+  // whether the file is there.
+  if (!fs.existsSync(filePath) && fs.existsSync(filePath + '.html')) filePath += '.html';
+
+  fs.readFile(filePath, async (err, bytes) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('Not found: ' + cleanPath);
       return;
     }
     const ext = path.extname(filePath);
+    let data = bytes;
+    try { if (ext === '.html') data = await fill(filePath, bytes); }
+    catch (error) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end(String(error));
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       ...Object.fromEntries(extraHeaders(req.url.split('?')[0])),

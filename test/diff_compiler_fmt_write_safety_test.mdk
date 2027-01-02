@@ -76,7 +76,7 @@ bareFormattedSilent dir = match writeText "\{dir}/fmtd.mdk" "main = println 1\n"
               expectEqual "" err,
             ]
 
--- 3a-3c, 4a-4b: `--write` mutates and prints "formatted 1 file"; a second run is a
+-- 3a-3c, 4a-4b: `--write` mutates and prints "formatted <path>"; a second run is a
 -- byte-identical no-op that prints "already formatted".
 writeMutatesAndIdempotent : String -> <Exec, IO, FileRead> Expectation
 writeMutatesAndIdempotent dir = match writeText "\{dir}/write.mdk" unformatted
@@ -94,7 +94,7 @@ writeMutatesAndIdempotent dir = match writeText "\{dir}/write.mdk" unformatted
             fail "--write did not rewrite the file"
           else
             expectAll [
-              expectTextContainsAll ["formatted 1 file"] out,
+              expectEqual "formatted \{path}\n" out,
               secondWrite path after,
             ]
 
@@ -156,7 +156,7 @@ readOnlyModes dir = match writeText "\{dir}/std.mdk" unformatted
                   ]
 
 -- 7a-7e: the directory arm. Bare `fmt <dir>` is read-only over every file and exits 1;
--- `--write <dir>` rewrites both, prints "formatted 2 files", and is idempotent.
+-- `--write <dir>` rewrites both, names each and their count, and is idempotent.
 dirArm : String -> <Exec, IO, FileRead> Expectation
 dirArm scratch = dirArmIn "\{scratch}/dir_target"
 
@@ -195,7 +195,9 @@ main    =
                       fail "--write <dir> did not rewrite both files"
                     else
                       expectAll [
-                        expectTextContainsAll ["formatted 2 files"] out2,
+                        expectEqual
+                          "formatted \{a}\nformatted \{b}\nformatted 2 files\n"
+                          out2,
                         dirSecondWrite dir afterWrite,
                       ]
 
@@ -231,6 +233,7 @@ test "fmt write safety: <sub> --help and -h exit 0 and name the subcommand (chec
     ("run", helpCheck "run"),
     ("test", helpCheck "test"),
     ("doc", helpCheck "doc"),
+    ("docs", helpCheck "docs"),
     ("lint", helpCheck "lint"),
     ("codemod", helpCheck "codemod"),
     ("snapshot", helpCheck "snapshot"),

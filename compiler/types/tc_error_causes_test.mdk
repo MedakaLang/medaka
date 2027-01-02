@@ -406,3 +406,90 @@ test "two wrong arguments of one call are two mistakes, on one line or on two" =
         (6, "type mismatch: Int vs String"),
       ],
   ]
+
+-- The types of the two places are open (`a b` and `a -> b c`), so neither is the type of
+-- the other's argument.
+test "a function and a value in each other's place are one mistake, and the help gives the order" = expectAll
+  [
+    helps
+      ["f p = andThen (t => Some (t + p)) (Some 1)"]
+      (Some
+        "`andThen` takes the value before the function: these two arguments are in each other's place"),
+    helps
+      ["inc : Int -> Int", "inc x = x + 1", "", "f = map [1, 2] inc"]
+      (Some
+        "`map` takes the function before the value: these two arguments are in each other's place"),
+  ]
+
+-- No argument of `map [1, 2] 5` is right in the other's place.
+test "a wrong function and a wrong value of one call are two mistakes" =
+  reports
+    ["f = map [1, 2] 5"]
+    [
+      (1, "type mismatch: Int literal vs Int Int"),
+      (1, "type mismatch: a -> <e> b vs List a"),
+    ]
+
+test "a tuple of the wrong type in an alternative is one report, at that alternative" = expectAll
+  [
+    reports
+      [
+        "f : Int -> (String, Int)",
+        "f n = match n",
+        "  0 => (\"a\", 1)",
+        "  _ => (n, \"b\")",
+      ]
+      [
+        (
+          4,
+          "type mismatch: String vs Int; this is component 1 of the tuple, where `(String, Int)` is expected",
+        ),
+      ],
+    reports
+      [
+        "f : Int -> (String, Int)",
+        "f n =",
+        "  if n > 0 then (n, \"b\")",
+        "  else (\"a\", 1)",
+      ]
+      [
+        (
+          3,
+          "type mismatch: String vs Int; this is component 1 of the tuple, where `(String, Int)` is expected",
+        ),
+      ],
+  ]
+
+test "each alternative that is not of the declared type is reported where it stands" =
+  reports
+    [
+      "f : Int -> Int",
+      "f n = match n",
+      "  0 => 'c'",
+      "  1 => 2",
+      "  _ => \"x\"",
+    ]
+    [(3, "type mismatch: Int vs Char"), (5, "type mismatch: Int vs String")]
+
+test "a row index that differs in one alternative is reported at that alternative" =
+  reports
+    [
+      "data Box (e : Effect) = Box (Unit -> <e> Unit)",
+      "",
+      "quiet : Box <>",
+      "quiet = Box (_ => ())",
+      "",
+      "noisy : Box <Stdout>",
+      "noisy = Box (_ => println \"x\")",
+      "",
+      "pick n = match n",
+      "  0 => noisy",
+      "  1 => quiet",
+      "  _ => noisy",
+    ]
+    [
+      (
+        11,
+        "effect index mismatch: <Stdout> vs <>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, `<Stdout | e>`",
+      ),
+    ]

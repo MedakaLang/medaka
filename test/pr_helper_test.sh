@@ -966,15 +966,22 @@ fi
 EDIT="$ROOT/.claude/hooks/check-after-edit.py"
 EC="$WORK/edit-check"
 mkdir -p "$EC/one/.git" "$EC/one/src" "$EC/two/.git" "$EC/bare/.git" "$EC/state"
+touch "$EC/one/.git/HEAD" "$EC/two/.git/HEAD" "$EC/bare/.git/HEAD"
 cat >"$EC/one/medaka" <<'STUB'
 #!/bin/sh
 here="$(cd "$(dirname "$0")" && pwd)"
-echo "start $2" >>"$here/../log"
+internal=
+if [ "$2" = --allow-internal ]; then internal=1; set -- "$1" "$3"; fi
+echo "start${internal:+ internal} $2" >>"$here/../log"
 [ ! -f "$here/slow" ] || sleep 2
 [ ! -f "$here/touch" ] || echo "-- later" >>"$2"
 code=0
+if [ -z "$internal" ] && grep -q rawPrim "$2"; then
+  echo "error: $2:1:0: \`rawPrim\` is an internal-only primitive and cannot be used outside the standard library" >&2
+  code=1
+fi
 if grep -q BAD "$2"; then
-  echo "warning: this ./medaka was built from compiler source that differs from compiler; rebuild with \`make medaka\`" >&2
+  echo "warning: this ./medaka was built from compiler or stdlib source that differs from $here; rebuild with \`make medaka\`" >&2
   echo "error: $2:1:0: unbound variable \`BAD\`" >&2
   [ ! -f "$here/long" ] || awk 'BEGIN { for (i = 0; i < 400; i++) print "  | a line of the report, number " i }' >&2
   code=1
@@ -990,11 +997,19 @@ echo 'x = BAD' >"$EC/one/src/changing.mdk"
 echo 'ok = 1' >"$EC/two/good.mdk"
 echo 'x = BAD' >"$EC/bare/bad.mdk"
 echo 'x = BAD' >"$EC/one/notes.txt"
+# `outside` is in no checkout: a `.git` with no HEAD is not a repository.
+mkdir -p "$EC/one/test/fx" "$EC/outside/.git"
+echo 'x = rawPrim' >"$EC/one/test/fx/internal.mdk"
+echo 'x = rawPrim BAD' >"$EC/one/test/fx/internal_bad.mdk"
+echo 'x = rawPrim' >"$EC/one/test/internal_test.mdk"
+echo 'x = rawPrim' >"$EC/one/src/internal.mdk"
+echo 'x = BAD' >"$EC/outside/bad.mdk"
 
 # edited <file> <out>: the hook as Claude Code runs it after an edit of <file>.
-# What it says goes to <out>, and its exit code is the function's.
+# What it says goes to <out>, and its exit code is the function's. $AGENT names
+# the subagent that made the edit, and $IN the directory it works in.
 edited() {
-  python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Edit", "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[1]}}))' "$1" "$EC" \
+  python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Edit", "session_id": "s1", "agent_id": sys.argv[3], "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[1]}}))' "$1" "${IN:-$EC}" "${AGENT:-}" \
     | MEDAKA_EDIT_CHECK_DIR="$EC/state" MEDAKA_USAGE_DIR="$EC/usage" MEDAKA_EDIT_CHECK_SLOTS="${SLOTS:-2}" CLAUDE_PROJECT_DIR="$EC" python3 "$EDIT" >"$2" 2>&1
 }
 # edit_check <name> <expect_exit> <expect_log> <file> [needle...]
@@ -1033,11 +1048,21 @@ started() {
 edit_check "a file that checks says nothing" 0 "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;" "$EC/one/src/good.mdk"
 edit_check "an error is handed to the model, the place from the checkout" 2 "start $EC/one/src/bad.mdk;end $EC/one/src/bad.mdk;" "$EC/one/src/bad.mdk" \
   "medaka check after the edit of src/bad.mdk: 1 error." 'error: src/bad.mdk:1:0: unbound variable `BAD`' "were not checked"
-if grep -q "was built from compiler source" "$EC/said"; then
+if grep -q "was built from compiler" "$EC/said"; then
   fail=$((fail + 1)); echo "FAIL: check-after-edit: the report repeats that the compiler is older than its sources" >&2
 else
   pass=$((pass + 1))
 fi
+edit_check "a fixture that uses an internal primitive is checked as its gate builds it" 0 \
+  "start $EC/one/test/fx/internal.mdk;end $EC/one/test/fx/internal.mdk;start internal $EC/one/test/fx/internal.mdk;end $EC/one/test/fx/internal.mdk;" "$EC/one/test/fx/internal.mdk"
+edit_check "its other errors are the ones reported" 2 \
+  "start $EC/one/test/fx/internal_bad.mdk;end $EC/one/test/fx/internal_bad.mdk;start internal $EC/one/test/fx/internal_bad.mdk;end $EC/one/test/fx/internal_bad.mdk;" "$EC/one/test/fx/internal_bad.mdk" \
+  "internal_bad.mdk: 1 error." 'unbound variable `BAD`'
+for internal_file in test/internal_test.mdk src/internal.mdk; do
+  edit_check "an internal primitive in $internal_file is an error" 2 \
+    "start $EC/one/$internal_file;end $EC/one/$internal_file;" "$EC/one/$internal_file" "is an internal-only primitive"
+done
+IN="$EC/one" edit_check "a file outside every checkout is not checked" 0 "" "$EC/outside/bad.mdk"
 edit_check "a file that is not Medaka source is not checked" 0 "" "$EC/one/notes.txt"
 edit_check "a checkout with no compiler built says nothing" 0 "" "$EC/bare/bad.mdk"
 MEDAKA_NO_EDIT_CHECK=1 edit_check "the environment turns it off" 0 "" "$EC/one/src/bad.mdk"
@@ -1086,6 +1111,26 @@ else
   echo "FAIL: check-after-edit: an edit that follows takes over (first $(cat "$EC/first.rc"), second $second_rc)" >&2
   sed 's/^/    | /' "$EC/first.said" "$EC/second.said" "$EC/log" >&2
 fi
+# Another agent's edit neither stops the check under way nor takes its file.
+: >"$EC/log"
+touch "$EC/one/slow"
+(set +e; AGENT=a edited "$EC/one/src/bad.mdk" "$EC/first.said"; echo "$?" >"$EC/first.rc") &
+first=$!
+started "$EC/one/src/bad.mdk"
+rm "$EC/one/slow"
+set +e
+AGENT=b edited "$EC/one/src/good.mdk" "$EC/second.said"
+second_rc=$?
+wait "$first"
+set -e
+if [ "$(cat "$EC/first.rc")" = 2 ] && [ "$second_rc" = 0 ] && [ ! -s "$EC/second.said" ] \
+  && grep -qF "medaka check after the edit of src/bad.mdk: 1 error." "$EC/first.said"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: check-after-edit: an agent hears only of its own edits (first $(cat "$EC/first.rc"), second $second_rc)" >&2
+  sed 's/^/    | /' "$EC/first.said" "$EC/second.said" "$EC/log" >&2
+fi
 # Reported once: the next edit elsewhere does not check the file again.
 edit_check "a file reported is not checked with the next edit" 0 "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;" "$EC/one/src/good.mdk"
 
@@ -1111,7 +1156,7 @@ fi
 # Each run above left a line in the usage record, and the runs that checked
 # nothing but a checkout with no compiler left none.
 recorded() { grep -c "\"outcome\": \"$1\"" "$EC/usage/edit-check.jsonl" 2>/dev/null || true; }
-if [ "$(recorded clean)" -ge 3 ] && [ "$(recorded errors)" = 3 ] && [ "$(recorded no-compiler)" = 1 ] \
+if [ "$(recorded clean)" -ge 3 ] && [ "$(recorded errors)" = 7 ] && [ "$(recorded no-compiler)" = 1 ] \
   && [ "$(recorded changed)" = 1 ] && [ "$(recorded overtaken)" = 1 ] \
   && grep -qF '"file": "src/bad.mdk"' "$EC/usage/edit-check.jsonl" \
   && ! grep -q "notes.txt" "$EC/usage/edit-check.jsonl"; then
@@ -1166,7 +1211,7 @@ assert server["connections"] == 1, server
 assert server["tools"]["medaka_check"] == {"calls": 1, "outcomes": {"success": 1}, "median_seconds": 2.0}, server
 assert server["tools"]["medaka_find"] == {"calls": 1, "outcomes": {"tool_error": 1}, "median_seconds": 0.5}, server
 edits = list(r["edits"].values())
-assert len(edits) == 1 and edits[0]["outcomes"]["errors"] == 3 and edits[0]["outcomes"]["overtaken"] == 1, edits
+assert len(edits) == 1 and edits[0]["outcomes"]["errors"] == 7 and edits[0]["outcomes"]["overtaken"] == 1, edits
 assert days["2026-12-25"] == {"sessions": 1, "with_tool_calls": 1, "not_connected": 0, "tool_calls": {"medaka_check": 1, "medaka_find": 1}, "shell_checks": 1}, days
 assert days["2026-12-26"] == {"sessions": 1, "with_tool_calls": 0, "not_connected": 1, "tool_calls": {}, "shell_checks": 0}, days
 assert r["scripts"] == {"2026-12-25": {"python": 2, "python_edits": 1, "python_because": 1, "shell": 1, "medaka": 2}}, r["scripts"]
@@ -1365,6 +1410,14 @@ if sh "$ROOT/test/gitlab_sync_shards_test.sh"; then
 else
   fail=$((fail + 1))
   echo "FAIL: test/gitlab_sync_shards_test.sh" >&2
+fi
+
+# The changelog check (test/changelog_check.sh) rides the same gate, over its own throwaway repositories.
+if sh "$ROOT/test/changelog_check_test.sh"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: test/changelog_check_test.sh" >&2
 fi
 
 # ---------------------------------------------------------------------------

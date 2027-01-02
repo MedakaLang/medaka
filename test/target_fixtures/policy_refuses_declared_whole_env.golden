@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/policy/declared_whole.mdk:6:0: `main` performs <Env> via `main → tool`, which the policy `<fixtures>/policy/env_echo.toml` does not grant; the policy grants Env {"TOOL"}
+error: <fixtures>/policy/declared_whole.mdk:6:0: `main` performs <Env> via `main → tool`, which the policy `<fixtures>/policy/env_echo.toml` does not grant; the policy grants Env {"TOOL"} [T-RUN-POLICY]
   |
 6 | main = putStrLn (tool ())
   | ^

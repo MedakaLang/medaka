@@ -1,2 +1,2 @@
-warning: non-exhaustive match on `Bool`: missing `True`
-warning: non-exhaustive match on `Color`: missing `Green`
+warning: non-exhaustive match on `Bool`: missing `True` [W-NONEXHAUSTIVE]
+warning: non-exhaustive match on `Color`: missing `Green` [W-NONEXHAUSTIVE]

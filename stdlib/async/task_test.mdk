@@ -10,6 +10,7 @@ import async.{
 import async.scope.{Scope, scope}
 import async.task.{join}
 import time.duration.{millis}
+import async.testkit_test.{idle}
 import test.{expectAll, expectEqual, expectNone, expectFalse, expectTrue}
 
 -- A task that sleeps 50 milliseconds, sets `done`, and answers 9.
@@ -94,15 +95,6 @@ test "a join cut when another task ends its region answers None, and the task st
     expectFalse doneThen,
     expectTrue !done,
   ]
-
--- `n` steps that do nothing, none of them a place where a task is cancelled:
--- the steps a region's watcher takes to cancel it.  The helper of
--- stdlib/async_cancel_test.mdk again: one shared copy would need a new stdlib
--- export, because no module both test files import can hold it.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
 
 -- A task that waits on an event nothing sets.
 parked : Unit -> Async e Int

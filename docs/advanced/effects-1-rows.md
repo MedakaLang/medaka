@@ -113,11 +113,11 @@ main = println (double 21)
 ```
 
 ```
-error: rows.mdk:3:10: performs <Stdout> where only <> is allowed
+error: rows.mdk:3:10: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 3 |   println "doubling"
   |           ^
-  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off
+  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off; `Stdout` comes from `println`
 ```
 
 `<>` is the empty row, the spelling of "pure". The message names the row the
@@ -211,11 +211,11 @@ A function cannot claim a row that leaves out what it calls. Declaring
 `say : String -> <Stderr> Unit` and defining it as `say s = println s` is refused:
 
 ```
-error: rows.mdk:2:16: performs <Stdout> where only <Stderr> is allowed
+error: rows.mdk:2:16: performs <Stdout> where only <Stderr> is allowed [T-EFFECT-LEAK]
   |
 2 | say s = println s
   |                 ^
-  help: `say`'s signature declares <Stderr>, and a signature names every effect its body performs
+  help: `say`'s signature declares <Stderr>, and a signature names every effect its body performs; `Stdout` comes from `println`
 ```
 
 The fix is to declare `say` at `<Stdout>`, or to call `ePutStrLn`.
@@ -276,7 +276,7 @@ Inside a block, each line is a statement, and a statement that produces anything
 other than `Unit` is an error:
 
 ```
-error: rows.mdk:11:2: this statement's value (`String`) is discarded; only a `Unit` expression may stand alone as a statement
+error: rows.mdk:11:2: this statement's value (`String`) is discarded; only a `Unit` expression may stand alone as a statement [T-DISCARDED-VALUE]
   |
 11 |   "a string statement"
   |   ^

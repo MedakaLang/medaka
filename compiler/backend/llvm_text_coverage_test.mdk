@@ -2,7 +2,7 @@ import backend.llvm_text_coverage.{
   anchorCalls, CallModifier(..), CoveragePolicy(..), CallCoverage, checkedCall,
   checkedCallWithConvention, checkedClosureCall, checkedNativeIndirectCall,
   emptyCoverage, enterDefine, fastDefines, finishCheckedText,
-  finishUncheckedText, retuneCoverage, unwrappedDefines
+  finishUncheckedText, retuneCoverage
 }
 import backend.llvm_symbols.{
   CallConvention(..), LlvmSymbol(..), LlvmParam(..), Prototype(..),
@@ -1189,7 +1189,7 @@ test "LLVM the unchecked finisher leaves a marker it cannot read to the audit" =
           ("stray end", "\u{1f}"),
         ]))
 
--- ── shrink wrapping and pending work ────────────────────────────────────────
+-- ── pending work ────────────────────────────────────────
 
 -- A module of the functions [arities], with the calls [calls] in it: caller,
 -- modifier, callee.
@@ -1204,31 +1204,6 @@ moduleOf arities calls = do
     go ((caller, modifier, callee) :: rest) state =
       let words = optionOr 0 (lookup callee arities)
       andThen (callIn caller modifier callee words state) (go rest)
-
-test "LLVM shrink wrapping is off where a tail call or a parameter needs the stack" =
-  expectStep
-    ((reg, coverage) =>
-      expectEqual
-        ["nine", "own9", "tail8", "tail9"]
-        (sort (unwrappedDefines reg coverage)))
-    (moduleOf
-      [
-        ("call8", 1),
-        ("eight", 8),
-        ("nine", 9),
-        ("own8", 8),
-        ("own9", 9),
-        ("seven", 7),
-        ("tail7", 1),
-        ("tail8", 1),
-        ("tail9", 8),
-      ]
-      [
-        ("call8", NoTailCall, "eight"),
-        ("tail7", MustTailCall, "seven"),
-        ("tail8", MustTailCall, "eight"),
-        ("tail9", MustTailCall, "nine"),
-      ])
 
 -- Whether `anchorCalls` puts a side effect after a call of a module whose
 -- functions f, g, h and k each take one word.

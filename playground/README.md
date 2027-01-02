@@ -7,20 +7,60 @@ see output. The Medaka compiler runs **entirely in the browser** as a WasmGC mod
 no server is involved in compilation. User programs compile to WasmGC and run in a
 sandboxed Web Worker.
 
-## Layout (2026-07 redesign)
+## Layout
 
-The page is a single centered "quiet column" (`min(1040px, 100%)`): a slim
-header (wordmark + tagline + `Quickstart`/`Stdlib`/`GitHub` links), a
-dismissible funnel strip ("The full Medaka compiler, running in your
-browser…", dismissal persists via `localStorage`), a toolbar (an **Examples**
-picker with 6 embedded samples — `hello`/`shapes`/`pipeline`/`cube`/`lissajous`/`balls` — a **Share**
-button that encodes the current program into a `#code=` URL hash permalink and
-copies it to the clipboard, a status line, and the gold **Run** button with a
-`⌘↵`/`Ctrl+Enter` hint), the CM6 editor, and one **unified console** pane
-(`#console`) below it — stdout renders plain, stderr/compile-problem lines
-render inline in the same pane in a warning/error color, and a dim meta line
-reports the measured compile+run time. Inline squiggles/gutter markers stay in
-the editor exactly as before (`editor.js`/`language-worker.js` unchanged).
+One centered column (`min(1040px, 100%)`), top to bottom:
+
+- the header every page of the site has (`site_shell.mjs`): the site links, as a menu
+  below 62em, and the System/Light/Dark control;
+- the introduction (`.intro`): the page's title, what Medaka is, what an effect type tells a reader,
+  the status, and links to Install and the guide;
+- the toolbar: the **Example** picker, **Share** (encodes the program into a `#code=`
+  URL hash and copies the link), the status line, **Stop** and **Run**
+  (`⌘⏎`/`Ctrl+Enter`);
+- the CodeMirror editor, and a line saying how the keyboard works in it;
+- the live problems, when there are any: each is a button that goes to its place, with
+  the compiler's `help:` line and a link to its code in `/reference/errors` under it
+  (`diagnostics_map.js` lists the codes with no entry there; lines count from 1 and
+  columns from 0, as `medaka check` prints them);
+- the console (`#console`): stdout, stderr (each stretch starts with `stderr: `), the
+  problems a Run found, and the measured compile and run time;
+- the footer: the version and the commit the page was built from.
+
+A program that is not one of the examples is kept in `sessionStorage` and comes back
+after Back, a reload or a link to the page. A `#code=` or `#example=` link that is
+followed shows what it names; the picker reads "your program" over edited text, so
+every example can be chosen again. A `#code=` link opens scrolled to the toolbar.
+
+The page fills the viewport when it fits and scrolls when it does not: the editor and
+the console have minimum heights and never grow with their content.
+
+`index.html` is a template: its `<!-- site-… -->` comments stand for the shared
+stylesheets, header and footer. `build_site.sh` fills them in for the deploy and
+`server.js` for the dev tree, both through `render_docs.mjs`.
+
+Every colour, the editor's chrome and syntax included, is a custom property of
+`theme.css`, with a light and a dark value, so the editor follows the theme with the
+rest of the page. `guide_render_test.mjs` refuses a colour written anywhere else and
+computes the contrast of each pair.
+
+### Keyboard and screen readers
+
+| Key | Where | Effect |
+|---|---|---|
+| `Ctrl+Enter` / `⌘⏎` | anywhere | Run. Taken before the editor sees it, which would insert a line |
+| `Esc`, then `Tab` | editor | leave the editor (`Tab` alone indents) |
+| `F8` / `Shift+F8` | editor | go to the next or previous problem |
+| `F2` | editor | show the type at the cursor |
+| `Esc` | anywhere | close a type or problem tooltip |
+
+`#status` is a status region with the state of the Run. `#announcer` is a visually
+hidden one for what the page shows elsewhere: the live problems after a pause in the
+typing, and the answers to `F8` and `F2`. Run, Stop and Pause are marked
+`aria-disabled` while unavailable, because a `disabled` button drops the focus.
+Stop during a compile ends the compiler worker, since a compile cannot be interrupted
+from outside; the next Run has a new one (`compile_dispatcher.mjs`).
+`e2e/accessibility.spec.mjs` checks all of this.
 
 ## Architecture
 
@@ -101,8 +141,12 @@ Prerequisites (checked and run automatically by the script):
 ### (Optional) Package a deployable site folder
 
 ```sh
-bash playground/build_site.sh
+bash playground/build_site.sh --preview
 ```
+
+Without `--preview` the script builds the site to deploy, and refuses a tree with
+uncommitted changes or a `HEAD` that is not on `origin/main`: every page names the
+commit it was built from.
 
 Assembles `playground/site/` with exactly the files a static CDN needs (runs
 `build_playground_wasm.sh` first if `dist/playground.wasm` is missing). Prints
@@ -152,7 +196,10 @@ bash playground/deploy_cloudflare.sh --create # first time only: create the proj
 Credentials come from `~/.cf-medaka.env` (mode 600, outside the repo), holding
 `CLOUDFLARE_API_TOKEN` — scoped to **Account · Cloudflare Pages · Edit**, nothing
 more — and `CLOUDFLARE_ACCOUNT_ID`. The script refuses to run if that file is
-missing or world-readable, and redacts the token from all wrangler output.
+missing or world-readable, and redacts the token from all wrangler output. It also
+refuses to publish to production a `site/` that was built with `--preview` or from
+another commit than `HEAD` (`site/build.json` records both). To see which commit is
+live: `curl -s https://medaka-lang.dev/build.json`.
 
 ⚠️ **The deploy always passes `--branch` explicitly.** Left to itself, wrangler
 infers the branch from git, so deploying from a topic branch publishes a

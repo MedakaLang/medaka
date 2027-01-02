@@ -18,7 +18,7 @@ import tools.lsp_names.{RecordType(..)}
 import tools.name_places.{NamePlace(..), isUpperName}
 import tools.source_tokens.{Tok}
 import types.publish.{
-  PubScheme, PartialAnalysis, ScopeNames, TcReport, ppPubScheme, pubSchemeIn
+  PubScheme, PartialAnalysis, ScopeNames, TcReport, ppPubSchemeIn
 }
 import types.repr.{Mono(..), Scheme(..)}
 import types.target_profile.{selectedProfile}
@@ -228,9 +228,9 @@ sameStart (Loc _ l1 c1 _ _) (Loc _ l2 c2 _ _) = l1 == l2 && c1 == c2
 -- takes the prelude's context, and a prelude binding takes its own.
 export
 ppHoverScheme : TypeScope -> HoverHit -> String
-ppHoverScheme scope (EnvHit p) = ppPubScheme (pubSchemeIn scope p)
-ppHoverScheme scope (LocalHit p) = ppPubScheme (pubSchemeIn scope p)
-ppHoverScheme scope (SeedHit p) = ppPubScheme (pubSchemeIn scope p)
+ppHoverScheme scope (EnvHit p) = ppPubSchemeIn scope p
+ppHoverScheme scope (LocalHit p) = ppPubSchemeIn scope p
+ppHoverScheme scope (SeedHit p) = ppPubSchemeIn scope p
 
 -- The type of the value [tok] names, without its arguments, when it may be a record's.
 export

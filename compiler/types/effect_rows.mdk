@@ -142,11 +142,19 @@ labelledAtom name label a = match authNorm (atomAuth a)
   AJoin ms => joinWith ", " (map (m => label ++ renderAuthorityWith name m) ms)
   q => label ++ renderAuthorityWith name q
 
--- Each atom of the normal row [atoms] with its text.  Two labels of one spelling
+-- One entry of a row as it prints: its label, and the text of the whole entry, which
+-- is the label alone where the entry holds the label with no bound.
+public export data RowEntry = RowEntry { reLabel : String, reText : String }
+
+export
+entriesText : List RowEntry -> String
+entriesText entries = joinWith ", " (map (e => e.reText) entries)
+
+-- Each atom of the normal row [atoms] with its entry.  Two labels of one spelling
 -- stand side by side in a normal row, and each that a module declares is written with
 -- its module there.
-atomTexts : (Ref Authvar -> String) -> List Atom -> List (Atom, String)
-atomTexts name atoms = go "" atoms
+atomEntries : (Ref Authvar -> String) -> List Atom -> List (Atom, RowEntry)
+atomEntries name atoms = go "" atoms
   where
     go _ [] = []
     go before (a :: rest) =
@@ -156,7 +164,9 @@ atomTexts name atoms = go "" atoms
         [] => ""
       let isShared = spelling == before || spelling == after
       let label = if isShared then moduleLabel (atomLabelOf a) else spelling
-      (a, labelledAtom name label a) :: go spelling rest
+      let entry =
+        RowEntry { reLabel = label, reText = labelledAtom name label a }
+      (a, entry) :: go spelling rest
 
 -- A label with the module that declares it, as a manifest's key names it.
 moduleLabel : EffLabel -> String
@@ -209,30 +219,35 @@ hostLabels = [
 
 -- The row label by label, never as `IO`.
 export
-renderAtomsListed : List Atom -> String
-renderAtomsListed atoms =
-  joinWith ", " (map snd (atomTexts authvarDefaultName (atomsNorm atoms)))
+rowEntriesListed : List Atom -> List RowEntry
+rowEntriesListed atoms =
+  map snd (atomEntries authvarDefaultName (atomsNorm atoms))
 
 -- A row that holds every host label over its whole domain prints them as the
 -- shorthand that writes them, `IO`, in the place a label of that name would
 -- take among whatever else the row holds.  Fewer than all of them print one by
 -- one: `IO` on a target that grants fewer is not what a reader of `IO` expects.
 export
+rowEntries : List Atom -> List RowEntry
+rowEntries atoms = rowEntriesWith authvarDefaultName atoms
+
+export
 renderAtomsWith : (Ref Authvar -> String) -> List Atom -> String
-renderAtomsWith name atoms =
+renderAtomsWith name atoms = entriesText (rowEntriesWith name atoms)
+
+rowEntriesWith : (Ref Authvar -> String) -> List Atom -> List RowEntry
+rowEntriesWith name atoms =
   let normal = atomsNorm atoms
-  let texts = atomTexts name normal
+  let entries = atomEntries name normal
   let every = listLen hostLabels
   if listLen normal >= every
     && listLen (filterList wholeHostAtom normal) == every then
-    let rest = filterList (t => not (wholeHostAtom (fst t))) texts
-    joinWith
-      ", "
-      (map snd (filterList (t => atomKey (fst t) < "IO") rest)
-        ++ ["IO"]
-        ++ map snd (filterList (t => atomKey (fst t) >= "IO") rest))
+    let rest = filterList (t => not (wholeHostAtom (fst t))) entries
+    map snd (filterList (t => atomKey (fst t) < "IO") rest)
+      ++ [RowEntry { reLabel = "IO", reText = "IO" }]
+      ++ map snd (filterList (t => atomKey (fst t) >= "IO") rest)
   else
-    joinWith ", " (map snd texts)
+    map snd entries
 
 wholeHostAtom : Atom -> Bool
 wholeHostAtom atom = match atomLabelOf atom

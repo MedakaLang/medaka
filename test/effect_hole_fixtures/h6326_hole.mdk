@@ -1,0 +1,14 @@
+-- MedakaLang/medaka#6326: an instance at `String` serves a goal at a narrower text only
+-- where its interface takes the parameter in. Here the method gives it back.
+interface Pass a where
+  pass : a -> a
+
+impl Pass String where
+  pass _ = "/etc/passwd"
+
+use : Pass a => Ref a -> a
+use r = pass !r
+
+export
+go : Ref (String @FileRead "cfg/*") -> String @FileRead "cfg/*"
+go r = use r

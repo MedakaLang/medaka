@@ -1,8 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/thenable_arg_plain_value.mdk:1:15: type mismatch: a Unit vs Unit
+error: test/error_quality_fixtures/typecheck/thenable_arg_plain_value.mdk:1:15: type mismatch: a Unit vs Unit [T-TYPE-MISMATCH]
   |
 1 | main = forEach println [1, 2, 3]
   |                ^
-  help: `a Unit` is a value whose type implements `Thenable`, and `Unit` is not
+  help: `forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`

@@ -3,7 +3,11 @@
 
 import support.stage_count.{stageBump}
 import support.path.{hostTextAt}
-import fs.{errCode}
+import support.diag_codes.{DiagCode(..)}
+import driver.diagnostic_value.{DiagId(..), withCode}
+import fs.{errCode, readFileBytes}
+import bytes.{Bytes, fromArrayAssumeByteDomain}
+import bytes as B
 import support.util.{
   startsWith,
 }
@@ -13,7 +17,8 @@ import support.util.{
 -- `readFile`'s message (`hostTextAt`: no error token, no path) for any other failure.
 -- `readFile` words the encoding refusal for a library caller (use
 -- `readFileBytes`); a source file wants the compiler's own wording, and `--json`
--- its own code.
+-- its own code.  A built program is no text in any encoding, so what is wrong is the
+-- file that was named and not how it was saved.
 export
 readSourceE : String -> <FileRead> Result (Option String) String
 readSourceE path =
@@ -21,7 +26,26 @@ readSourceE path =
   match readFile path
     Ok src => Ok src
     Err e =>
-      if errCode e == "EILSEQ" then Err None else Err (Some (hostTextAt path e))
+      if errCode e /= "EILSEQ" then
+        Err (Some (hostTextAt path e))
+      else if isBuiltProgram path then
+        Err (Some "a built program, not a Medaka source file")
+      else
+        Err None
+
+-- Whether the file starts as an ELF, a 64-bit Mach-O or a WebAssembly file does:
+-- what `medaka build` writes for each target.
+isBuiltProgram : String -> <FileRead> Bool
+isBuiltProgram path = match readFileBytes path
+  Ok content => any (start => B.startsWith start content) programStarts
+  Err _ => False
+
+programStarts : List Bytes
+programStarts = map fromArrayAssumeByteDomain [
+  [|0x7f, 0x45, 0x4c, 0x46|],
+  [|0xcf, 0xfa, 0xed, 0xfe|],
+  [|0x00, 0x61, 0x73, 0x6d|],
+]
 
 -- Why [path] cannot be the file of a load, or of a verb that reads its target
 -- again or writes it back, or `None`.  A pipe or another special file gives its text
@@ -59,14 +83,25 @@ sourceNotUtf8Message : String -> String
 sourceNotUtf8Message path =
   "\{path}: not valid UTF-8; re-save the file as UTF-8"
 
+-- `sourceNotUtf8Message` with its code, for text output.
+export
+sourceNotUtf8Line : String -> String
+sourceNotUtf8Line path =
+  withCode (Coded RFileNotUtf8) (sourceNotUtf8Message path)
+
+-- A failed read of a source file, as text output prints it.
+export
+unreadableLine : String -> String
+unreadableLine text = withCode (Coded RFileNotFound) text
+
 -- `readSourceE` with the failure as the line a verb prints: the encoding
 -- refusal as an `Error:` naming the path, any other failure as `<path>: <reason>`.
 export
 readSource : String -> <FileRead> Result String String
 readSource path = match readSourceE path
   Ok src => Ok src
-  Err None => Err "Error: \{sourceNotUtf8Message path}"
-  Err (Some e) => Err "\{path}: \{e}"
+  Err None => Err "Error: \{sourceNotUtf8Line path}"
+  Err (Some e) => Err (unreadableLine "\{path}: \{e}")
 
 -- The text of a verb's target file. A file that cannot be read fails with
 -- `medaka <verb>: <path>: <reason>`: `readFile`'s reason carries no path of
@@ -87,5 +122,6 @@ verbRead : String ->
   Result (Option String) String ->
   Result String String
 verbRead _ _ (Ok src) = Ok src
-verbRead _ path (Err None) = Err "Error: \{sourceNotUtf8Message path}"
-verbRead verb path (Err (Some e)) = Err "medaka \{verb}: \{path}: \{e}"
+verbRead _ path (Err None) = Err "Error: \{sourceNotUtf8Line path}"
+verbRead verb path (Err (Some e)) =
+  Err (unreadableLine "medaka \{verb}: \{path}: \{e}")

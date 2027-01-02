@@ -110,7 +110,7 @@ main = match runCommand "/bin/echo" ["hi"]
 
 ```
 $ medaka run echo.mdk
-error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`) [T-TARGET-NOT-PROVIDED]
   |
 1 | main = match runCommand "/bin/echo" ["hi"]
   | ^
@@ -180,7 +180,7 @@ effect and the calls that reach it:
 
 ```
 $ medaka run --policy git.toml echo.mdk
-error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, which the policy `git.toml` does not grant; the policy grants Exec "git"
+error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, which the policy `git.toml` does not grant; the policy grants Exec "git" [T-RUN-POLICY]
   |
 1 | main = match runCommand "/bin/echo" ["hi"]
   | ^
@@ -246,7 +246,7 @@ question the compiler can answer without running anything. `--target` on
 
 ```
 $ medaka check --target wasmgc/node echo.mdk
-error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, and the target `wasmgc/node` does not grant Exec
+error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, and the target `wasmgc/node` does not grant Exec [T-TARGET-CAPABILITY]
   |
 1 | main = match runCommand "/bin/echo" ["hi"]
   | ^
@@ -264,7 +264,7 @@ command line and an exit status. A program under `wasmgc/browser-worker`,
 
 ```
 $ medaka check --target wasmgc/edge stop.mdk
-error: stop.mdk:1:0: the built-in `exit` is reached via `main → exit`, and the target `wasmgc/edge` does not provide it (PERMANENT: a program has no command line and no exit status on this host): the target cannot provide it, by design; choose a target that provides it
+error: stop.mdk:1:0: the built-in `exit` is reached via `main → exit`, and the target `wasmgc/edge` does not provide it (PERMANENT: a program has no command line and no exit status on this host): the target cannot provide it, by design; choose a target that provides it [T-TARGET-NOT-PROVIDED]
   |
 1 | main = exit 0
   | ^
@@ -286,12 +286,12 @@ answers from that:
 
 ```
 $ medaka check --target wasmgc/browser-worker config.mdk
-error: config.mdk:1:0: `main` performs <Env {"HOME"}>, and the target `wasmgc/browser-worker` does not grant Env
+error: config.mdk:1:0: `main` performs <Env {"HOME"}>, and the target `wasmgc/browser-worker` does not grant Env [T-TARGET-CAPABILITY]
   |
 1 | main =
   | ^
 $ medaka check --target wasmgc/edge config.mdk
-error: config.mdk:1:0: `main` performs <Env {"HOME"}, FileRead "notes.txt">, and the target `wasmgc/edge` does not grant Env, FileRead
+error: config.mdk:1:0: `main` performs <Env {"HOME"}, FileRead "notes.txt">, and the target `wasmgc/edge` does not grant Env, FileRead [T-TARGET-CAPABILITY]
   |
 1 | main =
   | ^
@@ -332,7 +332,7 @@ is built separately from the source tree:
 
 ```
 $ medaka build --target wasm echo.mdk
-error: --target wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path
+error: --target wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to the path of test/bin/wasm_emit_modules_main
 ```
 
 [`docs/ops/EDGE-DEPLOY.md`](../ops/EDGE-DEPLOY.md) walks through building the

@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/typo_local_var.mdk:3:18: unbound variable `cont`
+error: test/error_quality_fixtures/resolve/typo_local_var.mdk:3:18: unbound variable `cont` [R-UNBOUND]
   |
 3 |   println (debug (cont + 1))
   |                   ^

@@ -3,7 +3,7 @@
 -- style findings after it.
 
 import driver.check_json.{checkJsonText, ppCheckJson}
-import driver.interface_files.{PreludeInputs}
+import driver.interface_files.{PreludeInputs(..)}
 import hash_map as H
 import json.{
   Json(..), jObject, jArray, render, parse, get, asString, asInt, asArray,
@@ -17,13 +17,14 @@ import tools.agent_symbols.{Session, newSession}
 import tools.fmt.{formattedParseFault}
 import tools.lsp_message.{fieldStr}
 import tools.mcp_changed.{
-  Change, changeOf, changedSince, checkWithDependents, inProject,
-  manifestsByPlace, nothingChanged, placeOf
+  Budget, Change, budgetOf, changeOf, changedSince, checkWithDependents,
+  unlookedLines, hasTime, inProject, manifestsByPlace, nothingChanged, placeOf
 }
 import tools.mcp_format.{fmtFiles}
 import tools.mcp_lint.{runLintTool}
 import tools.mcp_navigation.{boolField}
 import tools.mcp_programs.{checkedEach, startsProgram, checkedPrograms}
+import tools.repo_listing.{Base(..), changeUnknown}
 import tools.mcp_reply.{
   ReplyBody(..), ToolReply(..), structuredParts, succeeded, toolArgError,
   cannotReadFile, firstUnreadable
@@ -131,47 +132,33 @@ medakaCheckSchema = jObject [
 -- unknown module.
 export
 runCheckTool : Session -> PreludeInputs -> Json -> <IO> ToolReply
-runCheckTool session toolchain args = match (
+runCheckTool session toolchain args =
+  let within = max 0 (optionOr dependentsSeconds (intField "seconds" args))
+  runWithin session toolchain args (budgetOf (Some within))
+
+-- `runCheckTool` in what is left of [budget], which the search for what changed
+-- draws on as the checks do.
+runWithin : Session -> PreludeInputs -> Json -> Budget -> <IO> ToolReply
+runWithin session toolchain args budget = match (
   fieldStr "file" args,
   get "paths" args,
   fieldStr "source" args,
 )
   (None, None, None) =>
-    match changedSince "." (optionOr "HEAD" (fieldStr "since" args))
+    match changedSince toolchain.pnStdlibDir "." (fieldStr "since" args)
       Err why =>
         toolArgError
           "medaka_check: no `paths` were given, and \{why}, so which files changed is not known. Pass `paths`: the files you edited, and `dependents: true` to check every file that depends on them too."
-      Ok change if nothingChanged change =>
-        succeeded
-          (PlainText
-            "Nothing to check: no .mdk file under the working directory and no medaka.toml of its projects differs from \{optionOr "HEAD" (fieldStr "since" args)}, and none is untracked. Pass `paths` to check files all the same.")
-      Ok change =>
-        let changed =
-          change.chFiles
-            ++ filter
-              (manifest =>
-                not (any (reached => fst reached == manifest) change.chReached))
-              change.chManifests
-            ++ map (path => "\{path} (gone)") change.chGone
-            ++ map (path => "\{path} (a link)") change.chLinks
-            ++ map (path => "\{path} (a repository of its own)") change.chRepos
-        withStyle True args change.chFiles (() =>
-          checkChanged
-            session
-            toolchain
-            args
-            (if isEmpty changed then
-              []
-            else
-              [
-                "Changed: \{joinWith ", " (take mostChangedNamed changed)}\{andMore (length changed - mostChangedNamed)}",
-              ])
-            change)
-  (Some path, None, None) => checkAsked session toolchain args [path]
+      Ok change => checkWhatChanged
+        args
+        " Pass `paths` to check files all the same."
+        change
+        (said => checkChanged session toolchain budget args said change)
+  (Some path, None, None) => checkAsked session toolchain budget args [path]
   (None, Some _, None) => match pathsArg args
     None | Some [] =>
       toolArgError "medaka_check: 'paths' is a non-empty array of strings"
-    Some paths => checkAsked session toolchain args paths
+    Some paths => checkAsked session toolchain budget args paths
   (None, None, Some _) if any
     (key => boolField key False args)
     [
@@ -191,6 +178,57 @@ runCheckTool session toolchain args = match (
     toolArgError
       "medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"
 
+-- The answer to a check of [change], what was found to differ from a commit, which
+-- [check] makes after the lines it is given.  [otherwise] follows the word that nothing
+-- differs, and says how to check files all the same.
+checkWhatChanged : Json ->
+  String ->
+  Change ->
+  (List String -> <IO> ToolReply) ->
+  <IO> ToolReply
+checkWhatChanged args otherwise change check =
+  let base = option "HEAD" (b => b.bsName) change.chBase
+  let unborn =
+    if any (b => b.bsUnborn) change.chBase then
+      [
+        "The repository has no commit yet, so this compares with the empty tree: every file git does not ignore is in the change.",
+      ]
+    else
+      []
+  let nothing =
+    "Nothing to check: no .mdk file under the working directory and no medaka.toml of its projects differs from \{base}, and none is untracked.\{otherwise}"
+  let untouched =
+    H.fromList
+      (map (link => (link, ())) change.chUnseen
+        ++ map (reached => (fst reached, ())) change.chReached)
+  let differs path = isNone (H.get path untouched)
+  let changed =
+    filter differs change.chFiles
+      ++ filter differs change.chManifests
+      ++ map (path => "\{path} (gone)") change.chGone
+      ++ map (path => "\{path} (a link)") (filter differs change.chLinks)
+      ++ map (path => "\{path} (a repository of its own)") change.chRepos
+  let said =
+    if isEmpty changed then
+      []
+    else
+      [
+        "Changed: \{joinWith ", " (take mostChangedNamed changed)}\{andMore (length changed - mostChangedNamed)}",
+      ]
+  if nothingChanged change then
+    succeeded (match unlookedLines change
+      [] => PlainText (joinWith "\n" (unborn ++ [nothing]))
+      lines =>
+        Worded
+          (joinWith "\n" (unborn ++ [nothing] ++ lines))
+          (jObject [
+            ("files", jArray []),
+            ("incomplete", jArray (map JString lines)),
+          ]))
+  else
+    withStyle True args change.chFiles (() =>
+      check (unborn ++ said ++ unlookedLines change))
+
 mostChangedNamed : Int
 mostChangedNamed = 20
 
@@ -206,16 +244,20 @@ dependentsSeconds : Int
 dependentsSeconds = 60
 
 {- | `medaka check --changed`: the answer of a `medaka_check` with no file, for the
-   files that differ from the commit [since], and whether it holds an error.
-   `Err` says why no check was made. -}
+   files that differ from the commit [since], the last one when it is None, and
+   whether it holds an error.  `Err` says why no check was made. -}
 export
-checkChangedText : PreludeInputs -> String -> <IO> Result String (String, Bool)
-checkChangedText prelude since =
-  let reply =
-    runCheckTool
-      (newSession ())
-      prelude
-      (jObject [("since", JString since), ("seconds", JInt wholeDay)])
+checkChangedText : PreludeInputs ->
+  Option String ->
+  <IO> Result String (String, Bool)
+checkChangedText prelude since = do
+  let budget = budgetOf (Some wholeDay)
+  let args = jObject []
+  change <- mapErr
+    (changeUnknown since "medaka check <file.mdk>...")
+    (changedSince prelude.pnStdlibDir "." since)
+  let reply = checkWhatChanged args "" change (said =>
+    checkChanged (newSession ()) prelude budget args said change)
   let (text, doc) = structuredParts reply.body
   let hasError =
     any
@@ -236,8 +278,13 @@ andMore n = if n > 0 then " and \{intToString n} more" else ""
 
 -- The files the caller named: each as a program of its own, or under `dependents`
 -- with the files of its project that depend on it.
-checkAsked : Session -> PreludeInputs -> Json -> List String -> <IO> ToolReply
-checkAsked session toolchain args paths = match firstUnreadable paths
+checkAsked : Session ->
+  PreludeInputs ->
+  Budget ->
+  Json ->
+  List String ->
+  <IO> ToolReply
+checkAsked session toolchain budget args paths = match firstUnreadable paths
   Some (path, e) => cannotReadFile "medaka_check" path e
   None =>
     let files = distinctFiles paths
@@ -248,7 +295,7 @@ checkAsked session toolchain args paths = match firstUnreadable paths
       _ => any (inProject toolchain.pnStdlibDir) files
     withStyle False args files (() =>
       if dependents then
-        checkChanged session toolchain args [] (changeOf files [])
+        checkChanged session toolchain budget args [] (changeOf files [])
       else match checkedEach toolchain paths
         Err reply => reply
         Ok made => ToolReply {
@@ -341,17 +388,15 @@ joined before checked after =
 -- lines [said] first.
 checkChanged : Session ->
   PreludeInputs ->
+  Budget ->
   Json ->
   List String ->
   Change ->
   <IO> ToolReply
-checkChanged session toolchain args said change =
+checkChanged session toolchain budget args said change =
   let limit = max 1 (optionOr dependentsLimit (intField "limit" args))
-  let within = max 0 (optionOr dependentsSeconds (intField "seconds" args))
-  let started = monotonicSec ()
-  let inTime () = monotonicSec () - started < intToFloat within
-  let found =
-    checkWithDependents session toolchain limit (Some within) "." change
+  let inTime () = hasTime budget
+  let found = checkWithDependents session toolchain limit budget "." change
   let alone = checkedPrograms toolchain startsProgram found.cdAlone
   match alone found.cdReaders inTime
     Err reply => reply
@@ -413,7 +458,7 @@ checkChanged session toolchain args said change =
       let lateLine which files = match files
         [] => []
         late => [
-          "INCOMPLETE: these files \{which} and were NOT checked, the \{intToString within} seconds of the call being over (`seconds` gives it more): \{named late}",
+          "INCOMPLETE: these files \{which} and were NOT checked, the \{intToString (optionOr 0 budget.bgSeconds)} seconds of the call being over (`seconds` gives it more): \{named late}",
         ]
       let (dotLate, bareLate) =
         partition (file => any (== file) found.cdUnread) made.pcLate
@@ -422,6 +467,14 @@ checkChanged session toolchain args said change =
           ++ lateLine
             "in a dot directory of a project write an import that names what the change reaches"
             dotLate
+      -- The checks that found an error are told last.
+      let isOwnRed =
+        any (entry => not (isEmpty (errorsIn entry))) (items "files" own)
+      let checkLines =
+        if found.cdErrors > 0 && not isOwnRed then
+          ownLines ++ found.cdLines
+        else
+          found.cdLines ++ ownLines
       let files =
         found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
       -- The document is all an older client is given, so what the lines say
@@ -429,13 +482,12 @@ checkChanged session toolchain args said change =
       let listed key lines =
         if isEmpty lines then [] else [(key, jArray (map JString lines))]
       let incomplete =
-        filter
-          (Str.startsWith "INCOMPLETE:")
-          (said ++ lateLines ++ found.cdLines)
+        filter (Str.startsWith "INCOMPLETE:") (said ++ lateLines)
+          ++ found.cdIncomplete
       ToolReply {
         body =
           Worded
-            (joinWith "\n" (said ++ lateLines ++ found.cdLines ++ ownLines))
+            (joinWith "\n" (said ++ lateLines ++ checkLines))
             (jObject
               ([
                   ("files", jArray files),

@@ -195,7 +195,7 @@ Everything the library kept private stays private from the application.
 The constructor of an abstractly exported type cannot be imported:
 
 ```
-error: main.mdk:1:21: `Money` exports no constructors from module `money.amount`, which exports it abstractly; remove `(..)` or declare `Money` a `public export data` in `money.amount`
+error: main.mdk:1:21: `Money` exports no constructors from module `money.amount`, which exports it abstractly; remove `(..)` or declare `Money` a `public export data` in `money.amount` [R-NO-EXPORTED-CTORS]
   |
 1 | import money.amount.{Money(..)}
   |                      ^
@@ -206,7 +206,7 @@ has no `Debug` implementation, and the application cannot supply one, because it
 declares neither `Debug` nor `Money`:
 
 ```
-error: main.mdk:3:5: impl of `Debug` for `Money` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `Debug` or of one of the head's types (`core`, `money.amount`), or wrap the type in a local `data`
+error: main.mdk:3:5: impl of `Debug` for `Money` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `Debug` or of one of the head's types (`core`, `money.amount`), or wrap the type in a local `data` [T-ORPHAN-IMPL]
   |
 3 | impl Debug Money where
   |      ^
@@ -279,14 +279,14 @@ for a package that `../gamma/medaka.toml` names `gamma` is refused, at the manif
 with the line to write:
 
 ```
-./medaka.toml:5: dependency `g` is the package `gamma` (./../gamma), and a dependency is declared under its package's own name. Write `gamma = "../gamma"`, then import it as `gamma.<module>`.
+./medaka.toml:5: dependency `g` is the package `gamma` (./../gamma), and a dependency is declared under its package's own name. Write `gamma = "../gamma"`, then import it as `gamma.<module>`. [R-PACKAGE-MANIFEST]
 ```
 
 A dependency is a package, so its directory holds a `medaka.toml` that names it; a directory
 with none is refused at the line, and the message says what to create:
 
 ```
-./medaka.toml:5: dependency `gamma` (./../gamma) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Create ./../gamma/medaka.toml with `[package]` and `name = "gamma"`.
+./medaka.toml:5: dependency `gamma` (./../gamma) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Create ./../gamma/medaka.toml with `[package]` and `name = "gamma"`. [R-PACKAGE-MANIFEST]
 ```
 
 The project that starts the build needs neither a manifest nor a name. A package whose name
@@ -311,7 +311,7 @@ list = "../mylist"
 and is refused, at the manifest line:
 
 ```
-./medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in ./../mylist/medaka.toml and declare it under its new name.
+./medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in ./../mylist/medaka.toml and declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
 A package named `list` cannot be a dependency of this project. Named `mylist` in its own
@@ -323,7 +323,7 @@ library's `extra` module.
 that uses both would have two copies of every type `gamma` defines. That is refused:
 
 ```
-dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by `alpha` at app/../alpha/medaka.toml:6) and `app/../beta/../gamma2` (required by `beta` at app/../beta/medaka.toml:6). One name means one directory per build: declare `gamma` in the root manifest app/medaka.toml to choose.
+dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by `alpha` at app/../alpha/medaka.toml:6) and `app/../beta/../gamma2` (required by `beta` at app/../beta/medaka.toml:6). One name means one directory per build: declare `gamma` in the root manifest app/medaka.toml to choose. [R-PACKAGE-MANIFEST]
 ```
 
 The remedy the message names is for the application to declare `gamma` itself,
@@ -367,7 +367,7 @@ import, with the line to add:
 ```
 $ cd outer
 $ medaka check main.mdk
-error: main.mdk:1:0: import `app.apponly` in main.mdk: ./app/apponly.mdk belongs to package `app` (./app), not to `outer`. Add `app = "./app"` under `[dependencies]` in ./medaka.toml.
+error: main.mdk:1:0: import `app.apponly` in main.mdk: ./app/apponly.mdk belongs to package `app` (./app), not to `outer`. Add `app = "./app"` under `[dependencies]` in ./medaka.toml. [R-MODULE-LOAD]
   |
 1 | import app.apponly as P
   | ^
@@ -393,7 +393,7 @@ stdlib, so a dependency under that key would be refused. For such a package the 
 says why and offers no line:
 
 ```
-error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. `my-app` cannot be the key of that line: a dependency name is one import segment. Rename the package `my-app` in ./inner/medaka.toml, then declare it under its new name.
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. `my-app` cannot be the key of that line: a dependency name is one import segment. Rename the package `my-app` in ./inner/medaka.toml, then declare it under its new name. [R-MODULE-LOAD]
 ```
 
 The package is renamed in its own manifest, and then declared under that name.
@@ -407,7 +407,7 @@ the way. That spelling is refused, and the message names the declared one:
 ```
 $ cd app
 $ medaka check main.mdk
-error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core.mdk belongs to package `gamma` (./vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`.
+error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core.mdk belongs to package `gamma` (./vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`. [R-MODULE-LOAD]
   |
 1 | import vendor.gamma.core as V
   | ^
@@ -504,7 +504,7 @@ Nothing has been fetched yet, so the application does not check:
 ```
 $ cd ../invoices
 $ medaka check main.mdk
-./medaka.toml:7: dependency `billing` (`git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b`) is not fetched: its cache entry `/home/ada/.cache/medaka/pkg/billing/e57955dd754fd7194583ddd849a9e3c39a37247b` does not exist or is empty. Run `medaka fetch` here to fetch it.
+./medaka.toml:7: dependency `billing` (`git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b`) is not fetched: its cache entry `/home/ada/.cache/medaka/pkg/billing/e57955dd754fd7194583ddd849a9e3c39a37247b` does not exist or is empty. Run `medaka fetch` here to fetch it. [R-PACKAGE-MANIFEST]
 ```
 
 The message is at the manifest line, and it names the directory where the library is
@@ -742,7 +742,7 @@ money = "../money"
 
 ```
 $ medaka check main.mdk
-/home/ada/.cache/medaka/pkg/billing/e57955dd754fd7194583ddd849a9e3c39a37247b/medaka.toml:6: note: dependency `money` of `billing` (`git+file:///home/ada/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70`) is replaced by the root manifest's `money = "../money"` (./medaka.toml:8).
+/home/ada/.cache/medaka/pkg/billing/e57955dd754fd7194583ddd849a9e3c39a37247b/medaka.toml:6: note: dependency `money` of `billing` (`git+file:///home/ada/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70`) is replaced by the root manifest's `money = "../money"` (./medaka.toml:8). [W-PACKAGE-OVERRIDE]
 main : <Stdout> Unit
 ```
 

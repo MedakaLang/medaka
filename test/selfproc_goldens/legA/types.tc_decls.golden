@@ -7,11 +7,13 @@ addRecordIdentRaw : String -> String -> Ident -> List Field -> DataEnv -> DataEn
 addVariantIdentsRaw : String -> TyConOrigin -> List Variant -> DataEnv -> DataEnv
 addVariants : TcEnv -> TyConOrigin -> String -> List (String, Mono) -> SigVars -> List Int -> List Int -> List Int -> Mono -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 aliasDeclaredBy : String -> TabKey -> Bool
-aliasExpansionStep : GraphAliases -> Ty -> Option (TabKey, Ty)
-aliasNode : TabKey -> String
+aliasExpansionStep : GraphAliases -> Ty -> Option Ty
+aliasNodes : Decl -> List AliasNode
 aliasNormalDecl : GraphAliases -> Decl -> Decl
 aliasNormalMethod : GraphAliases -> IfaceMethod -> IfaceMethod
 aliasNormalRequire : GraphAliases -> Require -> Require
+aliasOccurrencesIn : GraphAliases -> Bool -> Ty -> List AliasOccurrence
+aliasOccurrencesOf : GraphAliases -> Decl -> List AliasOccurrence
 aliasSeedChain : List DeclEnvModule -> List (TabKey, AliasDecl) -> Map String AliasTable
 aliasesNamingAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
@@ -21,12 +23,14 @@ astTypeFreshTbl : ModuleCtx -> Ty -> ConvertedTy
 atSignature : ModuleCtx -> Ty -> (ModuleCtx -> a) -> a
 authorityParamLabel : (String, Option KindAnn) -> List (String, (EffLabel, Bool))
 binderIsPattern : GraphCtx -> List (String, Option EffAtomTy) -> List String -> String -> Bool
+binderUsesOf : ModuleCtx -> Ty -> List (String, Param) -> (List (String, Param), List (String, (Param, Authority)))
 buildAliasGraphEntry : Map String Unit -> (TabKey, (List String, Ty)) -> (String, List String)
 buildDeclEnvs : GraphCtx -> DeclEnvAcc -> DeclEnvModule -> List DeclEnvModule -> DeclEnvs
 builtinClassSet : String -> TyConOrigin -> Bool -> BuiltinClasses -> BuiltinClasses
 builtinClassesGo : List Decl -> BuiltinClasses -> BuiltinClasses
 builtinClassesOf : List Decl -> BuiltinClasses
-constraintAliasNormalForm : GraphAliases -> List TabKey -> Constraint -> Constraint
+checkAliasOccurrences : ModuleCtx -> Unit
+constraintAliasNormalForm : GraphAliases -> Constraint -> Constraint
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
 constraintMethodPredicateSlot : ModuleCtx -> List (String, Mono) -> SigVars -> List Int -> Constraint -> MethodPredicateSlot
@@ -52,7 +56,7 @@ declEnvOverlayIndex : List DeclEnvModule -> Map String (List OverlayHit)
 declEnvOwnerModules : List DeclEnvModule -> Map String (List String) -> Map String (List String)
 declEnvReachGo : Map String (List String) -> List DeclEnvModule -> Map String (Map String Unit) -> Map String (Map String Unit)
 declEnvReachIndex : List DeclEnvModule -> Map String (Map String Unit)
-declEnvRowAtomEntries : GraphCtx -> List (TabKey, List Polarity) -> List Decl -> List (TabKey, List (Option (List Atom)))
+declEnvRowAtomEntries : GraphCtx -> Map String (List (TabKey, List Polarity)) -> List Decl -> List (TabKey, List (Option (List Atom)))
 declEnvRowAtomsChain : GraphCtx -> Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))) -> List DeclEnvModule -> (Map String (List (TabKey, List (Option (List Atom)))), Map String (Map String (List (TabKey, List (Option (List Atom)))))) -> (Map String (List (TabKey, List (Option (List Atom)))), Map String (Map String (List (TabKey, List (Option (List Atom))))))
 declEnvRowAtomsEntries : GraphCtx -> Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))) -> Int -> DeclEnvModule -> List (TabKey, List (Option (List Atom)))
 declEnvRowKindEntries : GraphCtx -> Int -> DeclEnvModule -> List (TabKey, List Kind) -> List (TabKey, List Kind)
@@ -82,13 +86,15 @@ headAnnotTy : ModuleCtx -> Ty -> Mono
 ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
 implHeadScope : ModuleCtx -> List Ty -> ImplHeadVars
 importerDefiners : GraphCtx -> String -> String -> List (String, (String, String))
-inferParamRowAtoms : GraphCtx -> List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List (Option (List Atom))
+inferParamRowAtoms : GraphCtx -> Map String (List (TabKey, List Polarity)) -> List String -> List (Option KindAnn) -> List Variant -> List (Option (List Atom))
 installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
 instantiateSigTracked : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars, Option EffRow)
 intersectDeclAtoms : GraphCtx -> List (List Atom) -> List Atom
 isAliasDecl : Decl -> Bool
 isDirectInterfaceDecl : Decl -> Bool
 isEffectKind : Option KindAnn -> Bool
+judgeAliasRhs : ModuleCtx -> Decl -> Unit
+judgeAliases : ModuleCtx -> List Decl -> Unit
 kauthCells : List String -> List Kind -> List Mono -> List (String, Ref Authvar)
 kindIsDeclared : Kind -> Bool
 krowArgVarAtoms : GraphCtx -> List Kind -> List (Option (List Atom)) -> List Ty -> List (String, List Atom)
@@ -106,12 +112,14 @@ mintParamReprs : ModuleCtx -> List String -> List Kind -> List Mono
 moduleBindingsUnder : Map String Unit -> ExportView -> List String -> List Decl -> ModuleBindings -> List (String, ExportBinding)
 moduleDefinersUnder : ExportView -> Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
 modulePubDefiners : Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
+namedFirst : List AliasNode -> List AliasNode
 noExportsSeen : (Map String (List (String, ExportBinding)), Map String (List (String, ExportBinding)))
 numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
 overlayIndexDecl : DeclEnvModule -> Map String (List OverlayHit) -> Decl -> Map String (List OverlayHit)
 overlayIndexRow : Map String (List OverlayHit) -> DeclEnvModule -> Map String (List OverlayHit)
 overlayNamesOf : Decl -> List String
 overlayUnattributed : Decl -> Decl
+ownScopeOf : ModuleCtx -> List Ty -> (List (String, Mono), SigVars)
 padCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 paramEtbl : List String -> List Kind -> List Mono -> SigVars
 paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (Option (List Atom)))
@@ -131,13 +139,13 @@ recordParamRowAtoms : ModuleCtx -> TyConOrigin -> String -> List (Option (List A
 recordSolvedKinds : ModuleCtx -> TyConOrigin -> String -> Option (TabKey, List Kind) -> Unit
 reexportDefiners : Map String (List (String, (String, String))) -> List UsePath -> List (String, (String, String))
 reexportDefinersOf : Map String (List (String, (String, String))) -> UsePath -> List (String, (String, String))
+registerAliases : TcEnv -> List Decl -> List Decl -> TcEnv
 registerAllData : TcEnv -> List Decl -> TcEnv
-registerAllDataGo : TcEnv -> List Decl -> TcEnv
 registerAllDataScoped : TcEnv -> List Decl -> List Decl -> TcEnv
 registerData : TcEnv -> Decl -> TcEnv
-registerDeclsAliasesFirst : TcEnv -> List Decl -> TcEnv
 registerNamedFieldVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List String -> List Variant -> List (List (String, KindAnn)) -> Unit
 registerNamedFieldVariantsGo : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List String -> List Variant -> List (List (String, KindAnn)) -> Unit
+registerPastAliases : TcEnv -> List Decl -> TcEnv
 registerRecordInfoKeyed : ModuleCtx -> TyConOrigin -> String -> String -> List String -> List Kind -> List String -> List (String, KindAnn) -> List Field -> Unit
 registerVariants : TyConOrigin -> TcEnv -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 registeringAt : Option Loc -> TcEnv -> (TcEnv -> TcEnv) -> TcEnv
@@ -155,19 +163,21 @@ sigToScheme : ModuleCtx -> Ty -> Scheme
 sigToSchemeTvs : ModuleCtx -> Ty -> SigScheme
 sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> SigScheme
 sigTyVarNames : Ty -> List String -> List String -> List String
+sigVarsBeside : List String -> ModuleCtx -> List (String, List Kind) -> Ty -> List String -> List (String, Param) -> SigVars
 sigVarsForWith : ModuleCtx -> List (String, List Kind) -> Ty -> List String -> List (String, Param) -> SigVars
 sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
 signatureNames : ModuleCtx -> List (String, List Kind) -> Ty -> (List String, List String, List (String, Param))
 signatureTypes : Ty -> List Ty
 slotAtoms : List String -> List Atom -> List (Option (List Atom)) -> List (String, List Atom)
 spanlessTy : Ty -> Ty
-stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
+stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (DriveInputs, List Decl, List (String, List Decl))
+standingSpine : ModuleCtx -> Ty -> Ty
 tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 topFnNamesUnder : ExportView -> List Decl -> List String
 topValueNamesUnder : ExportView -> List Decl -> List String
-tyAliasNormalForm : GraphAliases -> List TabKey -> Ty -> Ty
-tyAliasNormalFormKids : GraphAliases -> List TabKey -> Ty -> Ty
+tyAliasNormalForm : GraphAliases -> Ty -> Ty
+tyAliasNormalFormKids : GraphAliases -> Ty -> Ty
 tyConNamesInConstraint : Constraint -> List String
 tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
@@ -179,4 +189,5 @@ withDeclParamKinds : ModuleCtx -> List Decl -> List (String, List Decl) -> (List
 withDeclaredKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 withWrittenBound : List (String, (Param, Authority)) -> (String, Ref Authvar) -> (String, Ref Authvar)
+withoutCyclicAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 writtenMono : ModuleCtx -> Ty -> Mono

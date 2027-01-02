@@ -8,28 +8,30 @@
 
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
-  orderRefusal, orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg,
-  refusalSubject, authorityTermTextIn, pathRefusalText, residualFailureMsg,
-  starSpelling
+  pastRootHelp, orderRefusal, orderRefusalMsg, namePatternRefusal,
+  namePatternRefusalMsg, refusalSubject, authorityTermTextIn, pathRefusalText,
+  residualFailureMsg, residualOrderMsg, starSpelling
 }
 import types.tc_types.{ModuleCtx}
-import types.tc_diag.{pushTypeErrorAt}
+import types.tc_diag.{pushTypeErrorAt, pushTypeErrorBehind, typeScopeHere}
+import types.type_spelling.{labelIn}
+import types.publish.{Behind(..)}
 import types.tc_param_kinds.{appliedKinds}
 import types.tc_whole_labels.{labelKeyName}
 import types.tc_decl_envs.{Kind(..)}
 import types.tc_mono.{tyAppSpine}
 import types.tc_env.{domainHasPatterns, tyTabKey}
 import support.diag_codes.{DiagCode(..)}
-import types.effect_domain.{PathRefusal(..), orderKey}
+import types.effect_domain.{Param, PathRefusal(..), orderKey}
 import types.effect_authority.{
   Authority(..), Authvar(..), authConsts, authDomainTop, authHasVars, authIsTop,
   authOrder, authvarDomain, authvarId, authvarIsPattern, authvarBound,
   renderQualifierWith, authvarName, authVars
 }
-import types.effect_rows.{effLabelName}
+import types.effect_rows.{EffLabel(..), effLabelName}
 import types.repr.{noTypeNames, ppAuthority}
 import frontend.ast.{
-  EffAtomTy(..), authTermNames, EffParamTy(..), Loc(..), Ty(..)
+  EffAtomTy(..), authTermNames, writtenTerms, EffParamTy(..), Loc(..), Ty(..)
 }
 import map.{Map}
 import support.util.{
@@ -54,18 +56,15 @@ reportAuthorityFailure : ModuleCtx ->
   Authority ->
   Unit
 reportAuthorityFailure mctx loc origin lower upper =
-  pushTypeErrorAt
+  reportAuthorityPast
     mctx
-    TAuthority
     loc
-    (authorityFailureMsg
-      mctx
-      mctx.mcCells.currentFn.value
-      None
-      origin
-      lower
-      upper
-      (Some upper))
+    mctx.mcCells.currentFn.value
+    None
+    origin
+    lower
+    upper
+    (Some upper)
 
 -- Both halves of one index equality render the same message (the two terms
 -- in one order), so the second is the same (code, span, message) and is
@@ -96,22 +95,59 @@ reportIndexFailure mctx covering loc a b = pushTypeErrorAt
 -- [label]: the key of the label the obligation came from, when it came from
 -- a row's atom.
 export
-authorityFailureMsg : ModuleCtx ->
+reportAuthorityPast : ModuleCtx ->
+  Option Loc ->
   String ->
   Option String ->
   Option String ->
   Authority ->
   Authority ->
   Option Authority ->
-  String
-authorityFailureMsg mctx name label origin lower upper written =
+  Unit
+reportAuthorityPast mctx loc name label origin lower upper written =
   let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
   let hi = ppAuthority ctx cnt (boundAsWritten upper written)
   match origin
-    Some callee => residualFailureMsg callee lo hi
-    None => boundFailureMsg mctx name label lower lo hi upper written
+    Some callee =>
+      let message = match (orderRefusal lower upper, authConsts upper)
+        (Some p, Some (bound :: _)) =>
+          residualOrderMsg callee hi (labelHere mctx p) bound p
+        _ => residualFailureMsg callee lo hi
+      pushTypeErrorAt mctx TAuthority loc message
+    None if pastPatternBinder mctx upper =>
+      pushTypeErrorBehind
+        mctx
+        TAuthority
+        loc
+        "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses"
+        (pastRootHelp (patternExtendAdvice upper))
+        (pastRoots lower upper)
+    None =>
+      pushTypeErrorAt
+        mctx
+        TAuthority
+        loc
+        (boundFailureMsg mctx name label lower lo hi upper written)
+
+-- Whether the bound is one the caller chooses for a pattern-ranging binder, and nothing
+-- nearer explains the refusal.
+pastPatternBinder : ModuleCtx -> Authority -> Bool
+pastPatternBinder mctx upper =
+  authHasVars upper
+    && allList authvarIsPattern (authVars upper)
+    && not (mentionsOpened mctx upper)
+    && not (binderIn mctx.mcCells.displayHiddenBindersRef upper)
+
+-- The path binders a value of the whole domain is refused under: what a text built from
+-- one reaches where its bound is lost on the way.
+pastRoots : Authority -> Authority -> Behind
+pastRoots lower upper =
+  if authIsTop lower && orderKey (authDomainTop upper) == "path" then
+    TcPastRoots (filterMap authvarName (authVars upper))
+  else
+    TcAlone
 
 -- The bound a refusal prints.  [upper] may be a written text bound as a path
 -- reads it (`unprovenFailure`, compiler/types/effect_solver.mdk), which is not
@@ -157,8 +193,6 @@ boundFailureMsg mctx name label lower lo hi upper written =
   else if authHasVars upper
     && binderIn mctx.mcCells.displayHiddenBindersRef upper then
     "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted: the `display` call written here is this module's own, not the prelude's, so the string is not known to derive from \{hi}; build it with `++` from the named argument"
-  else if authHasVars upper && allList authvarIsPattern (authVars upper) then
-    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; \{patternExtendAdvice upper}, or widen the declared row to the label bare"
   else if authHasVars upper then
     ordinaryBoundFailureMsg mctx name label lower lo hi upper
   else if solvedUpper mctx written then match authorityPathRefusal lower upper
@@ -175,7 +209,8 @@ boundFailureMsg mctx name label lower lo hi upper written =
     authConsts upper,
     namePatternRefusal lower upper,
   )
-    (Some p, Some (bound :: _), _) => orderRefusalMsg name hi bound p
+    (Some p, Some (bound :: _), _) =>
+      orderRefusalMsg name hi (labelHere mctx p) bound p
     (_, _, Some p) => namePatternRefusalMsg name hi p
     _ =>
       let why = match authorityPathRefusal lower upper
@@ -184,20 +219,26 @@ boundFailureMsg mctx name label lower lo hi upper written =
       if indexFixedUpper mctx written
         && not (signatureWritesIndex mctx name) then
         "\{refusalSubject name} reaches \{lo} where the value's type has the index \{hi}; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from\{why}"
-      else match boundedBinderIn lower
+      else match boundedBinderIn mctx lower
         Some (binder, bound) =>
           "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, and its signature bounds `\{binder}` by `@\{bound}`, which is wider; narrow the bound written on `\{binder}`, or widen the bound it is passed to\{why}"
         None =>
           "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
 
+-- The label that reads a literal in the domain of [p] in the module being checked.
+export
+labelHere : ModuleCtx -> Param -> Option String
+labelHere mctx = labelIn (typeScopeHere mctx)
+
 -- The first binder of [lower] that its signature writes a bound on, by name,
 -- with the bound as a qualifier spells it.
-boundedBinderIn : Authority -> Option (String, String)
-boundedBinderIn lower =
+boundedBinderIn : ModuleCtx -> Authority -> Option (String, String)
+boundedBinderIn mctx lower =
   head
     (filterMap
       (cell => match (authvarName cell, authvarBound cell)
-        (Some n, Some bound) => Some (n, renderQualifierWith (_ => "_") bound)
+        (Some n, Some bound) =>
+          Some (n, renderQualifierWith (labelHere mctx) (_ => "_") bound)
         _ => None)
       (authVars lower))
 
@@ -306,7 +347,8 @@ signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
 
 writtenIndexSlots : List Kind -> List Ty -> List Unit
 writtenIndexSlots ((KAuth _ _) :: ks) ((TyAuth ps _) :: as2) =
-  if listLen (authTermNames ps) < listLen ps then
+  let terms = writtenTerms ps
+  if listLen (authTermNames terms) < listLen terms then
     () :: writtenIndexSlots ks as2
   else
     writtenIndexSlots ks as2
@@ -322,7 +364,9 @@ namedArgDomains (TyConstrained _ t) = namedArgDomains t
 namedArgDomains _ = []
 
 -- What [readSlots] reads off the argument list of every registered head, given its
--- declared kinds, and of every abstract head [scope] gives kinds to.
+-- declared kinds, and of every abstract head [scope] gives kinds to.  The argument of an
+-- alias's `Authority` parameter fills that parameter's slot, wherever the expansion
+-- put it.
 export
 authSlotNamesIn : ModuleCtx ->
   List (String, List Kind) ->
@@ -358,15 +402,34 @@ authSlotNamesIn mctx scope readSlots (TyFun a b) =
     ++ authSlotNamesIn mctx scope readSlots b
 authSlotNamesIn mctx scope readSlots (TyTuple ts) =
   flatMap (authSlotNamesIn mctx scope readSlots) ts
-authSlotNamesIn mctx scope readSlots (TyEffect _ _ t) =
-  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyEffect atoms _ t) =
+  flatMap (atom => argumentSlotsIn mctx scope readSlots atom.eatParam) atoms
+    ++ authSlotNamesIn mctx scope readSlots t
 authSlotNamesIn mctx scope readSlots (TyConstrained _ t) =
   authSlotNamesIn mctx scope readSlots t
 authSlotNamesIn mctx scope readSlots (TyNamed _ t _) =
   authSlotNamesIn mctx scope readSlots t
-authSlotNamesIn mctx scope readSlots (TyQual t _ _) =
-  authSlotNamesIn mctx scope readSlots t
-authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+authSlotNamesIn mctx scope readSlots (TyQual t terms _) =
+  flatMap (argumentSlotsIn mctx scope readSlots) terms
+    ++ authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyRow atoms _ _) =
+  flatMap (atom => argumentSlotsIn mctx scope readSlots atom.eatParam) atoms
+authSlotNamesIn mctx scope readSlots (TyAuth terms _) =
+  flatMap (argumentSlotsIn mctx scope readSlots) terms
+authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _) = []
+
+-- What [readSlots] reads off the slot of each alias argument in a term.
+argumentSlotsIn : ModuleCtx ->
+  List (String, List Kind) ->
+  (List Kind -> List Ty -> List a) ->
+  EffParamTy ->
+  List a
+argumentSlotsIn mctx scope readSlots (EPArg l o pat arg) =
+  readSlots [KAuth (EffLabel l o) pat] [arg]
+    ++ authSlotNamesIn mctx scope readSlots arg
+argumentSlotsIn mctx scope readSlots (EPProduct axes) =
+  flatMap (snd >> argumentSlotsIn mctx scope readSlots) axes
+argumentSlotsIn _ _ _ (EPTop | EPLit _ | EPName _ | EPSet _ | EPIn _ _ _) = []
 
 -- What [readAtom] reads off every effect atom a written type holds.
 export

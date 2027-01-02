@@ -31,6 +31,7 @@ def patS : Pat → String
   | .exact t => " " ++ quote t
   | .pre [] => ""
   | .pre t => " " ++ quote (t ++ ['*'])
+  | .dir d => " " ++ quote (d ++ ['/', '*'])
 
 /-- The name of the authority variable where a type is written: a function's is its
     binder `x0`, a data type's its parameter `p0`. -/
@@ -64,6 +65,7 @@ def authArgS (inData : Bool) (q : ATm) : String :=
     | [.pre []] => "*"
     | [.exact t] => quote t
     | [.pre t] => quote (t ++ ['*'])
+    | [.dir d] => quote (d ++ ['/', '*'])
     | _ => "?"
 
 def strS (inData : Bool) (q : ATm) : String :=

@@ -4,12 +4,37 @@ import fs.{findProgram}
 import support.util.{envOr}
 import string.{contains, startsWith, trimAscii}
 import driver.cc_version.{ccVersionText, installedDir}
+import driver.install_root.{installedRoot}
 import support.path.{joinPath}
 
--- The C compiler a native build and its library probes run: `CC`, or clang.
+-- The C compiler a native build and its library probes run: `CC`, else the clang this install
+-- carries, else the one on `PATH`.
 export
 buildCc : Unit -> <IO> String
-buildCc () = envOr "CC" "clang"
+buildCc () = envOr "CC" (optionOr "clang" (carriedClang (installedRoot ())))
+
+-- The clang a release package holds at `toolchain/bin` under its root (scripts/make_dist.sh),
+-- with the `ld.lld` of its version beside it.  A checkout and a macOS package hold none.
+carriedClang : String -> <IO> Option String
+carriedClang root =
+  findProgram (joinPath (joinPath root "toolchain/bin") "clang")
+
+-- The link flag with which the carried clang finds the gcc of Amazon Linux on arm64: LLVM's
+-- clang looks for gcc's start files under a list of target names that holds Amazon's for
+-- x86-64 alone.  Another clang is not given it, since clang 17 and older refuse it.
+export
+gccLookupFlags : String -> <IO> List String
+gccLookupFlags cc =
+  if carriedClang (installedRoot ()) == Some cc then
+    gccLookupFlagsIn "/usr/lib/gcc"
+  else
+    []
+
+-- `gccLookupFlags`, given the directory that holds one directory for each gcc target.
+gccLookupFlagsIn : String -> <IO> List String
+gccLookupFlagsIn gccDir =
+  let triple = "aarch64-amazon-linux"
+  if fileExists (joinPath gccDir triple) then ["--gcc-triple=\{triple}"] else []
 
 -- Whether the host is Darwin.  A probe that cannot run answers no, so every caller takes the
 -- GNU default.
@@ -168,6 +193,24 @@ clangMissingError cc =
     "error: \{cc} not found; install the Xcode Command Line Tools with `xcode-select --install`"
   else
     "error: \{cc} not found; install it with `apt install clang`"
+
+-- What to install, when a failed compile or link says that the system has no C development
+-- files (libc's headers, the C start files, libgcc); "" for any other failure.
+export
+cDevFilesHint : String -> String
+cDevFilesHint message =
+  if any (sign => contains sign message) missingCDevFiles then
+    "\nthis system has no C development files; install them with `apt install build-essential` (Debian, Ubuntu), `dnf install gcc` (Fedora, RHEL) or `xcode-select --install` (macOS)"
+  else
+    ""
+
+-- clang's words for an absent libc header, then lld's and GNU ld's for the files gcc's package
+-- holds.  <setjmp.h> is the first header the runtime includes.
+missingCDevFiles : List String
+missingCDevFiles = [
+  "'setjmp.h' file not found", "cannot open crt", "cannot find crt",
+  "library -lgcc", "cannot find -lgcc"
+]
 
 -- Optimization level is overridable via MEDAKA_CLANG_OPT (default -O2). The
 -- oracle build (test/build_oracles.sh) sets a lower level: those are throwaway

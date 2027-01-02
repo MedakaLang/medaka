@@ -45,7 +45,7 @@ rule =
       summary =
         "monadic bind whose continuation just wraps a pure transformation (`andThen m (x => pure body)`). Prefer `map` (functor law: m >>= (pure . f) ≡ fmap f m)",
       doc =
-        "A monadic bind whose continuation only wraps a pure transformation in `pure` is `map`, by the functor law `m >>= (pure . f) == fmap f m`.\n\nBefore:\n  andThen m (x => pure (f x))\nAfter:\n  map f m",
+        "An `andThen` whose function does nothing but wrap its result in `pure`. `map` applies a function inside an `Option`, a `Result` or a similar type without the wrapping.\n\nBefore:\n  nextPort : Option Int -> Option Int\n  nextPort port = andThen port (n => pure (n + 1))\n\n  main = println (debug (nextPort (Some 80)))\nAfter:\n  nextPort : Option Int -> Option Int\n  nextPort port = map (+ 1) port\n\n  main = println (debug (nextPort (Some 80)))",
       category = Style,
       scope = Universal,
       ratchet = Gated,

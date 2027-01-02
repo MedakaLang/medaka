@@ -527,9 +527,13 @@ unparsedReason why = match items "unparsedFiles" why
 otherProjectsReason : Json -> List String
 otherProjectsReason why = match items "otherProjects" why
   [] => []
-  dirs => [
-    "these directories are projects of their own and were not searched; pass one as `file`: \{joinWith ", " (filterMap asString dirs)}",
-  ]
+  dirs =>
+    let total = countField "otherProjectsCount" why
+    let more =
+      if total > length dirs then " and \{total - length dirs} more" else ""
+    [
+      "these directories are projects of their own and were not searched; pass one as `file`: \{joinWith ", " (filterMap asString dirs)}\{more}",
+    ]
 
 unresolvedReason : Json -> List String
 unresolvedReason why = match items "unresolvedNames" why
@@ -598,10 +602,16 @@ searchSummary doc =
       [
         "Not searched: the projects below this one. Of them, these have it in a file: \{joinWith ", " (take mostBelow dirs)}\{more}. Pass one as `file`.",
       ]
+  let library = match countField "heldInLibrary" doc
+    0 => []
+    n => [
+      "The library declares \{counted n "exported name"} that \{if n == 1 then "matches" else "match"}, not listed: pass `scope` \"library\" or \"all\".",
+    ]
   joinWith
     "\n"
     (incompleteLines doc
-      ++ (headline :: below ++ flatMap (symbolRowLines True) rows ++ next))
+      ++ (headline
+        :: library ++ below ++ flatMap (symbolRowLines True) rows ++ next))
 
 -- How many projects below a search names.
 mostBelow : Int

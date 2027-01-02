@@ -43,7 +43,7 @@ run, and only then.
 Leave the kind off and the compiler asks for it:
 
 ```
-error: indexed.mdk:3:11: type parameter `e` of `Job` is used as an effect row, but its head does not declare it one; declare the head as `Job (e : Effect) ...`
+error: indexed.mdk:3:11: type parameter `e` of `Job` is used as an effect row, but its head does not declare it one; declare the head as `Job (e : Effect) ...` [T-EFFECT-KIND-MISMATCH]
   |
 3 |   | Later (Unit -> <e> Job e a)
   |            ^
@@ -89,10 +89,11 @@ not a `Job <> Unit`, and a function that only accepts the latter refuses the
 former where it is built:
 
 ```
-error: indexed.mdk:13:47: performs <Stdout> where only <> is allowed
+error: indexed.mdk:13:47: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 13 | main = println (runPure (delay (() => putStrLn "sneaky")))
   |                                                ^
+  help: `Stdout` comes from `putStrLn`
 ```
 
 Here `runPure : Job <> a -> a` runs a job with no row of its own, which is honest
@@ -102,7 +103,7 @@ fixed and reports the callback that does not fit. When the two indices are both
 already written, the message names the invariance directly:
 
 ```
-error: indexed.mdk:4:10: effect index mismatch: <Stdout> vs <>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, `<Stdout | e>`
+error: indexed.mdk:4:10: effect index mismatch: <Stdout> vs <>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, `<Stdout | e>` [T-EFFECT-INDEX-MISMATCH]
   |
 4 | widen j = j
   |           ^

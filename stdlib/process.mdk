@@ -1,32 +1,58 @@
-{- | Child processes: starting a program, exchanging bytes with it, and
-   collecting its exit status.
+{- | Running other programs, to their end or alongside this one.
 
-   `start` runs a program and answers a `Process`, a handle the caller owns
-   until `dispose` releases it. `tryRead` and `tryWrite` move bytes through
-   the child's pipes, `pollExit` asks whether it has exited, `signal` asks
-   it to stop, and `closeStdin` ends its input. None of them waits: each
+   `run` runs a program to its end and gives back its output and how it ended.
+   Its options include the working directory, the environment, the input and a
+   time limit. `runAttached` runs one on this program's own terminal, as an
+   editor needs. Where no option is needed, `io.runCommandOk` takes only the
+   command and its arguments.
+
+   ```medaka
+   import process.{inheritOptions, run}
+
+   main : <Exec "git", FileRead, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let opts = { inheritOptions () | arguments = ["status", "--short"] }
+     let result = resultOrPanic "git" (run "git" opts)
+     putStr result.out
+     ePutStr result.err
+   ```
+
+   On Linux a program started by a built one can do only what the effect row of
+   the main function grants, and under `medaka run --policy` only what the
+   policy grants. Here git can read the repository because the row names
+   `FileRead`, which nothing in the program itself performs. Without it the
+   program still compiles, and git reports "not a git repository". Write the
+   signature of the main function with the `FileRead`, `FileWrite` and `Net`
+   that the child needs.
+
+   `medaka run` refuses a program that starts another one, unless a policy
+   grants it: `medaka run --policy <file>`, with the program to start under
+   `Exec`. A program built with `medaka build` needs no policy. The operations
+   here work on Linux, and answer `Unsupported` on another platform.
+
+   The rest of the module is for a child that this program talks to while it
+   runs. `start` runs a program and answers a `Process`, a handle the caller
+   owns until `dispose` releases it. `tryRead` and `tryWrite` move bytes
+   through the child's pipes, `pollExit` asks whether it has exited, `signal`
+   asks it to stop, and `closeStdin` ends its input. None of them waits: each
    reports what is true now. The `process_async` module adds the waiting
    forms, with deadlines and cancellation.
 
    `Process` and `LaunchTicket` are prelude types, in scope without an
    import. Each carries the program's path, the one its `Exec` effect names.
 
-   The child inherits nothing it is not given. The program is an absolute
-   path, run directly with no shell and no search of `PATH`; `run` and its
-   kin also take a name, as described there. Its environment is
-   exactly the `environment` list, and each of its standard streams is a pipe to
-   this program, the null device, or with `Inherit` this program's own stream,
-   which is what `spawnOptions` starts from. No other open file reaches it. An
-   `Exec` bound holds of the file that would run, with links resolved.
+   `start` needs the program's absolute path, and runs it directly, with no
+   shell and no search of `PATH`. `run` and `runAttached` also accept a name
+   such as `"git"`. An `Exec` bound holds of the file that would run, with
+   links resolved.
 
-   To run a command and collect its output in one call, `runCommand` and
-   `io.runCommandOk` are simpler. Use this module when the child is long
-   lived, or when the program talks to it while it runs.
+   The child inherits nothing it is not given. Its environment is exactly the
+   `environment` list, and each of its standard streams is a pipe to this
+   program, the null device, or with `Inherit` this program's own stream,
+   which is what `spawnOptions` starts from. No other open file reaches it.
 
-   The operations work on Linux, in a program built with `medaka build` and
-   under `medaka run --policy <file>` when the policy grants `Exec` for the
-   program. Without a policy `medaka run` refuses a program that reaches
-   them, and on another platform they answer `Unsupported`. -}
+   [Child processes](../advanced/concurrency-3-processes.md) explains how to
+   talk to a running program and how to stop it. -}
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B
@@ -119,7 +145,20 @@ ownDir _ = match currentDir ()
    `dir` are resolved here, under that row, and `workDirPath` gives the
    resolved path. A resolved path that is not valid UTF-8 cannot be kept as
    text, and is an `Err` of kind `io_error.InvalidData`; so is one that holds
-   U+FFFD, unless `dir` is that path itself. -}
+   U+FFFD, unless `dir` is that path itself.
+
+   ```medaka
+   import process.{run, runOptions, workDirAt}
+
+   -- git may read files only because this row says so.
+   main : <Exec "git", FileRead, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let dir = resultOrPanic "site" (workDirAt "/srv/site")
+     let opts = { runOptions | workDir = dir, arguments = ["status"] }
+     let result = resultOrPanic "git" (run "git" opts)
+     putStr result.out
+     ePutStr result.err
+   ``` -}
 export
 workDirAt : (dir : String) -> <FileRead dir> Result IoError WorkDir
 workDirAt dir =
@@ -384,6 +423,9 @@ hostMessage : Int -> String -> String
 hostMessage 0 step = step
 hostMessage _ "interpreter missing" =
   "the file exists; the interpreter its #! line names was not found"
+-- The kernel's profile of the run refused it, which the runtime says in full.
+hostMessage 13 step
+  | stringStartsWith "permission denied: " step = step
 hostMessage number _ = errnoText number
 
 errnoCode : Int -> String
@@ -539,7 +581,26 @@ submit program opts =
    `Ok` carries the process, which the caller owns until `dispose`. The wait
    lasts as long as the launch does and has no time limit; `submit` is the
    form that does not wait. A running process says nothing about whether the
-   program has finished starting up. -}
+   program has finished starting up.
+
+   ```medaka
+   import process.{inheritOptions, pid, spawnOptions, start}
+
+   -- The row names `FileRead` and `Net` for the server: it reads the files it
+   -- serves and opens a socket.
+   main : <Exec "/usr/bin/python3", FileRead, Net, Env, Stdout, Stderr> Unit
+   main =
+     let opts = { spawnOptions |
+       arguments = ["-m", "http.server", "--bind", "127.0.0.1", "8000"],
+       workDir = (inheritOptions ()).workDir,
+     }
+     match start "/usr/bin/python3" opts
+       Ok server =>
+         println "serving as process \{resultOrPanic "pid" (pid server)}"
+       Err e =>
+         ePutStrLn "no server: \{e}"
+         exit 1
+   ``` -}
 export
 start : (program : String) ->
   SpawnOptions ->
@@ -612,7 +673,22 @@ exitStatus _ = panic "process: invalid exit status ABI"
 {- | The exit status of the child, or `None` while it is still running.
 
    Never waits. Once the child has exited, every later call gives the same
-   status. -}
+   status.
+
+   ```medaka
+   import process.{ExitStatus, ProcessError, pollExit}
+   import time.{sleep}
+   import time.duration.{millis}
+
+   -- Asks again after a pause, until the child has ended.
+   waitFor : Process p -> <Exec p, Clock> Result ProcessError ExitStatus
+   waitFor child = match pollExit child
+     Err e => Err e
+     Ok (Some status) => Ok status
+     Ok None =>
+       sleep (millis 20)
+       waitFor child
+   ``` -}
 export
 pollExit : Process p -> <Exec p> Result ProcessError (Option ExitStatus)
 pollExit p = match processPollExitRaw p
@@ -631,7 +707,25 @@ closeStdin p = mapErr rawError (processCloseStdinRaw p)
    started with `OwnGroup`.
 
    `Err` when the child has already exited and been collected, or the handle
-   has been disposed. Nothing is sent in that case. -}
+   has been disposed. Nothing is sent in that case.
+
+   ```medaka
+   import process.{ProcessError, ProcessSignal(..), pollExit, signal}
+   import time.{sleep}
+   import time.duration.{seconds}
+
+   -- Asks the child to exit, and kills it if it is still running two seconds
+   -- later.
+   stop : Process p -> <Exec p, Clock> Result ProcessError Unit
+   stop child = match signal child Terminate
+     Err e => Err e
+     Ok () =>
+       sleep (seconds 2)
+       match pollExit child
+         Ok None => signal child Kill
+         Ok (Some _) => Ok ()
+         Err e => Err e
+   ``` -}
 export
 signal : Process p -> ProcessSignal -> <Exec p> Result ProcessError Unit
 signal p which = mapErr rawError (processSignalRaw p (signalCode which))
@@ -658,7 +752,30 @@ outputStreamCode ChildStderr = 2
    waiting.
 
    `None` means nothing is available yet. `Some` of an empty byte string
-   means the child has closed the stream. `limit` must be from 1 to 65536. -}
+   means the child has closed the stream. `limit` must be from 1 to 65536.
+
+   ```medaka
+   import bytes as B
+   import bytes.{Bytes}
+   import list.{reverse}
+   import process.{OutputStream(..), ProcessError, tryRead}
+   import time.{sleep}
+   import time.duration.{millis}
+
+   -- Reads on until the child has closed its standard output. The list holds
+   -- the pieces read so far, the last one first.
+   readAll : Process p -> List Bytes -> <Exec p, Clock> Result ProcessError Bytes
+   readAll child pieces = match tryRead child ChildStdout 65536
+     Err e => Err e
+     Ok None =>
+       sleep (millis 5)
+       readAll child pieces
+     Ok (Some piece) =>
+       if B.isEmpty piece then
+         Ok (B.concat (reverse pieces))
+       else
+         readAll child (piece :: pieces)
+   ``` -}
 export
 tryRead : Process p ->
   OutputStream ->
@@ -674,7 +791,29 @@ tryRead p stream limit =
 
    The result is the number of bytes written, which may be fewer than
    `count`: one call writes at most 65536. `None` means the pipe is full.
-   `Err InvalidIO` when the window runs outside `bytes`. -}
+   `Err InvalidIO` when the window runs outside `bytes`.
+
+   ```medaka
+   import bytes as B
+   import bytes.{Bytes}
+   import process.{ProcessError, closeStdin, tryWrite}
+   import time.{sleep}
+   import time.duration.{millis}
+
+   -- Sends `input` from `offset` on, then tells the child that it has it all.
+   sendInput : Process p ->
+     Bytes ->
+     Int ->
+     <Exec p, Clock> Result ProcessError Unit
+   sendInput child input offset
+     | offset == B.length input = closeStdin child
+     | otherwise = match tryWrite child input offset (B.length input - offset)
+       Err e => Err e
+       Ok (Some count) => sendInput child input (offset + count)
+       Ok None =>
+         sleep (millis 5)
+         sendInput child input offset
+   ``` -}
 export
 tryWrite : Process p ->
   Bytes ->
@@ -786,7 +925,19 @@ runOptions = RunOptions {
    is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
 
    When the current directory cannot be read, for instance because it has
-   been removed, `workDir` stays the root. -}
+   been removed, `workDir` stays the root.
+
+   ```medaka
+   import env as Env
+   import process.{RunOptions, inheritOptions}
+
+   -- This program's environment, with messages in English and dates and numbers
+   -- in the plain format.
+   plainOutput : Unit -> <Env> RunOptions
+   plainOutput () = { inheritOptions () |
+     environment = Env.override [("LC_ALL", "C")] (environment ()),
+   }
+   ``` -}
 export
 inheritOptions : Unit -> <Env> RunOptions
 inheritOptions _ =
@@ -1247,7 +1398,26 @@ pipedFd _ _ _ = Ok (0 - 1)
    wrote, as `run` does with text.
 
    The same as `run`, except that `out` and `err` are the child's output
-   unchanged. -}
+   unchanged.
+
+   ```medaka
+   import bytes.{writeStderr}
+   import fs.{writeFileBytes}
+   import process.{ExitStatus(..), RunEnd(..), inheritOptions, runBytes}
+
+   -- git may read files only because this row says so.
+   main : <Exec "git", FileRead, FileWrite "source.zip", Clock, Env, Stderr> Unit
+   main =
+     let opts =
+       { inheritOptions () | arguments = ["archive", "--format=zip", "HEAD"] }
+     let result = resultOrPanic "git" (runBytes "git" opts)
+     match result.outcome
+       Ended (Exited 0) =>
+         resultOrPanic "archive" (writeFileBytes "source.zip" result.out)
+       _ =>
+         writeStderr result.err
+         exit 1
+   ``` -}
 export
 runBytes : (program : String) ->
   RunOptions ->
@@ -1278,7 +1448,23 @@ runBytes program opts =
    `OutputLimited` the first `outputLimit` bytes of each stream.
 
    The effect is `Exec program` and `Clock`, with whatever `onOutput`
-   performs. -}
+   performs.
+
+   ```medaka
+   import bytes.{Bytes, writeStderr, writeStdout}
+   import process.{OutputStream(..), inheritOptions, runStreaming}
+
+   -- Writes the bytes as they are, because a piece can end inside a character.
+   show : OutputStream -> Bytes -> <Stdout, Stderr> Unit
+   show ChildStdout piece = writeStdout piece
+   show ChildStderr piece = writeStderr piece
+
+   -- make may read and write files only because this row says so.
+   main : <Exec "make", FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let end = resultOrPanic "make" (runStreaming "make" (inheritOptions ()) show)
+     println (debug end)
+   ``` -}
 export
 runStreaming : (program : String) ->
   RunOptions ->
@@ -1317,7 +1503,26 @@ runStreaming program opts onOutput =
    does; `runBytes` keeps the bytes.
 
    The effect is `Exec program` and `Clock`, so a policy for `medaka run`
-   grants both. -}
+   grants both.
+
+   ```medaka
+   import process.{ExitStatus(..), RunEnd(..), inheritOptions, run}
+
+   -- make may read and write files only because this row says so.
+   main : <Exec "make", FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let opts =
+       { inheritOptions () | arguments = ["test"], timeoutMs = Some 60000 }
+     let result = resultOrPanic "make" (run "make" opts)
+     match result.outcome
+       Ended (Exited 0) => println "passed"
+       TimedOut _ =>
+         ePutStrLn "stopped after a minute"
+         exit 1
+       _ =>
+         ePutStr result.err
+         exit 1
+   ``` -}
 export
 run : (program : String) ->
   RunOptions ->
@@ -1345,7 +1550,22 @@ run program opts =
    output to limit: an `outputLimit` is refused with `InvalidSpawn`. The other
    errors are those of `run`.
 
-   The effect is `Exec program` and `Clock`. -}
+   The effect is `Exec program` and `Clock`.
+
+   ```medaka
+   import env as Env
+   import process.{inheritOptions, runAttached}
+
+   -- The editor may read and write files only because this row says so.
+   main : <Exec, FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let editor = Env.getOr "EDITOR" "vi"
+     match runAttached editor { inheritOptions () | arguments = ["notes.txt"] }
+       Ok end => println "the editor ended: \{debug end}"
+       Err e =>
+         ePutStrLn "no editor: \{e}"
+         exit 1
+   ``` -}
 export
 runAttached : (program : String) ->
   RunOptions ->

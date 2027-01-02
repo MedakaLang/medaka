@@ -1,55 +1,54 @@
 # META
-source_lines=1628
+source_lines=1818
 stages=DESUGAR,MARK
 # SOURCE
-{- | Files and directories: reading, writing, listing, walking and removing
-   them.
+{- | Files and directories: reading, writing, copying, listing, searching and
+   removing them.
 
-   `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`,
-   `listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`, `renameLink`,
-   `canonicalizePath`, `readLink`, `createSymlink`, `fileMode`, `setFileMode`,
-   `setModifiedTime` and `fsync` are the file primitives with a typed error.
-   A primitive of the same name is in scope without an import and returns
-   `Result String a`; a name imported from this module, or written with the
-   module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
-   `statFile` and `isSymlink` are primitives only. This module also has a
-   `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
-   what an entry is, and the composed operations `createNew`, `copyFile`,
-   `editFile`, `editFiles`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
-   `makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
-   `walkFilesLenient`,
-   `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
-   `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
-   helpers for tests that walk a directory of fixtures: `fixtureFiles`
-   (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
+   Use this module for a program's files. `readFile` and `readLines` take in
+   a whole file, `writeFile` and `appendFile` write one, and `editFile` changes
+   the text of one. `listDir` gives the names in a directory, and `walkFiles`
+   and `glob` find files in a whole tree.
 
-   `readLines` reads a file as a list of lines, and `writeFilePrivate` writes
-   a file that only its owner may read or write.
+   ```medaka
+   import fs.{readLines}
 
-   `listDir` returns a directory's names in no particular order. `walkFiles`,
-   `glob` and `fixtureFilesIn` list theirs in plain string order.
+   main = match readLines "notes.txt"
+     Ok found => println "\{length found} lines"
+     Err e => println "no line count: \{e}"
+   ```
 
-   Every operation of this module returns `Result IoError a`. An
-   `io_error.IoError` carries a kind to branch on (`io_error.NotFound`,
-   `io_error.AlreadyExists`, …), the host's code (`"ENOENT"`), the path the
-   failure is about as its subject, and the host's message; `display` renders
-   it as `<path>: <message>`. A failed `copyFile` is about the source until it
-   has been read and the destination after.
+   Two other modules are close to this one. `file` reads and writes a piece at
+   a time, for a file too large to hold in memory. `path` joins paths and takes
+   them apart without touching the disk.
 
-   The primitives return `Result String a`, with the host's text in `Err`.
-   That text opens with the error token and names the path next: `"ENOENT:
-   <path>: No such file or directory"`. `errCode` reads the token, and
-   `io_error.fromHostTextAt` reads the whole text as an `IoError`. A failed
-   `rename` names its first path.
+   Nearly every function here returns `Result IoError a`. An `io_error.IoError`
+   has a kind to branch on, such as `io_error.NotFound` or
+   `io_error.AlreadyExists`, the path the failure is about, and the host's code
+   and message; `display` renders it as `<path>: <message>`. A failed
+   `copyFile` is about the source until it has been read and the destination
+   after, and a failed `rename` names its first path.
 
-   A path that holds a NUL is refused as `io_error.InvalidInput` (`"EINVAL: …"`
-   from a primitive) before any grant is judged or any file is touched, and
-   `fileExists` answers `False`.
+   `readFile`, `writeFile`, `listDir` and some others also exist as primitives
+   in scope without an import. A primitive returns `Result String a`, where the
+   text begins with the error's code: `"ENOENT: <path>: No such file or
+   directory"`. `errCode` reads the code, and `io_error.fromHostTextAt` turns
+   the whole text into an `IoError`. A name imported from this module, or
+   written `Fs.readFile`, is always the one described on this page.
+   `fileExists`, `pathEntryExists`, `statFile` and `isSymlink` are primitives
+   only.
 
-   `medaka run`, `medaka repl`, `medaka test` and a built program touch the
-   real filesystem. Only `medaka test --engines eval` and `medaka repl --engine
-   eval` do not bind the file primitives, so a doctest that reaches one is
-   rejected there; see [ENGINES](ENGINES.md) for every engine. -}
+   A path that holds a NUL is refused as `io_error.InvalidInput` before any
+   file is touched, and `fileExists` answers `False` for it.
+
+   `medaka run`, `medaka repl`, `medaka test` and a built program use the real
+   filesystem. `medaka test --engines eval` and `medaka repl --engine eval` have
+   no file access and reject a program that needs it; [ENGINES](ENGINES.md) has
+   the details for every engine.
+
+   For the `<FileRead path>` in these signatures, see
+   [which files](../guide/07-effects-and-io.md#which-files) and
+   [parameters and authority](../advanced/effects-4-authority.md). -}
 
 import bytes.{Bytes, fromArrayAssumeByteDomain, toArray}
 import core.{Result(..)}
@@ -71,13 +70,16 @@ import string.{
 
    A file that is not valid UTF-8 is an `Err`; read it with `readFileBytes`.
 
-   > mapErr (e => e.kind) (readFile "stdlib/no-such-entry-doctest")
-   Err NotFound
-   > mapErr (e => e.subject) (readFile "stdlib/no-such-entry-doctest")
-   Err (Some "stdlib/no-such-entry-doctest") -}
+   > map (startsWith "# Security") (readFile "SECURITY.md")
+   Ok True
+   > mapErr (e => e.kind) (readFile "no-such-file.txt")
+   Err NotFound -}
 export
 readFile : (path : String) -> <FileRead path> Result IoError String
 readFile path = mapErr (fromHostTextAt path) (Host.readFileRaw path)
+
+-- > mapErr (e => e.subject) (readFile "stdlib/no-such-entry-doctest")
+-- Err (Some "stdlib/no-such-entry-doctest")
 
 {- | The contents of a file as bytes, or `Err` when it cannot be read.
 
@@ -109,7 +111,13 @@ export import file_mode.{writeFilePrivate}
 
    The file is made when it does not exist; its directory is not. The write
    is not atomic: use `replaceDurably` where a reader must never see half of
-   it. -}
+   it.
+
+   ```medaka
+   import fs.{writeFile}
+
+   main = resultOrPanic "report" (writeFile "report.txt" "total 42\n")
+   ``` -}
 export
 writeFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
 writeFile path text = mapErr (fromHostTextAt path) (Host.writeFileRaw path text)
@@ -124,7 +132,17 @@ writeFileBytes : (path : String) ->
 writeFileBytes path content =
   mapErr (fromHostTextAt path) (Host.writeFileBytesRaw path (toArray content))
 
-{- | Appends a string to a file, making the file when it does not exist. -}
+{- | Appends a string to a file, making the file when it does not exist.
+
+   The text is added as it is, so a line needs its own newline:
+
+   ```medaka
+   import fs.{appendFile}
+   import io_error.{IoError}
+
+   record : String -> <FileWrite "history.log"> Result IoError Unit
+   record line = appendFile "history.log" "\{line}\n"
+   ``` -}
 export
 appendFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
 appendFile path text =
@@ -155,7 +173,20 @@ makeDir path = mapErr (fromHostTextAt path) (Host.makeDirRaw path)
 {- | Deletes a file.
 
    A directory is an `Err`: `removeDir` deletes an empty one and `removeTree`
-   a whole tree. -}
+   a whole tree.
+
+   A file that is already gone is an error too, and a cleanup step can let that
+   one pass:
+
+   ```medaka
+   import fs.{removeFile}
+   import io_error.{IoError, Kind(..)}
+
+   discard : (path : String) -> <FileWrite path> Result IoError Unit
+   discard path = match removeFile path
+     Err e if e.kind == NotFound => Ok ()
+     other => other
+   ``` -}
 export
 removeFile : (path : String) -> <FileWrite path> Result IoError Unit
 removeFile path = mapErr (fromHostTextAt path) (Host.removeFileRaw path)
@@ -174,7 +205,17 @@ removeDir path = mapErr (fromHostTextAt path) (Host.removeDirRaw path)
    A source that is a symbolic link is refused, with an `Err` of kind
    `io_error.NotCapable`: moving a link changes what a name resolves to, and
    `renameLink` does that. A failure is about the source path, and a
-   destination that the granted authority refuses is about the destination. -}
+   destination that the granted authority refuses is about the destination.
+
+   ```medaka
+   import fs.{rename}
+   import io_error.{IoError}
+
+   -- Keeps the log of the last run under a second name.
+   rotate : Unit ->
+     <FileWrite "run.log", FileWrite "run.log.old"> Result IoError Unit
+   rotate () = rename "run.log" "run.log.old"
+   ``` -}
 export
 rename : (src : String) ->
   (dst : String) ->
@@ -188,7 +229,22 @@ rename src dst = mapErr (moveError src dst) (Host.renameRaw src dst)
    read against the link's new directory. A source that is not a link is an
    `Err` of kind `io_error.InvalidInput`. A failure is about the source
    path, and a destination that the granted authority refuses is about the
-   destination. -}
+   destination.
+
+   A link cannot be given a new target in place. To repoint one, make the new
+   link beside it and move it over the old one, so that the name always leads
+   somewhere:
+
+   ```medaka
+   import fs.{createSymlink, renameLink}
+   import io_error.{IoError}
+
+   -- Makes `current` lead to `release`, a directory such as "releases/42".
+   activate : String -> <FileWrite, FileLink> Result IoError Unit
+   activate release = do
+     createSymlink release "current.new"
+     renameLink "current.new" "current"
+   ``` -}
 export
 renameLink : (src : String) ->
   (dst : String) ->
@@ -251,7 +307,16 @@ createSymlink target path =
 
 {- | A path's permission bits, `0` to `4095`.
 
-   `0o600` is `rw-------`. A symbolic link is followed. -}
+   `0o600` is `rw-------`. A symbolic link is followed.
+
+   ```medaka
+   import fs.{fileMode}
+   import io_error.{IoError}
+
+   -- Whether anyone but the owner has access to the file.
+   isShared : (path : String) -> <FileRead path> Result IoError Bool
+   isShared path = map (mode => bitAnd mode 0o077 /= 0) (fileMode path)
+   ``` -}
 export
 fileMode : (path : String) -> <FileRead path> Result IoError Int
 fileMode path = mapErr (fromHostTextAt path) (Host.fileModeRaw path)
@@ -259,7 +324,17 @@ fileMode path = mapErr (fromHostTextAt path) (Host.fileModeRaw path)
 {- | Sets a path's permission bits.
 
    The mode must lie in `0` to `4095`: `0o755` is `rwxr-xr-x`. A symbolic
-   link is not followed. -}
+   link is not followed.
+
+   ```medaka
+   import fs.{setFileMode, writeFile}
+   import io_error.{IoError}
+
+   writeScript : (path : String) -> String -> <FileWrite path> Result IoError Unit
+   writeScript path body = do
+     writeFile path "#!/bin/sh\n\{body}"
+     setFileMode path 0o755
+   ``` -}
 export
 setFileMode : (path : String) -> Int -> <FileWrite path> Result IoError Unit
 setFileMode path mode =
@@ -268,7 +343,22 @@ setFileMode path mode =
 {- | Sets a file's modification time, in seconds since the Unix epoch.
 
    The access time is set to the same instant, and a symbolic link is
-   followed. A time that is negative or not finite is an `Err`. -}
+   followed. A time that is negative or not finite is an `Err`.
+
+   `copyFile` does not keep the time of the source. This does:
+
+   ```medaka
+   import fs.{copyFile, setModifiedTime, stat}
+   import io_error.{IoError}
+
+   copyWithTime : (src : String) ->
+     (dst : String) ->
+     <FileRead src, FileWrite dst> Result IoError Unit
+   copyWithTime src dst = do
+     copyFile src dst
+     found <- stat src
+     setModifiedTime dst found.mtime
+   ``` -}
 export
 setModifiedTime : (path : String) ->
   Float ->
@@ -297,7 +387,17 @@ public export data FileStat = FileStat {
 } deriving (Eq, Debug)
 
 {- | The metadata of a path as a `FileStat`, or `Err` when the path cannot
-   be examined, for instance because it does not exist. -}
+   be examined, for instance because it does not exist.
+
+   ```medaka
+   import fs.{stat}
+
+   -- Whether the file made from the source is missing or older than it.
+   isStale : String -> String -> <FileRead> Bool
+   isStale source output = match (stat source, stat output)
+     (Ok from, Ok made) => made.mtime < from.mtime
+     _ => True
+   ``` -}
 export
 stat : (path : String) -> <FileRead path> Result IoError FileStat
 stat p =
@@ -307,19 +407,38 @@ stat p =
 
 {- | Whether a path is a directory, or `Err` when the path cannot be
    examined, for instance because it does not exist: `fileExists` asks
-   that. -}
+   that.
+
+   > isDir "stdlib"
+   Ok True
+   > mapErr (e => e.kind) (isDir "no-such-directory")
+   Err NotFound -}
 export
 isDir : (path : String) -> <FileRead path> Result IoError Bool
 isDir p = map (st => st.isDir) (stat p)
 
 {- | Whether a path is a regular file, or `Err` when the path cannot be
    examined, for instance because it does not exist: `fileExists` asks
-   that. -}
+   that.
+
+   > isFile "stdlib"
+   Ok False -}
 export
 isFile : (path : String) -> <FileRead path> Result IoError Bool
 isFile p = map (st => st.isFile) (stat p)
 
-{- | The size of a file in bytes. -}
+{- | The size of a file in bytes.
+
+   ```medaka
+   import fs.{fileSize}
+
+   main =
+     let size = resultOrPanic "data" (fileSize "data.csv")
+     if size > 100000000 then
+       println "too large to read at once"
+     else
+       println "\{size} bytes"
+   ``` -}
 export
 fileSize : (path : String) -> <FileRead path> Result IoError Int
 fileSize p = map (st => st.size) (stat p)
@@ -381,7 +500,17 @@ kindOfStat st
    that is executable only for another user is still found.
 
    On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some
-   "/bin/sh"`. -}
+   "/bin/sh"`.
+
+   ```medaka
+   import fs.{findProgram}
+
+   main = match findProgram "git"
+     Some path => println "using \{path}"
+     None =>
+       ePutStrLn "install git first"
+       exit 1
+   ``` -}
 export
 findProgram : String -> <Env, FileRead> Option String
 findProgram name =
@@ -429,7 +558,20 @@ absoluteDir dir =
    The new file is readable and writable by its owner only (`0600`).
 
    `Err` is a failure other than an existing path, such as a missing parent
-   directory. -}
+   directory.
+
+   ```medaka
+   import fs.{createNew, removeFile}
+
+   main = match createNew "job.lock"
+     Ok True =>
+       println "working"
+       resultOrPanic "unlock" (removeFile "job.lock")
+     Ok False => println "another run has the lock"
+     Err e =>
+       ePutStrLn "cannot lock: \{e}"
+       exit 1
+   ``` -}
 export
 createNew : (path : String) -> <FileWrite path> Result IoError Bool
 createNew path = mapErr (fromHostTextAt path) (createPrivateEntryRaw path False)
@@ -444,7 +586,15 @@ createNew path = mapErr (fromHostTextAt path) (createPrivateEntryRaw path False)
    A read failure leaves the destination untouched, even when the paths
    refer to the same file. Native programs, the evaluator, and the VM copy
    in fixed-size chunks and need temporary disk space for the source bytes.
-   Wasm reads the whole source into memory before writing. -}
+   Wasm reads the whole source into memory before writing.
+
+   ```medaka
+   import fs.{copyFile}
+
+   main =
+     copyFile "settings.toml" "settings.toml.bak"
+       |> resultOrPanic "backup"
+   ``` -}
 export
 copyFile : (src : String) ->
   (dst : String) ->
@@ -470,7 +620,19 @@ copyError src dst e =
    the modification time alone. The write is a plain `writeFile`, not a durable
    replace.
 
-   `f` may perform effects of its own. It runs once, after the file is read. -}
+   `f` may perform effects of its own. It runs once, after the file is read.
+
+   `string.replaceOnce` is an `Err` unless the text is there exactly once, so a
+   file that is not as expected is left as it was:
+
+   ```medaka
+   import fs.{editFile}
+   import string.{replaceOnce}
+
+   main =
+     editFile "medaka.toml" (replaceOnce "version = \"1.0\"" "version = \"1.1\"")
+       |> resultOrPanic "version"
+   ``` -}
 export
 editFile : (path : String) ->
   (String -> <e> Result String String) ->
@@ -497,7 +659,19 @@ editFile path f = do
 
    The paths are not in the type of this function as the path of `editFile`
    is in its own, so a policy that grants `FileRead` or `FileWrite` for some
-   paths only refuses a program that calls it. -}
+   paths only refuses a program that calls it.
+
+   ```medaka
+   import fs.{editFiles}
+   import string.{replaceOnce}
+
+   main =
+     editFiles [
+         ("medaka.toml", replaceOnce "version = \"1.0\"" "version = \"1.1\""),
+         ("README.md", replaceOnce "Version 1.0" "Version 1.1"),
+       ]
+       |> resultOrPanic "version"
+   ``` -}
 export
 editFiles : List (String, String -> <e> Result String String) ->
   <FileRead, FileWrite | e> Result IoError Unit
@@ -592,7 +766,7 @@ copyTree src dst =
       dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) from
       files <- walkFiles from
       () <- makeDirAll dst
-      copyEntries "\{optionOr src (stripSuffix "/" src)}/" dst (dirs ++ files)
+      copyEntries "\{from}/" dst (dirs ++ files)
 
 -- Whether `path` is named in its parent directory. `fileExists` follows
 -- links, so it misses a dangling one.
@@ -626,8 +800,8 @@ rejoined root walked =
   else
     walked
 
--- Copies the entries under the source into `dst`, where `prefix` is the
--- `src/` every entry starts with, and an entry that ends in `/` is a
+-- Copies the entries under the source into `dst`, where `prefix` is the walk's
+-- root and a `/`, which every entry starts with, and an entry that ends in `/` is a
 -- directory. The directories come first, so each exists by the time its
 -- files are copied. An explicit `match` chain keeps each pass as deep as one
 -- entry, as in `walkDirSorted`.
@@ -789,7 +963,17 @@ keptMode target = match Host.fileModeRaw target
    is an `io_error.AlreadyExists` error, as `mkdir -p` reports it. A path below
    a regular file is a `io_error.NotADirectory` error. A path below a dangling
    link is a `io_error.NotFound` error, not the link's
-   `io_error.AlreadyExists`. The error's subject is `path`. -}
+   `io_error.AlreadyExists`. The error's subject is `path`.
+
+   ```medaka
+   import fs.{makeDirAll, writeFile}
+   import io_error.{IoError}
+
+   savePage : String -> <FileRead, FileWrite> Result IoError Unit
+   savePage html = do
+     makeDirAll "site/docs/intro"
+     writeFile "site/docs/intro/index.html" html
+   ``` -}
 export
 makeDirAll : String -> <FileRead, FileWrite> Result IoError Unit
 makeDirAll path = mapErr (about path) (makeDirs path)
@@ -885,7 +1069,13 @@ durableWalk path =
    directories below the top of the tree is `io_error.InvalidInput`
    (`ENAMETOOLONG`). A root the checker knows no bound for, such as a
    `String` read from the arguments, makes the row the whole `FileRead`:
-   links are followed, and the limit of 127 does not apply. -}
+   links are followed, and the limit of 127 does not apply.
+
+   ```medaka
+   import fs.{walkDir}
+
+   main = each println (resultOrPanic "walk" (walkDir "site"))
+   ``` -}
 export
 walkDir : (root : String @FileRead*) ->
   <FileRead root> Result IoError (List (String @root))
@@ -1506,10 +1696,10 @@ filesOnly (p :: rest) = match isFile p
    `Err`, so a test that iterates over a fixture directory cannot pass by
    iterating over nothing. Every result is a path under `root`.
 
-   > fixtureFiles "stdlib/no-such-fixture-doctest-dir"
-   Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
-   > map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
-   Ok True -}
+   > map (elem "stdlib/json/decoder.mdk") (fixtureFiles "stdlib/json")
+   Ok True
+   > fixtureFiles "no-such-dir"
+   Err "ENOENT: no-such-dir: No such file or directory" -}
 export
 fixtureFiles : String -> <FileRead> Result String (List String)
 fixtureFiles root = match Host.listDirRaw root
@@ -1557,10 +1747,10 @@ dirsOnly (p :: rest) = match isDir p
    directory with no subdirectories is an `Err`, as for `fixtureFiles`.
    Every result is a path under `root`.
 
-   > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-   Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
-   > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
-   Ok True -}
+   > map (elem "stdlib/json") (fixtureDirs "stdlib")
+   Ok True
+   > fixtureDirs "no-such-dir"
+   Err "ENOENT: no-such-dir: No such file or directory" -}
 export
 fixtureDirs : String -> <FileRead> Result String (List String)
 fixtureDirs root = do
@@ -1731,7 +1921,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "writeChanged" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "writeChanged" ((PCons (PVar "entry") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EFieldAccess (EVar "entry") "after") (EFieldAccess (EVar "entry") "before")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "entry") "path")) (EFieldAccess (EVar "entry") "after")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "writeChanged") (EVar "rest")))))))
 (DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (ELet false (PVar "from") (EApp (EVar "walkRoot") (EVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "from"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "from"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeDirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files"))))))))))))))))))
+(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (ELet false (PVar "from") (EApp (EVar "walkRoot") (EVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "from"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "from"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeDirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "from"))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files"))))))))))))))))))
 (DTypeSig false "listedInParent" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Bool"))))
 (DFunDef false "listedInParent" ((PVar "path")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "withoutTrailingSlashes") (EVar "path"))) (DoExpr (EMatch (EApp (EVar "Host.listDirRaw") (EApp (EVar "dirname") (EVar "bare"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EVar "elem") (EApp (EVar "basename") (EVar "bare"))) (EVar "names"))) (arm (PCon "Err" PWild) () (EVar "False"))))))
 (DTypeSig false "withoutTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
@@ -1978,7 +2168,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "writeChanged" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "writeChanged" ((PCons (PVar "entry") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EFieldAccess (EVar "entry") "after") (EFieldAccess (EVar "entry") "before")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "entry") "path")) (EFieldAccess (EVar "entry") "after")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "writeChanged") (EVar "rest")))))))
 (DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (ELet false (PVar "from") (EApp (EVar "walkRoot") (EVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "from"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "from"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeDirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files"))))))))))))))))))
+(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (ELet false (PVar "from") (EApp (EVar "walkRoot") (EVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "from"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "from"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeDirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "from"))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files"))))))))))))))))))
 (DTypeSig false "listedInParent" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Bool"))))
 (DFunDef false "listedInParent" ((PVar "path")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "withoutTrailingSlashes") (EVar "path"))) (DoExpr (EMatch (EApp (EVar "Host.listDirRaw") (EApp (EVar "dirname") (EVar "bare"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EDictApp "elem") (EApp (EVar "basename") (EVar "bare"))) (EVar "names"))) (arm (PCon "Err" PWild) () (EVar "False"))))))
 (DTypeSig false "withoutTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))

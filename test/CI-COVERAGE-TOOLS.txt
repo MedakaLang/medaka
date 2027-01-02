@@ -316,6 +316,11 @@ playground/build_stdlib_docs     renders docs/stdlib/*.md into playground/site-s
                                  output live in playground/guide_render_test.mjs, which grades the
                                  stdlib render (index-link resolution, doctest-footer suppression,
                                  design-doc exclusion) alongside the guide's.
+playground/build_reference_docs  renders docs/reference/*.md and docs/spec/SYNTAX.md into
+                                 playground/site-reference/ via playground/render_docs.mjs. The
+                                 fourth sibling of build_guide above: a build step for
+                                 build_site.sh that asserts nothing. Its render IS graded, by
+                                 test/diff_compiler_guide_render.sh's reference arm.
 playground/verify_stdlib_deploy  checks a LIVE origin's /stdlib/ against this checkout's
                                  docs/stdlib (#2384, S-prove-the-origin): the bare route, the
                                  entry-link count, the published page set, every one of the
@@ -363,6 +368,14 @@ scripts/ci_shard_cost          derives ci.yml's per-job wall-clock table from re
                                Asserts nothing about the compiler; a `cost-status: findings`
                                line is data for that job, not a suite failure.
 scripts/docker-dev             runs the build inside a Linux container. A dev wrapper.
+scripts/fetch_toolchain        downloads and trims the clang and lld a Linux release package carries
+scripts/check_release_tag      release.yml's refusal of a tag that is not the version the binary reports
+scripts/install                installs a release package for one user (the `curl | sh` script).
+                               Tested by test/dist_install_smoke_test.mdk.
+scripts/release_section        prints a release's section of CHANGELOG.md, for release.yml.
+                               Tested by scripts/release_notes_test.mdk.
+scripts/try_package            tries a release package on a clean system. It installs software, so
+                               release.yml runs it in containers; it is not for a gate shard.
 scripts/make_dist              packages a relocatable install tree into a dist tarball
                                (#74 D3, S-1-dist-tarball). A dev/release packaging tool, not
                                a gate — the assertion that the tarball it produces actually
@@ -425,6 +438,9 @@ test/mr_helper_test            the scripts/mr.sh suite (mocked curl, throwaway g
                                test/gates.toml, runs it.
 test/gitlab_sync_shards_test    the scripts/gitlab_sync_shards.sh suite (fixture ci.yml and .gitlab-ci.yml copies). Not a
                                gate of its own: test/pr_helper_test.sh, which is enrolled in test/gates.toml, runs it.
+test/changelog_check_test      the test/changelog_check.sh suite (throwaway git repos). Not a
+                               gate of its own: test/pr_helper_test.sh, which is enrolled in
+                               test/gates.toml, runs it.
 
 # ── pds corpus extraction (the GATES are pds/test/*.sh, placed in CI by cost) ──
 pds/tools/gen_field_corpus     regenerates pds/test/vectors/field_reference_corpus.txt from
@@ -643,8 +659,9 @@ test/stdlib_suite_test.mdk     the floor gate for the whole stdlib/ suite (#3214
                                yet), which reds the required ci-gen-drift context. Its behavior IS
                                asserted: the Makefile `test:` target names it explicitly, so
                                `make test` runs it, and CI's `inlang` job runs `make test`.
-test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md, run against their recorded
-                               output, and the check that the page holds each one verbatim.
+test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md, from-*.md, one-page.md and recipes.md,
+                               run against their recorded output, and the check that the
+                               pages hold each one verbatim.
                                Deliberately not a test/gates.toml `run` target, for the same
                                reason as test/stdlib_suite_test.mdk above: a brand-new gate hits
                                [W-SHARD-DERIVED]'s hard refusal. Its behavior IS asserted: the
@@ -652,8 +669,19 @@ test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md,
                                `make test` runs it. CI's `inlang` job runs `make test` on the
                                merge queue, on a PR that touches compiler/, stdlib/, runtime/,
                                the Makefile or a build script, and on a PR that touches the
-                               guide page or test/guide_scripts/* (the `inlang_corpora` arm of
+                               guide pages or test/guide_scripts/* (the `inlang_corpora` arm of
                                .github/workflows/ci.yml's classifier).
+test/error_page_test.mdk       the programs on docs/reference/errors.md, each checked or run for the
+                               code it is labelled with, and the check that the page has an entry
+                               for each code a compiler can print. Deliberately not a
+                               test/gates.toml `run` target, for the same reason as
+                               test/guide_scripts_test.mdk above: a brand-new gate hits
+                               [W-SHARD-DERIVED]'s hard refusal. Its behavior IS asserted: the
+                               Makefile `test:` target names it (inlang-error-page-test), so
+                               `make test` runs it. CI's `inlang` job runs `make test` on the
+                               merge queue, on a PR that touches compiler/, and on a PR that
+                               touches docs/reference/*.md or the test (the `inlang_corpora`
+                               arm of .github/workflows/ci.yml's classifier).
 test/exec_bound_test.mdk       what an `Exec` bound admits when the program runs, built and under a policy,
                                over the programs of test/exec_bound_fixtures/. Deliberately not a
                                test/gates.toml `run` target, for the same reason as

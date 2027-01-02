@@ -196,11 +196,16 @@ refusal text (form, i) = match form
   RecordHead => Some (i, GenericParse recordRemovedMsg)
   BoundKeyword => map (word => (i, ReservedKeyword word)) (contextualKeyword t)
   FunctionWord => Some (i, GenericParse (functionMsg text.toks i))
+  -- No block ends inside a bracket, so in one that is never closed the `let` has
+  -- what follows the missing bracket around it, and that bracket is the mistake.
+  LetWithoutIn if inUnclosedBracket text.toks i => None
   LetWithoutIn => Some (i, GenericParse inlineLetMissingInMsg)
   CaseOf => Some (i, HsCase)
   CaseArms if areArmsBelow text i => Some (i, GenericParse caseArmsMsg)
   CaseArms => None
   Backticks => Some (i, GenericParse backtickInfixMsg)
+  MatchWithArms if tokenBefore text.toks i == TMatch =>
+    Some (i, ReservedKeyword "with")
   MatchWithArms => Some (i, MatchWith)
   OtherWith => Some (i, withKind text.toks i)
   SlashStar => Some (i, BlockComment)
@@ -258,19 +263,56 @@ recordCopyMsg : String
 recordCopyMsg =
   "a copy of the record `r` with a field changed is written `{ r | field = value }`, with `|`"
 
--- A `with` inside braces is another language's record update; one outside them is a
--- removed `let rec` group.
+-- A `with` after the record in braces is another language's record update, and one
+-- between two bindings of a `let rec` the removed group.  Anywhere else it is a name.
 withKind : Array Token -> Int -> ParseDiagnosticKind
 withKind toks i
-  | inBraces (i - 1) 0 = ForeignForm recordCopyMsg (Some ("with", "|"))
-  | otherwise = GenericParse letRecWithRemovedMsg
+  | copiesRecord && inBraces (i - 1) 0 =
+    ForeignForm recordCopyMsg (Some ("with", "|"))
+  | startsBinding toks (i + 1) && followsRecBinding toks i =
+    GenericParse letRecWithRemovedMsg
+  | otherwise = ReservedKeyword "with"
   where
+    copiesRecord =
+      not (elem (tokenBefore toks i) [TLBrace, TComma, TEqual, TPipe])
+        && (match peekTok toks (i + 1)
+          TIdent _ => True
+          _ => False)
     inBraces j depth
       | j < 0 || isLayoutTok (peekTok toks j) = False
       | isBracketCloseTok (peekTok toks j) = inBraces (j - 1) (depth + 1)
       | isLBraceTok (peekTok toks j) && depth == 0 = True
       | isBracketOpenTok (peekTok toks j) = inBraces (j - 1) (depth - 1)
       | otherwise = inBraces (j - 1) depth
+
+tokenBefore : Array Token -> Int -> Token
+tokenBefore toks i = if i > 0 then peekTok toks (i - 1) else TEof
+
+-- Whether a name, its parameters and an `=` stand from [from] on.
+startsBinding : Array Token -> Int -> Bool
+startsBinding toks from = match peekTok toks from
+  TIdent _ => go (from + 1) 0
+  _ => False
+  where
+    go i depth
+      | depth == 0 && isEqualTok (peekTok toks i) = True
+      | isLineEndTok (peekTok toks i) || isInTok (peekTok toks i) = False
+      | otherwise = go (i + 1) (depth + bracketStep (peekTok toks i))
+
+-- Whether the statement that ends before [at], a line break after it aside, is a
+-- `let rec` binding with its body begun.
+followsRecBinding : Array Token -> Int -> Bool
+followsRecBinding toks at = go (if tokenBefore toks at == TNewline then at - 2 else at - 1) 0 False
+  where
+    go i depth sawEq
+      | i < 1 || depth < 0 = False
+      | otherwise = match peekTok toks i
+        TRec if depth == 0 => sawEq && isLetTok (peekTok toks (i - 1))
+        TNewline if depth == 0 => False
+        TEqual if depth == 0 => go (i - 1) depth True
+        TDedent => go (i - 1) (depth + 1) sawEq
+        TIndent => go (i - 1) (depth - 1) sawEq
+        t => go (i - 1) (depth - bracketStep t) sawEq
 
 -- ── `record` ───────────────────────────────────────────────────────────────
 
@@ -374,6 +416,21 @@ letHasIn toks from = go from 0
       TDedent => depth > 0 && go (i + 1) (depth - 1)
       TEof => False
       _ => go (i + 1) depth
+
+-- Whether a bracket opened before token [at] is still open at the end of the text.
+inUnclosedBracket : Array Token -> Int -> Bool
+inUnclosedBracket toks at = closes at 0 < opens 0 0
+  where
+    -- The brackets open at [at].
+    opens i depth
+      | i >= at = depth
+      | otherwise = opens (i + 1) (max 0 (depth + bracketStep (peekTok toks i)))
+    -- How many of them the rest closes, `depth` being the count of open brackets
+    -- since [at].
+    closes i depth
+      | i >= arrayLength toks = 0
+      | isBracketCloseTok (peekTok toks i) && depth == 0 = 1 + closes (i + 1) 0
+      | otherwise = closes (i + 1) (depth + bracketStep (peekTok toks i))
 
 -- ── `case` ─────────────────────────────────────────────────────────────────
 

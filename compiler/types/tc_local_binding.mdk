@@ -4,7 +4,26 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import types.tc_effects.{registerLocalAbsIf}
+import types.tc_effects.{
+  declaredEffects, declaredEffectsOpen, declaredEffectTail, registerLocalAbsIf
+}
+import types.tc_authority_report.{reportAuthorityPast}
+import types.tc_decls_alias.{signatureSpine}
+import types.tc_diag.{pushTypeErrorAt}
+import types.tc_diag_text.{effectInclusionMsg, renderDeclaredRow}
+import frontend.desugar.{exprSpanLoc}
+import support.util.{anyList, filterList, isEmptyL, isNonEmptyL, joinWith}
+import types.tc_unify_rows.{atomsEscape}
+import types.effect_authority.{
+  Authority(..), authIsTop, authTop, authVars, authvarDomain, authvarId,
+  authvarName, plainBinder
+}
+import types.tc_vars.{freshAuthvarRanged}
+import types.tc_grants.{isLambda}
+import types.effect_rows.{
+  Atom, EffRow(..), atomAuth, atomKey, findAtom, rowFlat
+}
+import support.diag_codes.{DiagCode(..)}
 import types.tc_term_env.{lookupVar}
 import types.tc_solve.{isLocalAbsName}
 import types.tc_signatures.{declareRigidVars}
@@ -17,11 +36,16 @@ import types.tc_groups.{
 }
 import types.tc_state.{currentScopeStore, wLive}
 import types.tc_goal_preds.{liveCallObls}
-import types.tc_mono.{schemeIds}
+import types.tc_mono.{qualifierAuthIds, schemeIds}
 import types.tc_pat.{recordLocalBind}
 import map.{Map}
-import frontend.ast.{BinderId, LetBind(..), Loc}
-import types.repr.{AuthResidual, Mono, Scheme(..), VecObl}
+import map as IdMap
+import types.tc_decls_types.{atomsOfWritten, namedAtomBinder}
+import list.{findMap}
+import frontend.ast.{
+  BinderId, EffAtomTy, Expr(..), LetBind(..), Loc, Ty(..), orElseLoc
+}
+import types.repr.{AuthResidual, Mono(..), Scheme(..), VecObl, normalize}
 import types.scopes.{ScopeOwner(..)}
 import support.ordmap.{
   omEmpty,
@@ -80,6 +104,163 @@ openLocalBinding : ModuleCtx -> String -> OpenLocal
 openLocalBinding mctx name =
   let marks = goalMarks mctx
   OpenLocal { olMarks = marks, olScope = openLocalScopeIf mctx name }
+
+-- [residuals], the relations a local function keeps over the authorities it
+-- generalizes, less those its written type denies, which are reported.  A residual
+-- bounds an authority the caller chooses from below where the body reaches what is
+-- outside it: an unsigned function may keep one, and a written type says there is
+-- none (EFFECTS-SEMANTICS §5.1).  One that bounds the authority from above is held
+-- at each use.  An authority the body made the whole label's is past the written one
+-- as well, and leaves no residual.
+--
+-- A label the body performs inside a row variable of the written type is reported
+-- too, as a signature's is.  A variable that meets one of the enclosing binder's is
+-- that binder's, and holds no label.
+heldToWritten : TcEnv ->
+  String ->
+  Expr ->
+  Mono ->
+  List AuthResidual ->
+  List AuthResidual
+heldToWritten env name rhs mono residuals = match writtenFunction rhs
+  None => residuals
+  Some ty =>
+    let mctx = env.teDyn.dcModule
+    let spine = signatureSpine mctx ty
+    let at = orElseLoc (exprSpanLoc rhs) mctx.mcLoc
+    let chosen = qualifierAuthIds mono Map.empty
+    let isChosen cell =
+      isSome (authvarName cell) && IdMap.has (authvarId cell) chosen
+    let denied residual =
+      not residual.arExact && anyList isChosen (authVars residual.arUpper)
+    let past =
+      map
+        (residual => (residual.arLower, residual.arUpper))
+        (filterList denied residuals)
+    each
+      ((lower, upper) =>
+        reportAuthorityPast mctx at name None None lower upper None)
+      (past ++ widenedAuthorities mctx spine mono)
+    refusePastWrittenRow mctx at name spine mono
+    filterList (residual => not (denied residual)) residuals
+
+-- [residuals] with those of the member [index] of a local group, its name, its
+-- right-hand side and its type, held to the type it is written under.
+export
+heldMember : TcEnv ->
+  Map Int (List AuthResidual) ->
+  Int ->
+  (String, Expr, Mono) ->
+  Map Int (List AuthResidual)
+heldMember env residuals index (name, rhs, mono) =
+  IdMap.insert
+    index
+    (heldToWritten env name rhs mono (residualsOf index residuals))
+    residuals
+
+-- The type a local function is written under, `let f : T = x => …`.
+writtenFunction : Expr -> Option Ty
+writtenFunction (ELoc _ e) = writtenFunction e
+writtenFunction (EAnnot e ty) = if isLambda e then Some ty else None
+writtenFunction _ = None
+
+-- The authorities the written type [spine] names and the type [mono] inferred for it
+-- has as the whole label's: each with the authority written.  One that is the index of
+-- an argument, `H p`, is read where the result's row names it.
+widenedAuthorities : ModuleCtx -> Ty -> Mono -> List (Authority, Authority)
+widenedAuthorities mctx spine mono = match (
+  widenedArguments mctx spine mono,
+  resultRow spine mono,
+)
+  ([], Some row) =>
+    toList (widenedAtom mctx (writtenRow spine) (fst (rowFlat row)))
+  (arguments, _) => arguments
+
+-- The atoms the result of a written type leads with.
+writtenRow : Ty -> List EffAtomTy
+writtenRow (TyFun _ ret) = writtenRow ret
+writtenRow (TyConstrained _ t) = writtenRow t
+writtenRow (TyEffect atoms _ _) = atoms
+writtenRow _ = []
+
+-- The first label that [written] holds only under a name and the row [actual] whole.
+widenedAtom : ModuleCtx ->
+  List EffAtomTy ->
+  List Atom ->
+  Option (Authority, Authority)
+widenedAtom mctx written actual =
+  let gctx = mctx.mcGraph
+  let isNamed atom = isNonEmptyL (namedAtomBinder gctx atom)
+  let unnamed = atomsOfWritten gctx (filterList (isNamed >> not) written)
+  let holdsWhole key atoms = match findAtom key atoms
+    Some atom => authIsTop (atomAuth atom)
+    None => False
+  let widened atom = match (
+    atomsOfWritten gctx [atom],
+    namedAtomBinder gctx atom,
+  )
+    ([own], (name, domain) :: _) if holdsWhole (atomKey own) actual
+      && not (holdsWhole (atomKey own) unnamed) =>
+      let binder = Some (plainBinder name)
+      Some (authTop domain, AVar (freshAuthvarRanged mctx domain False binder))
+    _ => None
+  findMap widened written
+
+-- The named arguments of the written type [spine] whose authority the type [mono]
+-- inferred for it has as the whole label's: each with the authority written.
+widenedArguments : ModuleCtx -> Ty -> Mono -> List (Authority, Authority)
+widenedArguments mctx (TyConstrained _ t) mono = widenedArguments mctx t mono
+widenedArguments mctx (TyEffect _ _ t) mono = widenedArguments mctx t mono
+widenedArguments mctx (TyFun arg ret) mono = match normalize mono
+  TFun taken _ result =>
+    let rest = widenedArguments mctx ret result
+    match (arg, normalize taken)
+      (TyNamed name _ _, TQual _ (whole@(AVar cell))) if authIsTop whole =>
+        let ranged =
+          IdMap.has
+            (authvarId cell)
+            mctx.mcGraph.graphRun.patternAuthIdsRef.value
+        let written =
+          freshAuthvarRanged
+            mctx
+            (authvarDomain cell)
+            ranged
+            (Some (plainBinder name))
+        (whole, AVar written) :: rest
+      _ => rest
+  _ => []
+widenedArguments _mctx _ _ = []
+
+-- The labels the body of [name] performs inside the row variables its written type
+-- [spine] leads its result with, where the caller chooses them.
+refusePastWrittenRow : ModuleCtx -> Option Loc -> String -> Ty -> Mono -> Unit
+refusePastWrittenRow mctx at name spine mono
+  | declaredEffectsOpen mctx spine = ()
+  | otherwise = match (declaredEffectTail spine, resultRow spine mono)
+    ([], _) | (_, None) => ()
+    (tails, Some row) =>
+      let declared = declaredEffects mctx.mcGraph spine
+      let past = atomsEscape mctx.mcGraph (fst (rowFlat row)) declared
+      let written =
+        if isEmptyL declared then
+          joinWith " | " tails
+        else
+          renderDeclaredRow declared tails
+      if isNonEmptyL past then
+        pushTypeErrorAt
+          mctx
+          TEffectLaunder
+          at
+          (effectInclusionMsg name past [written, written])
+
+-- The row of the arrow whose result [spine] leads with its first written row.
+resultRow : Ty -> Mono -> Option EffRow
+resultRow (TyConstrained _ t) mono = resultRow t mono
+resultRow (TyFun _ ret) mono = match (ret, normalize mono)
+  (TyEffect _ _ _, TFun _ row _) => Some row
+  (_, TFun _ _ result) => resultRow ret result
+  _ => None
+resultRow _ _ = None
 
 -- The scheme of the local [x], whose right-hand side has the type [t], once its scope and
 -- its level are closed.  Records the context it generalized under, its hover type and its

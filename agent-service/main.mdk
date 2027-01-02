@@ -19,7 +19,10 @@ import supervisor.{Config(..), Release(..), newSupervisor}
 import test_jobs.{JobSettings(..)}
 import time.duration.{seconds}
 
-main : <Clock, Env, Exec, FileRead, FileWrite, Rand, Signal, Stderr, Stdin, Stdout> Unit
+-- `FileLink` is for the programs this one starts: the kernel holds them to this
+-- row too, and a test of a checkout may make a symbolic link. With the whole disk
+-- to read, write and start programs from, a link leads to nothing more.
+main : <Clock, Env, Exec, FileLink, FileRead, FileWrite, Rand, Signal, Stderr, Stdin, Stdout> Unit
 main =
   let here = dirname (Env.executablePath ())
   let toolchain = join here "toolchain"

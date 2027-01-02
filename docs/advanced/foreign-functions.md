@@ -275,7 +275,7 @@ A function with no row cannot call one, so a foreign call cannot be hidden
 inside something that looks pure:
 
 ```
-error: pure.mdk:5:23: performs <FFI "c/tally"> where only <> is allowed
+error: pure.mdk:5:23: performs <FFI "c/tally"> where only <> is allowed [T-EFFECT-LEAK]
   |
 5 | vowels s = tallyVowels s
   |                        ^
@@ -311,7 +311,7 @@ A foreign call needs a host that can make it. A native build is one:
 
 ```
 $ medaka run main.mdk
-error: main.mdk:1:7: the extern `tallySum` is reached via `main → sumOf → tallySum`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds
+error: main.mdk:1:7: the extern `tallySum` is reached via `main → sumOf → tallySum`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds [T-TARGET-NO-BINDING]
   |
 1 | extern tallySum : Array Int -> Int -> <FFI "c/tally"> Int
   |        ^

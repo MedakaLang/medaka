@@ -33,12 +33,12 @@ rule =
       summary =
         "a traversal with a single stdlib name: `somes (map f xs)`, `length (filter p xs)`, `length xs == 0`, `xs == []`",
       doc =
-        "Several traversals build an intermediate list, or count a whole list to learn whether it is empty, where one stdlib name does the work in one pass. The fix for `somes (map f xs)` (`somes` of `list`) drops what made `xs` a list, so it is unsafe unless the enclosing declaration has a signature or `xs` says its own type.\n\nBefore:\n  length (filter p xs)\n  length xs == 0\n  xs == []\nAfter:\n  count p xs\n  isEmpty xs\n  isEmpty xs",
+        "Two list functions in a row where one function does the work of both. The first of the two builds a whole list, or counts one, only for the second to look at.\n\n| Instead of | Write |\n|---|---|\n| `length (filter p xs)` | `count p xs` |\n| `isEmpty (filter p xs)` | `not (any p xs)` |\n| `length xs == 0`, `xs == []` | `isEmpty xs` |\n| `length xs > 0`, `xs /= []` | `not (isEmpty xs)` |\n| `head (reverse xs)` | `last xs` |\n| `somes (map f xs)` | `filterMap f xs` |\n| `map f (map g xs)` | `map (g >> f) xs` |\n\nBefore:\n  passed : List Int -> Int\n  passed scores = length (filter (>= 50) scores)\n\n  main = println (passed [40, 50, 60])\nAfter:\n  passed : List Int -> Int\n  passed scores = count (>= 50) scores\n\n  main = println (passed [40, 50, 60])",
       category = Perf,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
-      fixability = Fixable,
+      fixability = FixableSometimesUnsafe,
       needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     (idx path facts pos decls =>
@@ -57,9 +57,9 @@ rule =
 -- Each row has one receiver type the pattern can match without types: the
 -- `[]` of `xs == []` and the `somes` of `somes (map f xs)` pin a `List`, and
 -- `length`, `isEmpty`, `filter` and `count` are the prelude's `Foldable` and
--- `Filterable` methods, so a qualified `B.length` never matches.  `filterMap` takes any
--- `Filterable`, so the first row drops the `List`.  `Safe` rows
--- keep the value, the effects and their order.  `isEmpty (filter p xs)` is
+-- `Filterable` methods, so neither a qualified `B.length` nor a `length` the file
+-- imports from `bytes` matches.  `filterMap` takes any `Filterable`, so the first
+-- row drops the `List`.  `Safe` rows keep the value, the effects and their order.  `isEmpty (filter p xs)` is
 -- `Unsafe`: `filter` applies `p` to every element and `any` stops at the first
 -- hit, so a `p` that performs an effect or panics on a later element differs.
 -- `xs == []` is `Unsafe` for typing: `isEmpty` is `Foldable`-polymorphic, so an
@@ -168,7 +168,7 @@ hintRows = [
     rowMessage = "`head` over `reverse` reverses the whole list",
     rowFix = "use last (from list)",
     rowApplicability = Suggest,
-    rowConds = [],
+    rowConds = [HeadFrom "list" "head", HeadFrom "list" "reverse"],
   },
   HintRow {
     rowText = "map f (map g a) ==> map (g >> f) a",

@@ -250,6 +250,10 @@ label or a `Prefix` axis, `check` refuses it at the element (`T-EFFECT-PARAM`,
 for a literal `*`. A value can still hold one, since a file name can: the element
 derived from `readFile "a*b"` is exact, a manifest prints it, and a manifest is
 accepted back as a policy, so a policy may name it, with the same exact meaning. A
+name that ends in `*` is the exception. No element spells it alone, so the element
+derived from `readFile "d/a*"` is the pattern, and a manifest, a policy and a built
+binary's profile all read it as one: every name in `d/` that begins with `a`. That
+is wider than what the call reads, and never narrower. A
 `Set` member is a name, where `*` is an ordinary character.
 
 **A file path is confined by the place it names, at the call.** The order above
@@ -328,8 +332,11 @@ first by its text and then by a walk of the file system:
   nothing is there and the link still points there, reads the file once one
   is made there, and is refused once the link points elsewhere or a file
   stands where the link was. A reader opened there and `canonicalizePath`
-  are admitted as the read is. To a write it admits nothing. An element that led to nothing for another reason (a link
-  to itself, a link through a file) admits nothing, to a read either. A pattern `d/s*` admits what lies in `d` under a first component
+  are admitted as the read is. To a write it admits nothing. The same holds
+  of a link with no target above the last component (`cur/f`, with `cur` the
+  link), and of a pattern whose directory is reached through one (`cur/*`).
+  An element that led to nothing for another reason (a link to itself, a link
+  through a file) admits nothing, to a read either. A pattern `d/s*` admits what lies in `d` under a first component
   that begins with `s`, and `*` alone admits every path. A pattern whose stem
   `s` is empty also admits `d` itself. To an extern that acts on an entry,
   and where no directory is at `d` yet, that is the name `d` has in the
@@ -342,8 +349,8 @@ first by its text and then by a walk of the file system:
   path derives, says nothing the path does not, and is not asked.
 - The empty path is refused, and so is every path under the empty authority,
   which a call receives as the one empty element. An element that is empty,
-  or whose directory has no canonical form when its authority is taken,
-  admits nothing.
+  or whose directory has no canonical form when its authority is taken and
+  points at no place to read (above), admits nothing.
 
 A file extern then acts at the place it was judged at. One that opens a
 file's contents, lists a directory or opens a stream opens the name in the
@@ -351,7 +358,10 @@ directory the walk holds, with no link followed. One that acts on an entry
 makes its call on that name in that directory. One that asks what a file is,
 or sets its mode or its time, takes the file at that name with no link
 followed and acts on what it took. A name that changes after the check does
-not move the call. §7 ("Check, then use") says where this stops.
+not move the call. Each read and write of an open stream judges the stream's
+name again. The file is open, so a name that is no longer there ends no stream.
+One whose way leads out of an authority does, even when it comes back in, and so
+does one that has become a link to nothing. §7 ("Check, then use") says where this stops.
 
 **The canonical form** is what an element is taken as, what a program started
 under `Exec` is judged by (below), and what judges a path whose text lies under
@@ -391,8 +401,8 @@ an ordinary link:
   canonical `d` followed by `/s`. A path with no canonical form is refused.
 
 The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elements>]"`,
-or, for the empty path, a write through a link whose target is absent, and a
-path with no canonical form,
+or, for the empty path, and a write through a link whose target is absent, at
+a place the authority would admit to a read,
 `Err "ENOTCAPABLE: <path> cannot be resolved to a real path, so the granted authority [<elements>] cannot admit it"`,
 from an extern that returns a `Result`, and a panic with the same text, no token,
 from `fileExists`, whose answer could otherwise be mistaken for a real one. A
@@ -409,6 +419,14 @@ the place it names: it is judged by that place first, so one that leads out
 is refused. An element of 4096 bytes or more names no place and admits no
 path, so a path that long written as a literal is refused. The whole domain
 confines nothing.
+
+A read of a path that leads to nothing through a link of an element's own is
+the system's "no such file" only while the path points at the place it pointed
+at when the authority was entered. Pointed elsewhere since, it is refused, in
+the same words whether or not anything is there. Where several authorities
+refuse, the refusal names the innermost that refuses by the path's text, or
+by an element spelt with no link of its own, and else the outermost: an inner
+authority's answer could otherwise tell of a place an outer one does not admit.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so
@@ -510,6 +528,22 @@ bounds in force, as it holds a file operation, by the real file that would run:
   bound names. An exact element that is a link admits what the link names;
   under a pattern a link is judged by the file it leads to, which must itself
   be one the pattern admits.
+- A program path is refused when its way strays: when one text on it, the
+  path's own or the target of a link it passes, enters a name and then leaves
+  it by a `..`, and that name is a directory the authority neither admits
+  programs under nor passes on the way to one. Whether the program is there
+  would tell whether that directory is. A `..` a link's target begins with is
+  none of these, and a link with an absolute target is followed, so a link
+  that leads to another link outside the bound and by it back in
+  (`/usr/bin/awk`, by `/etc/alternatives/awk`) is admitted by what it leads
+  to. An element of a declared bound entered while other `Exec` bounds are in
+  force is judged by each of them in the same way, and one that strays admits
+  nothing. An element whose own text strays admits the paths that pass it by
+  that text, while each link on the way has the text it had when the bound was
+  entered, or one that names no directory and no link but those on the way to the
+  element's own file. A path that matches a file element by the element's spelling is held
+  to the same. A refusal says that a link leaves and comes back where a link's text
+  alone shows it.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again. With a
   bound or with none, a name is looked up once, by the runtime: the first
@@ -533,6 +567,10 @@ bounds in force, as it holds a file operation, by the real file that would run:
 - A refusal is `ENOTCAPABLE` in the wording above: an `Err` from `runCommand`,
   one for each refused row of `runCommandBatch`, and from `process.start` and
   `process.submit` an error of the kind `NotCapable`, with no child created.
+  Where several authorities refuse a start it names the outermost. That a path
+  cannot be resolved is said only when the place it stops at is one the
+  authority admits, or the program has no name; otherwise the path is outside
+  the granted authority, whatever is at that place.
 
 A bound says which program file starts. The runtime's checks do not follow
 the child; on Linux the kernel holds it to the run's bounds under
@@ -649,7 +687,12 @@ before the body performs anything, so every file a run reaches lies
 within what its manifest named when the program started. An implementation may
 enter a bound with forms it took for an earlier bound of the same elements when
 the program has performed no host operation since. An element that has no
-canonical form when it is taken admits nothing. Entering a bound that is
+canonical form when it is taken admits nothing, but for a read at the place a
+link with no target pointed at (above). An element entered inside another bound
+of its kind is judged by that bound first, by its text and by walking, as a
+call's path is. One the enclosing bound refuses, because a link on its way leads
+out of it, has no canonical form here, even when the way comes back in: where
+it leads rests on what stands outside. Entering a bound that is
 already in force, one of the same kind with the same elements, changes
 nothing: the body runs under the forms that bound was taken with. Three things
 follow:
@@ -1155,7 +1198,15 @@ value through: a parenthesis, an annotation, an interpolated part, another
 append, a `let` or a `where` of the same body, a block, and each branch of an
 `if` or a `match`. Anything else (a parameter, a function's result, a field, a
 name bound outside the body) is a part of unknown text between the texts it
-does see. A name is read through the binding that is in scope where it is
+does see. A lambda given to a parameter whose function type returns a
+`String @q` has its body judged at that result. A local function with no written
+type is inferred before its use, so its result is a plain `String`: in
+`map under found` with `under name = root ++ "/" ++ name` bound in a `where`, the
+elements are the whole domain, and the lambda `name => root ++ "/" ++ name`
+written there is within `root`. A written type on a local function annotates its
+value, and the calls the function makes to itself share the one instance of that
+type, so a named parameter `r` of it is one authority for all of them; the same
+function at the top level has a signature, and each call there has its own. A name is read through the binding that is in scope where it is
 written: `let up = up ++ "/q"` reads the definition of `up` that it hides, and
 an arm that only names its scrutinee reads the scrutinee. A parameter, and a
 `let` whose definition shows no text (`let d = rootOf n`), is read by its
@@ -1354,7 +1405,9 @@ parameter (`T-EFFECT-PARAM`), and the terms of one qualifier,
 `@(FileRead "a/*" | FileRead "b/*")`, are of one domain. Two labels of one
 order name one authority, so `@FileWrite "cfg/*"` is `@FileRead "cfg/*"`, and
 an inferred type renders a path under `FileRead` and a program name under
-`Exec`. Axes need a binder to name their
+`Exec`, or under another label in scope of that domain where the module declares
+its own of that name. A Product's element narrowed on its primary axis alone is
+rendered under a label of its schema, `String @Web "a.com/*"`. Axes need a binder to name their
 label, since only a label declares a Product's axes and which is primary.
 
 Each authority has exactly one domain. A binder's domain has four sources: a
@@ -1433,15 +1486,12 @@ in its parameter's place, wherever a type is written, an interface method's
 type and an impl's head included. The argument of an `Authority L` parameter
 is read in `L` wherever the right-hand side names the parameter, in a row, an
 index or a qualifier: over `type Reads (p : Authority FileRead) = String @p`,
-`Reads "cfg/*"` is `String @FileRead "cfg/*"`. An interface method's type, an
-impl's head and a `requires` are read with the alias already expanded, and
-there three uses that a function's signature admits are refused: a qualifier
-alias given anything but literals (a named argument, `*`, a set or axes), a
-join of names as an argument, and any argument of a pattern parameter
-(`Authority L*`). None is accepted with another meaning, in an impl's head, a
-`requires` and a method's own context as in its type: a parameter the
-expansion cannot place is refused, and is never read as an argument the
-signature names or as an authority its caller chooses.
+`Reads "cfg/*"` is `String @FileRead "cfg/*"`. The argument is judged once, as
+the parameter's own slot, `Authority L` or `Authority L*`, judges it, and the
+same in an interface method's type, an impl's head, a `requires` and a context
+as in a function's signature. So is the argument of a parameter that the
+right-hand side never names. A parameter is never read as an argument that the
+signature names, whatever the two are called.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,
@@ -1652,6 +1702,18 @@ alike. A method's binder keeps its bound in every impl and default body and
 at every use. Where nothing declares the variable the bound is an obligation
 and no assumption: an annotation's binder is a variable inference solves, and
 so is the binder of a signed binding the value restriction keeps at one type.
+
+**A local function is held to the type it is written under.** In
+`let g : T = x => e`, and in a member of a local group written so, a binder of `T`
+and a row variable of its result stand for what the caller of `g` chooses, as a
+signature's do. When the scope of `g` closes, a relation that bounds such a binder
+from below (`"out" ⊑ r`), a binder inferred as its label's whole domain, and a
+label performed inside such a row variable are refused at `g`. A relation that
+bounds the binder from above stays a residual and is asked at each use, and a row
+variable that meets one of the enclosing declaration's is that declaration's. The calls `g` makes to itself share one
+instance of its type, so a local function that calls itself with another value of a
+binder its type names is refused, and is written at the top level. An annotation on
+any other expression is a use, whose rows and authorities are chosen there (§5.1).
 A binder that writes its domain (`@Store*`) cannot also write a bound, since a
 type takes one `@`, and such a binder's bound, where one is inferred, stays in
 the context.
@@ -2543,21 +2605,68 @@ the type at its domain's top (§4.1: an unqualified type forgets authority), and
 a qualifier or an authority literal in a head is refused at the declaration; a
 variable it writes takes the goal's type whole, qualifier included. So
 `impl Mk (List String)` is the instance selection finds for every
-`List (String @q)`, and it holds only at `q = ⊤`. Where `q` is an allowance
-the use chose, a value passed to a method of the instance, the allowance rises
-to the top: the argument is used at `List String`, its qualifier forgotten, as
-it would be by a function over `List String`. Where `q` is written, or is a
-binder's authority, the use is an error: the instance was checked at
-`List String`, and a string it returns is bounded by nothing. The consequence
-runs in the direction a function's does. `sz : f -> Int` at
-`impl Sz (List String)` accepts a list of qualified strings; `mk : Unit -> f`
-at `impl Mk (List String)` produces a `List String` and never a
-`List (String @"a.com/*")`; `idf : f -> f` at `impl Id String` returns an
-unqualified `String` whatever it was given, where at `impl Id (List a)` the
-elements keep their qualifier, because the head's variable carries it. An
+`List (String @q)`. Whether it holds at a `q` below `⊤` is a question of what
+the interface does with its parameter.
+
+An interface is the record of its methods and of its superinterfaces' records,
+and an instance's dictionary is that record at the instance's head. A
+dictionary built at one type serves a goal at another where the record at the
+first is usable as the record at the second, by the order on types (§5). So an
+interface's parameter has a variance, inferred as a data type's is (§6.4) from
+its occurrences in the methods' types: an argument position takes the parameter
+in, a result position gives it out, and a position under a type constructor
+takes that slot's variance. A superinterface's parameter counts at the
+superinterface's variance. A method's own context is an argument, a dictionary
+the caller gives, so it counts at the other sign. A default body adds nothing,
+since it is held to its method's type. The judgment is of the interface and not
+of an instance, and each parameter of an interface is judged by itself.
+
+The head's type is the wider of the two, so the instance holds at every `q`
+where the sign of the position in the head, composed with the parameter's
+variance, is that of an argument:
+
+- `sz : f -> Int` takes its parameter in, so `impl Sz (List String)` serves
+  `Sz (List (String @q))` at every `q`, and the goal keeps its qualifier
+  (`test/dict_fixtures/goal-consumed-authority.mdk`). `Display`, `Debug`, `Eq`
+  and `Hashable` are such interfaces.
+- `mk : Unit -> f` gives its parameter out, so `impl Mk (List String)` produces a
+  `List String` and never a `List (String @"a.com/*")`. At a head that takes a
+  text in, `impl Mk (String -> Unit)`, it serves `Mk (String @q -> Unit)`.
+- `idf : f -> f` does both, as `Semigroup`, `Ord` and `Num` do, and
+  `impl Id String` returns an unqualified `String` whatever it was given. At
+  `impl Id (List a)` the elements keep their qualifier, because the head's
+  variable carries it.
+- A parameter no method names, or names only under a slot that holds nothing of
+  it, serves every goal: `impl Mark String` of an interface with no methods, and
+  `nm : Proxy a -> String` where `data Proxy a = Proxy`, in whichever module
+  `Proxy` is declared
+  (`test/effect_param_fixtures/interface_variance_modules/phantom_accept.mdk`).
+- A parameter that stands for a type constructor (`f` in `f a -> Int`) is held at
+  the head's own type: nothing says how the constructor uses its argument
+  (§6.8).
+
+Elsewhere the instance holds only at `q = ⊤`
+(`test/dict_fixtures/goal-consumed-authority-rejected.mdk`). Where `q` is an
+allowance the use chose, a value passed to a method of the instance, the
+allowance rises to the top: the argument is used at `List String`, its
+qualifier forgotten, as it would be by a function over `List String`. Where `q`
+is written, or is a binder's authority, the use is an error: the instance was
+checked at `List String`, and a string it gives back is bounded by nothing. An
 instance reached through another's `requires`, or through a constrained
 function's dictionary, is held the same way: the dictionary is built at the
-instance's head and passed anywhere, so no use of it can be at another type.
+instance's head and passed anywhere, so a use of it is at that type or at one
+the dictionary serves. Which instance is selected, and the dictionary that is
+built, are the same whether the goal is qualified or not.
+
+Where the instance serves the goal, nothing raises the allowance, and it settles at
+the least solution (§4.1), as at a call of a function that takes the value in. So a
+function with no signature that hashes, compares or shows what it stores gives its
+result the bound of what it stored, and a caller that needs a wider one writes the
+signature (`test/effect_param_fixtures/unsigned_helper_keeps_bound_reject.mdk`).
+
+The rule is proved of the record of methods in `formal/effect-core`
+(`EffectCore/Variance.lean`), and the compiler is measured against it on every
+small method type (`test/formal_agreement.sh`).
 
 An operator's operands are arguments of its method. `p == q` and `xs < ys`
 pose their goal at the slot the operands flow into, not at an operand's

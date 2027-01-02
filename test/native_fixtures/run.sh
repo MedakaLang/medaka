@@ -398,7 +398,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_own tail_grant_count spellings dangling_reads dangling_moved pattern_repointed slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_own tail_grant_count spellings dangling_reads dangling_moved link_above link_returns pattern_repointed slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link lossy_entry unsearched '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -419,6 +419,8 @@ wasm_build() {
 # text print, the tree evaluator and the wasm host.
 # With `panic`, the run must exit nonzero with stderr naming the refusal of
 # cfg/../secret.txt.
+# `confine_as`, when set, is the command each engine is run by.
+confine_as=''
 confine_case() {
   tree="${TMPDIR:-/tmp}/medaka_confine_$$"
   bin="${TMPDIR:-/tmp}/medaka_confine_$$_$(printf '%s' "$1" | tr / _)"
@@ -441,13 +443,13 @@ confine_case() {
     want="$3"
     case "$engine" in interp|wasm) want="${5:-$3}" ;; esac
     if [ "$engine" = run ]; then
-      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run "$CONFINE/$1.mdk" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- $confine_as "$M" run "$CONFINE/$1.mdk" 2>"$tree.err")"
     elif [ "$engine" = interp ]; then
-      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$CONFINE/$1.mdk" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- $confine_as "$M" run --engine=eval "$CONFINE/$1.mdk" 2>"$tree.err")"
     elif [ "$engine" = wasm ]; then
-      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- node "$ROOT/test/wasm/run.js" "$bin.wasm" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- $confine_as node "$ROOT/test/wasm/run.js" "$bin.wasm" 2>"$tree.err")"
     else
-      out="$(cd "$tree/$2" && "$bin" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && $confine_as "$bin" 2>"$tree.err")"
     fi
     status=$?
     err="$(cat "$tree.err")"
@@ -817,14 +819,14 @@ mode sub/: Ok" interp
 # link then has no target.
 slash_ports=""
 [ "$sys" = Darwin ] && slash_ports="plant: Ok
-a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"link/*\"], Err ENOTCAPABLE: link/ $outside [\"link/*\"]
+a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"cfg/*\", \"link/*\"], Err ENOTCAPABLE: link/ $outside [\"cfg/*\", \"link/*\"]
 a pattern through a link, a name beneath: Ok, Ok
 a link to a directory inside: Err EEXIST, Ok
 a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
-an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/ld/\"] cannot admit it, Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/ld/\"] cannot admit it
+an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/*\", \"link/*\"] cannot admit it, Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/*\", \"link/*\"] cannot admit it
 an exact element that is the name: Err EEXIST, Err ENOTDIR"
 confine_case slash_entry . "plant: Ok
-a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"link/*\"], Err ENOTCAPABLE: link/ $outside [\"link/*\"]
+a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"cfg/*\", \"link/*\"], Err ENOTCAPABLE: link/ $outside [\"cfg/*\", \"link/*\"]
 a pattern through a link, a name beneath: Ok, Ok
 a link to a directory inside: Err EEXIST, Err ENOTDIR
 a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
@@ -933,19 +935,19 @@ canonical, 4097 bytes to a directory: Err ENAMETOOLONG" interp
   proc="/proc/self/cwd/cfg"
   across="/proc/self/cwd/link"
   confine_case proc_calls . "a directory, made and removed: Ok, Ok
-a directory, through a link out: Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\"], Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\"]
+a directory, through a link out: Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\", \"$across/*\"], Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\", \"$across/*\"]
 a file, moved: Ok
-a file, moved out through a link: Err ENOTCAPABLE: $proc/link/stolen.txt $outside [\"$proc/*\"]
+a file, moved out through a link: Err ENOTCAPABLE: $proc/link/stolen.txt $outside [\"$proc/*\", \"$across/*\"]
 a file, removed: Ok
-a file outside, removed through a link: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]
+a file outside, removed through a link: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\", \"$across/*\"]
 a link, asked about: Ok True
 a name through a link out, asked about: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]
 a mode, read: Ok
 a mode, read through a link out: Err ENOTCAPABLE: $proc/out $outside [\"$proc/*\"]
 a mode, set: Ok
-a mode, set through a link out: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]
+a mode, set through a link out: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\", \"$across/*\"]
 a bound through a link, a directory made and removed: Ok, Ok
-a bound through a link, the link and a slash: Err ENOTCAPABLE: $across/ $outside [\"$across/*\"], Err ENOTCAPABLE: $across/ $outside [\"$across/*\"]" interp
+a bound through a link, the link and a slash: Err ENOTCAPABLE: $across/ $outside [\"$proc/*\", \"$across/*\"], Err ENOTCAPABLE: $across/ $outside [\"$proc/*\", \"$across/*\"]" interp
 fi
 # A link at a name a stem admits is an entry the pattern admits and is never
 # followed, so other.txt, which the link leads to, is neither read nor written.
@@ -972,7 +974,7 @@ confine_case reentered_bound . "main reads: Ok
 before: Ok
 unlink: Ok
 relink: Ok
-in force: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/link/*\"]
+in force: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/a.txt\", \"cfg/link/*\"]
 entered again: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/a.txt\", \"cfg/link/*\"]" interp
 # The entry is bounded by its manifest's file elements whatever `main`'s shape:
 # a row written with an open tail, and an `Async` whose helpers have an open
@@ -1165,17 +1167,17 @@ no directory for the target: Err ENOENT
 target outside, absent: Err ENOTCAPABLE: dl/in/out $outside [\"dl/in/*\"]
 target outside, present: Err ENOTCAPABLE: dl/in/real $outside [\"dl/in/*\"]
 target outside, through a second link: Err ENOTCAPABLE: dl/in/chainout $outside [\"dl/in/*\"]
-a link to itself: Err ENOTCAPABLE: dl/in/loop $unresolved [\"dl/in/loop\"] cannot admit it
+a link to itself: Err ENOTCAPABLE: dl/in/loop $outside [\"dl/in/loop\"]
 by a built path: Err ENOENT, Err ENOTCAPABLE: dl/in/out $outside [\"dl/in/*\"], Err ELOOP
-write: Err ENOTCAPABLE: dl/in/inside $unresolved [\"dl/in/inside\"] cannot admit it
-append: Err ENOTCAPABLE: dl/in/inside $unresolved [\"dl/in/inside\"] cannot admit it
+write: Err ENOTCAPABLE: dl/in/inside $unresolved [\"dl/in/*\"] cannot admit it
+append: Err ENOTCAPABLE: dl/in/inside $unresolved [\"dl/in/*\"] cannot admit it
 nothing was made: yes
 an exact grant, exists: no, read: Err ENOENT
 its target made: Ok
 an exact grant, after: exists: yes, read: Ok
 an exact grant, write: Err ENOTCAPABLE: dl/wexact $unresolved [\"dl/wexact\"] cannot admit it
-an exact grant at a link to itself: Err ENOTCAPABLE: dl/loop $unresolved [\"dl/loop\"] cannot admit it
-an exact grant at a link through a file: Err ENOTCAPABLE: dl/thru $unresolved [\"dl/thru\"] cannot admit it
+an exact grant at a link to itself: Err ENOTCAPABLE: dl/loop $outside [\"dl/loop\"]
+an exact grant at a link through a file: Err ENOTCAPABLE: dl/thru $outside [\"dl/thru\"]
 under no bound: exists: no, read: Err ENOENT, write: Err ENOTCAPABLE: dl/in/out $unresolved [\"dl/in/out\"] cannot admit it" interp
 # An exact grant at such a link answers only for the place the link pointed at
 # when the bound was entered.
@@ -1193,6 +1195,72 @@ and a file made there: Err ENOENT, Ok, Err ENOTCAPABLE: dl/a5 $outside [\"dl/a5\
 # A reader opened at such a link once its target is there is held by the place
 # the link pointed at when the bound was entered.  The wasm host has no streams.
 confine_case dangling_stream . "a reader at the link, its target made since: Ok, Ok, Ok, Ok" interp
+# A link above a path's last name that leads to nothing: no file to a read,
+# while the path points where it did when the bound was entered, and else one
+# refusal, whether or not the new place is there.
+confine_case link_above . "planted: Ok
+Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/*\"]
+Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/*\"]
+the same wherever it leads: True
+entered while it led out: Err ENOTCAPABLE: la/in/l/f $outside [\"la/in/l/f\"]
+the same wherever it led: True
+an exact bound: Err ENOENT, Err ENOTCAPABLE: lb/in/l/f $outside [\"lb/in/l/f\"], Err ENOTCAPABLE: lb/in/l/f $outside [\"lb/in/l/f\"], Err ENOTCAPABLE: lb/in/l/f $outside [\"lb/in/l/f\"], Err ENOTCAPABLE: lb/in/l/f $outside [\"lb/in/l/f\"], Err ENOENT
+its directory made since: Err ENOENT, Ok, Ok, Ok
+planted: Ok
+its directory removed: Ok, Ok, Err ENOENT, Err ENOENT, Err ENOENT, Err ENOENT, not there, Err ENOENT
+under no bound: Err ENOENT
+and written: Err ENOTCAPABLE: ld/cur/f $outside [\"ld/cur/*\"], Err ENOTCAPABLE: ld/cur/f $outside [\"ld/cur/*\"], Err ENOTCAPABLE: ld/cur/d $outside [\"ld/cur/*\"]
+through two links: Err ENOENT, Err ENOTCAPABLE: le/a/f $outside [\"le/a/*\"]" interp
+# The wasm host has no streams.
+confine_case link_above_stream . "Err ls/in/l/f $outside [\"ls/in/*\"]
+Err ls/in/l/f $outside [\"ls/in/*\"]
+Err ls/in/l/f $outside [\"ls/in/*\"]
+Err ls/in/l/f $outside" interp
+# A link that leaves the bound around it and comes back says nothing of the
+# directory it goes through: not by an element entered while the link is so, and
+# not by a stream whose name goes through it.
+confine_case link_returns . "planted: Ok
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l/f\"]
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l/*\"]
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l/f*\"]
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l\", \"lr/in/l/f\"]
+Ok
+the same whatever stands there: True
+a link that stays inside: [\"Ok\", \"Ok\", \"Ok\", \"Ok\", \"Ok\"]
+spelled through the bound's own link: [\"Ok\", \"Ok\", \"Ok\", \"Ok\"]" interp
+stream_out='"Err lt/in/l/f is outside the granted authority [\"lt/in/*\"]"'
+stream_out="[$stream_out, $stream_out]"
+confine_case link_returns_stream . "$stream_out
+$stream_out
+$stream_out
+the file renamed: [\"Ok\", \"Ok\"]
+another way inside: [\"Ok\", \"Ok\"]" interp
+# A directory that may not be looked at is the system's EACCES on every engine.
+# File modes do not hold root, which gives up the two capabilities that say so;
+# where it cannot, the case is NOT RUN.
+if [ "$(id -u)" = 0 ]; then
+  confine_as='setpriv --bounding-set=-dac_override,-dac_read_search --inh-caps=-dac_override,-dac_read_search'
+fi
+if $confine_as true 2>/dev/null; then
+  confine_case unsearched . 'planted: ["Ok", "Ok", "Ok", "Ok", "Ok", "Ok", "Ok"]
+["Ok", "Ok", "EISDIR"]
+["Ok", "EACCES", "EACCES", "EACCES"]
+["Ok", "Ok", "ENOTCAPABLE", "ENOTCAPABLE", "ENOTCAPABLE"]
+Ok
+Ok
+a pattern: ["EACCES", "EACCES"]
+Ok' interp
+else
+  echo "NOT RUN confine_unsearched: root cannot give up its hold over file modes here"
+fi
+confine_as=''
 # A pattern whose directory was removed answers "no file" only while its
 # written text still names that directory: a link pointed at another directory
 # since, or a directory moved to where the link was, is refused.
@@ -1333,7 +1401,7 @@ lossy_eval_case() {
   if [ "$out" = "$3" ]; then ok "confine_$1_eval"; else bad "confine_$1_eval" "eval printed [$out]"; fi
 }
 inexact='resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority'
-lossy_eval_case lossy_names lossy/w "inside: Err ENOTCAPABLE: g/ok.txt $inexact [\"g/*\"] cannot admit it
+lossy_eval_case lossy_names lossy/w "inside: Err ENOTCAPABLE: g/ok.txt $inexact [\"g/*\", \"s\"] cannot admit it
 escape: Err ENOTCAPABLE: g/../w/s/secret.txt $outside [\"g/*\"]
 False
 False"
@@ -1343,6 +1411,12 @@ False"
 # target as text, so it refuses one that holds U+FFFD.
 lossy_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $outside [\"in/*\"]"
 lossy_eval_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $inexact [\"in/*\"] cannot admit it"
+# A path that holds U+FFFD names that entry alone, which is not there until it
+# is made.
+lossy_case lossy_entry . 'listed: ["ENOENT", "ENOENT", "Ok"]
+named: ENOENT
+written: ["ENOENT", "Ok", "Ok"]
+and there: ["Ok", "Ok", "Ok"], Ok' interp
 # A place can lie deeper than the longest path the system reads.  The runtime
 # holds directories, so it judges such a place as any other: the file is read
 # and each link out refused.  An engine that knows a place by its text cannot
@@ -1365,9 +1439,9 @@ own_ports=""
 [ "$sys" = Darwin ] && own_ports="the directory: no link, Ok, True
 made and removed: [Ok, Ok, Ok, Ok]
 as an entry: no link, True, [Ok, Ok]
-the link at its name: Err ENOTCAPABLE: link $outside [\"link/*\"]
-a link to a file, read: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
-a link to a file, written: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
+the link at its name: Err ENOTCAPABLE: link $outside [\"cfg/a.txt\", \"cfg/absent\", \"cfg/out/*\", \"link/*\"]
+a link to a file, read: Err ENOTCAPABLE: cfg/out $outside [\"cfg/a.txt\", \"cfg/absent\", \"cfg/out/*\", \"link/*\"]
+a link to a file, written: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\", \"link/made/*\"]
 a write to a directory: EISDIR
 a write to an absent one: Err (host)
 a write to a file as one: ENOTDIR
@@ -1377,9 +1451,9 @@ cfg/absent exists: False"
 confine_case own_directory . "the directory: no link, Ok, True
 made and removed: [Ok, Ok, Ok, Ok]
 as an entry: no link, True, [Ok, Ok]
-the link at its name: Err ENOTCAPABLE: link $outside [\"link/*\"]
-a link to a file, read: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
-a link to a file, written: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
+the link at its name: Err ENOTCAPABLE: link $outside [\"cfg/a.txt\", \"cfg/absent\", \"cfg/out/*\", \"link/*\"]
+a link to a file, read: Err ENOTCAPABLE: cfg/out $outside [\"cfg/a.txt\", \"cfg/absent\", \"cfg/out/*\", \"link/*\"]
+a link to a file, written: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\", \"link/made/*\"]
 a write to a directory: EISDIR
 a write to an absent one: Err (host)
 a write to a file as one: EISDIR

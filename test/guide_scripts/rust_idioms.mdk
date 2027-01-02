@@ -1,0 +1,47 @@
+import float
+import hash_map
+import int
+import list.{indexed, head, sortOn}
+import string.{split, trim}
+import vector
+
+data Item = { name : String, qty : Int } deriving (Debug, Eq)
+
+main =
+  let item = Item { name = "bolts", qty = 40 }
+  let items = [item, Item { name = "nuts", qty = 12 }]
+  let xs = [1, 2, 3]
+  let opt = Some "7"
+  let n = Ref 0
+  let v = Vector.fromList xs
+  let counts = HashMap.new ()
+  -- cells
+  see "\{item.name}: \{item.qty}"
+  see (debug item)
+  see { item | qty = 5 }
+  n := !n + 1
+  each println xs
+  each ((i, x) => println "\{i}: \{x}") (indexed xs)
+  see [0..3]
+  see (map (* 2) xs)
+  see (sum (filter (> 1) xs))
+  see (fold (acc x => acc * 10 + x) 0 xs)
+  see (any (> 2) xs)
+  see (sortOn (i => i.qty) items)
+  see (map trim (split "," "a, b"))
+  see (Int.parse "42")
+  see (optionOr 0 (head xs))
+  see (flatMap Int.parse opt)
+  each println (head xs)
+  see (isSome (head xs))
+  see (mapErr (e => "config: \{e}") (readFile "config.toml"))
+  resultOrPanic "write failed" (writeFile "out.txt" "hello\n")
+  see (intToFloat item.qty * 0.5)
+  see (floatToInt 2.9)
+  Vector.pushInPlace 4 v
+  HashMap.insertWithInPlace (+) "a" 1 counts
+  see (args ())
+
+-- Prints a cell that is a value, so that its result is in the recorded output.
+see : Debug a => a -> <Stdout> Unit
+see value = println (debug value)

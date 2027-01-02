@@ -1,8 +1,8 @@
 # META
-source_lines=1941
+source_lines=1947
 stages=DESUGAR,MARK
 # SOURCE
-{- | Operations on `List a`.
+{- | Operations on lists: sorting, searching, splitting, grouping and zipping.
 
    A list is an immutable singly linked sequence. Every operation here returns
    a new list and leaves its argument unchanged. Functions that could fail on
@@ -12,14 +12,17 @@ stages=DESUGAR,MARK
    The generic container operations (`map`, `filter`, `fold`, `length`, `elem`,
    `sum`, `maximum`, `any`, `all`, and the rest of the `Foldable` and
    `Traversable` interfaces) are defined in the prelude and work on lists
-   without an import. This module holds what is specific to lists. -}
+   without an import. This module holds what is specific to lists.
+
+   To choose between a list and an array, see the guide's section on
+   [lists, arrays and vectors](../guide/06-working-with-data.md#list-array-and-vector). -}
 
 import core.{Ordering(..), Ord, Debug, Option, Result}
 
 -- # Re-exports
 
-{- | Re-exported from the prelude so that `list.filter` and `list.filterMap`
-   resolve when the module is imported qualified. -}
+{- | The prelude's own, exported here as well so that `List.filter` and
+   `List.filterMap` can be written after `import list`. -}
 export import core.{Filterable, filter, filterMap}
 
 -- `impl Eq (List a)`, `impl Ord (List a)` (lexicographic) and the other
@@ -1504,6 +1507,9 @@ delete x xs = deleteBy (==) x xs
 
 {- | The list split into runs of adjacent elements that `same` considers
    equivalent.
+
+   To collect the elements that share a key, wherever they are in the list, use
+   [`map.groupOn`](map.md#groupon).
 
    > groupBy (x y => x == y) [1, 1, 2, 3, 3, 3]
    [[1, 1], [2], [3, 3, 3]] -}

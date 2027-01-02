@@ -20,6 +20,8 @@ import string.{
   replaceOnce,
   replaceEach,
   replaceExactly,
+  replaceLines,
+  replaceWordExactly,
   insertAfter,
   insertBefore,
   indexOf,
@@ -1455,6 +1457,51 @@ test "replaceExactly counts an empty text as occurring nowhere" =
   expectEqual
     [Ok "abc", Err "expected 1 occurrence of ``, found 0"]
     [replaceExactly 0 "" "x" "abc", replaceExactly 1 "" "x" "abc"]
+
+test "replaceWordExactly reads what is beside each occurrence" =
+  expectEqual
+    [
+      Ok "m",
+      Ok "nn m_ n_",
+      Ok "m-m",
+      Ok "éme",
+      Ok "x+y",
+      Err
+        "expected 0 occurrences of the word `n`, found 1, and 2 inside longer words",
+      Err "expected 1 occurrence of the word ``, found 0",
+    ]
+    [
+      replaceWordExactly 1 "n" "m" "n",
+      replaceWordExactly 1 "m" "m_" "nn m n_",
+      replaceWordExactly 2 "n" "m" "n-n",
+      replaceWordExactly 0 "m" "x" "éme",
+      replaceWordExactly 1 "-" "+" "x-y",
+      replaceWordExactly 0 "n" "m" "n nn",
+      replaceWordExactly 1 "" "m" "n",
+    ]
+
+test "replaceLines keeps the text's ending, and refuses lines that are not there" =
+  expectEqual
+    [
+      Ok "a\nx",
+      Ok "x\nb",
+      Ok "",
+      Ok "a\n",
+      Err "no lines 1 to 1 in a text of 0 lines",
+      Err "no lines 2 to 1 in a text of 2 lines",
+      Err "no lines 2 to 2 in a text of 1 line",
+      Err "expected line 1 to be \"z\", found \"a\"",
+    ]
+    [
+      replaceLines 2 2 "b" "x" "a\nb",
+      replaceLines 1 1 "a" "x\n" "a\nb",
+      replaceLines 1 2 "a" "" "a\nb\n",
+      replaceLines 2 2 "" "" "a\n\n",
+      replaceLines 1 1 "" "x\n" "",
+      replaceLines 2 1 "b" "x" "a\nb\n",
+      replaceLines 2 2 "" "x" "a\n",
+      replaceLines 1 1 "z" "x" "a\n",
+    ]
 
 test "replaceEach gives the first pair that fails by its place in the list" =
   expectEqual

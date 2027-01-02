@@ -1,25 +1,13 @@
-# SYNTAX.md — Medaka construct cheat-sheet
+# Syntax
 
-A terse, example-driven catalog of **what the current binary accepts**, so an
-agent knows what syntax exists without reading the 1100-line grammar. One
-minimal example per construct.
+What the current `medaka` compiler accepts, with a small example of each
+construct. The examples are checked against the compiler before a change to this
+page can merge, so where another document disagrees with this one, this one is
+right. The [design document](language-design.md) in particular describes some
+features that do not exist yet.
 
-**Ground truth, in order:** the current `medaka` binary (native, self-hosted —
-the OCaml reference compiler `lib/`+`bin/` was removed 2026-06-26; the
-`oracle-frozen` tag preserves the last commit that had it) and the
-`test/*_fixtures/` / `test/*_goldens/` corpora (verified-passing snippets).
-`language-design.md` describes *intent* and includes aspirational features —
-when it disagrees with this file or the binary, the binary wins. This file is
-hand-maintained; the language gains constructs every Phase, so if a construct
-here fails to parse, re-derive from `compiler/frontend/parser.mdk` and fix this
-file.
-
-Every fenced ` ```medaka ` / ` ```medaka-project ` block below is machine-checked
-against the current binary by `test/check_syntax_examples.sh` — see
-"Verification" at the bottom. That is what makes the claim above true instead
-of aspirational.
-
----
+If a construct here fails to parse,
+[please report it](https://github.com/MedakaLang/medaka/issues).
 
 ## Literals
 
@@ -1092,7 +1080,8 @@ p2 = Pt { p | y = 9 }  -- variant functional update (copy p, override y)
 constructor, any base is. Where it has more, the base is a name an as-pattern bound over
 a pattern of that constructor, and nothing else: not a parameter, a `let`, a call, a
 field read, nor the scrutinee of a `match` inside the constructor's arm. Any other base
-is the type error `T-VARIANT-UPDATE-BASE`.
+is the type error `T-VARIANT-UPDATE-BASE`. A dotted path reads that constructor's field, so
+`Con { v | a.b = e }` asks nothing of the other constructors.
 
 ```medaka
 data Shape = Circle { r : Int } | Rect { w : Int, h : Int }
@@ -1217,8 +1206,8 @@ only existential a constructor binds is an authority (`EFFECTS-SEMANTICS.md`). A
 
 ## Declared parameter kinds (`(p : Kind)` on a head)
 
-A type parameter's kind is written on the declaration head; `Kind ::= Type | Effect
-| Authority Label | Authority Label* | Kind -> Kind | ( Kind )`, arrow
+A type parameter's kind is written on the declaration head; `Kind ::= Type | Effect |
+Authority Label | Authority Label* | Kind -> Kind | ( Kind )`, arrow
 right-associative; the `*` makes the parameter range over the label's patterns. `Type`, `Effect`
 and `Authority` are ordinary identifiers recognised only in kind position (not
 keywords). Partial annotation is the common case. An UNANNOTATED parameter is never
@@ -2027,23 +2016,6 @@ None of these spellings can be redefined or shadowed as a name in any of the
 three groups; group is only about *how clear the resulting error is*, not
 whether the word is usable.
 
----
-
-## Verification
-
-Every ` ```medaka ` (single-file) and ` ```medaka-project ` (multi-file, using
-`-- file: name.mdk` markers and one or more `main*.mdk` entry points) fenced
-block in this file is extracted and run through `medaka check` by
-`test/check_syntax_examples.sh`. A block tagged plain ` ``` ` (no language) or
-` ```sh ` is prose/shell and is not checked; a block that is genuinely
-grammar-illustration-only (not a full example) would be tagged
-` ```medaka-nocheck: reason ` — none currently are. Run after any grammar
-change:
-
-```sh
-make medaka                              # in a worktree
-sh test/check_syntax_examples.sh         # POSIX sh; dash-compatible
-```
-
-Constructs are additionally exercised end-to-end by the `test/diff_compiler_*.sh`
-gate suite (see AGENTS.md "Build & test").
+<!-- For maintainers: test/check_syntax_examples.sh checks the `medaka` and
+`medaka-project` blocks of this page, and its header explains the fence labels.
+Run it after a change to the grammar (compiler/frontend/parser.mdk). -->

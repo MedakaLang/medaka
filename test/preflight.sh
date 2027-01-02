@@ -545,9 +545,10 @@ _projects="$(git -C "$ROOT" ls-files '*medaka.toml' 2>/dev/null \
 #   DEPENDENCY edge (project → project, from `[dependencies]` in a manifest):
 #   when `app/medaka.toml` declares `lib = "../lib"`, a lib/ change can break
 #   app's build without touching a single app/ file. The edge runs the
-#   CONSUMER's gates when the DEPENDENCY changes, not the reverse. No project
-#   declares another today; test/diff_compiler_project_enrolment.sh runs this
-#   walk on throwaway projects.
+#   CONSUMER's gates when the DEPENDENCY changes, not the reverse.
+#   `agent-service` depends on `compiler`, which is no edge: `compiler` is not
+#   in `$_projects`, and the gate names the modules it imports in `sources`.
+#   test/diff_compiler_project_enrolment.sh runs this walk on throwaway projects.
 #
 #   CORPUS edge (project → gate, from `test/gates.toml`'s `corpus =`/`project =`
 #   fields): a `project = "compiler"` gate whose `corpus` names a library
@@ -1032,10 +1033,13 @@ if grep -q -e '^compiler/eval/' -e '^stdlib/runtime\.mdk$' -e '^compiler/backend
   done
 fi
 
-# The lint rules page is generated from the registry; the test that compares the two
-# reads the page, and no gate does.
-if grep -qx 'docs/ops/LINT-RULES\.md' "$CHANGED_PATHS"; then
+# The lint rules pages are generated from the registry, and the error page is held to
+# the diagnostic codes; the tests that compare them read the pages, and no gate does.
+if grep -qxE 'docs/ops/LINT-RULES\.md|docs/reference/lint-rules\.md' "$CHANGED_PATHS"; then
   case " $inlang_run " in *" compiler/tools/lint_test.mdk "*) ;; *) inlang_run="$inlang_run compiler/tools/lint_test.mdk" ;; esac
+fi
+if grep -qxE 'docs/reference/errors\.md|compiler/DIAGNOSTIC-CODES-DESIGN\.md' "$CHANGED_PATHS"; then
+  case " $inlang_run " in *" test/error_page_test.mdk "*) ;; *) inlang_run="$inlang_run test/error_page_test.mdk" ;; esac
 fi
 
 # ── PREFLIGHT_INLANG_ONLY: the in-language tests the diff reaches, and no gate ────

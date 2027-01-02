@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/haskell_monad.mdk:1:4: unknown type `Monad`
+error: test/error_quality_fixtures/resolve/haskell_monad.mdk:1:4: unknown type `Monad` [R-UNKNOWN-TYPE]
   |
 1 | f : Monad -> Int
   |     ^

@@ -1,5 +1,5 @@
 # META
-source_lines=358
+source_lines=381
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -15,18 +15,21 @@ stages=DESUGAR,MARK
 
 import driver.build_cmd.{runBuildNativeRoots}
 import driver.build_report.{BuildReport, buildErr, buildOk, ppBuildReport}
+import driver.clang_flags.{buildCc}
 import driver.install_root.{installedRoot}
-import driver.build_request.{BuildPaths, BuildOptions}
+import driver.build_request.{BuildPaths(..), BuildOptions(..)}
 import driver.wasm_build.{
   runBuildWasmRoots, toolReachable, wasmEmitterMissing, wasmEmitterUnset,
   wasmToolsRemedy
 }
 import tools.probe_transcript.{
-  Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine
+  Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, runningMedaka,
+  spliceLine
 }
+import tools.probe_watch.{WatchFrom(..), runWatched}
 import tools.doctest.{Engine(..), engineName}
 import types.target_profile.{lookupProfile}
-import support.path.{joinPath}
+import support.path.{dirOf, joinPath}
 import support.util.{envOr, joinNl, joinWith, lookupAssoc, splitNl}
 import list.{findMap}
 import string.{
@@ -77,6 +80,20 @@ export
 probeLabel : ProbeBackend -> String
 probeLabel backend = engineName (probeEngine backend)
 
+-- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
+-- come from the environment, the entry and output vary per caller.
+export
+probeBuildPaths : String -> String -> <IO> BuildPaths
+probeBuildPaths input out =
+  let root = installedRoot ()
+  BuildPaths {
+    bpRoot = root,
+    bpMedaka = envOr "MEDAKA" (runningMedaka root),
+    bpCc = buildCc (),
+    bpInput = input,
+    bpOut = out,
+  }
+
 -- Build the probe entry `paths.bpInput` to `paths.bpOut` in the scratch dir
 -- [tmpDir].
 export
@@ -116,15 +133,16 @@ builtTokens = Ref []
 
 -- The options of a probe that runs on the host of the profile [name], whatever
 -- profile the package selects: the emitter child refuses what `medaka build
--- --target <name>` refuses.  A wasm probe is not held: under `wasmgc/node` a
--- library's `IO` names fewer labels than the externs it calls perform, so every
--- probe over `stdlib/benchmark.mdk` would be refused.
+-- --target <name>` refuses.  A wasm probe is not held to its host's row: a library
+-- writes labels `wasmgc/node` does not grant, `stdlib/benchmark.mdk` every one there
+-- is, and its tests run there all the same.  Its emitter refuses what the program it
+-- lowers calls and the host lacks (`entry_support.refuseUnservedProbe`).
 heldTo : String -> BuildOptions -> BuildOptions
 heldTo name options =
   { options | boHostProfile = toOption (lookupProfile name) }
 
--- Run the probe built to `paths.bpOut` with the run's seed, the environment the
--- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
+-- Run the probe built to `paths.bpOut` with the run's seed and under its limit, with
+-- the environment the probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
 -- [arguments] are for the probe program itself: the `args` its `main` reads.
 export
 runProbeWith : ProbeBackend ->
@@ -135,7 +153,9 @@ runProbeWith : ProbeBackend ->
 runProbeWith backend paths extra arguments =
   let env = probeEnv paths
   andThen (probeRunToken backend paths) (token =>
-    runUnderSeed (probeRunArgv backend paths token (env ++ extra) arguments))
+    runWatched
+      FromStart
+      (probeRunArgv backend paths token (env ++ extra) arguments))
 
 -- What a run is told of the object it is to load: for the VM, the token of
 -- the build this process made at that path, and nothing for a backend whose
@@ -147,15 +167,18 @@ probeRunToken VmProbe paths = match lookupAssoc paths.bpOut !builtTokens
 probeRunToken _ _ = Ok ""
 
 -- The probe's own spawns (`test_process.medakaBin`) read `MEDAKA`,
--- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter
--- resolves to `<root>/medaka_emitter`.
+-- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter is
+-- the one beside `MEDAKA`, and with none there it stays unset, since that
+-- `medaka` is its own emitter.
 probeEnv : BuildPaths -> <IO> List String
-probeEnv paths = [
-  "MEDAKA_ROOT=" ++ paths.bpRoot,
-  "MEDAKA=" ++ paths.bpMedaka,
-  "MEDAKA_EMITTER="
-    ++ envOr "MEDAKA_EMITTER" (joinPath paths.bpRoot "medaka_emitter"),
-]
+probeEnv paths =
+  let beside = joinPath (dirOf paths.bpMedaka) "medaka_emitter"
+  let emitter = if fileExists beside then beside else ""
+  [
+    "MEDAKA_ROOT=\{paths.bpRoot}",
+    "MEDAKA=\{paths.bpMedaka}",
+    "MEDAKA_EMITTER=\{envOr "MEDAKA_EMITTER" emitter}",
+  ]
 
 -- The `env` argument list after the seed assignment: the assignments, then the
 -- command, which hands [arguments] to the probe program.  The wasm host reads
@@ -364,13 +387,15 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "runBuildNativeRoots" false))))
 (DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "ppBuildReport" false))))
+(DUse false (UseGroup ("driver" "clang_flags") ((mem "buildCc" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
-(DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" false) (mem "BuildOptions" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" true) (mem "BuildOptions" true))))
 (DUse false (UseGroup ("driver" "wasm_build") ((mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "runningMedaka" false) (mem "spliceLine" false))))
+(DUse false (UseGroup ("tools" "probe_watch") ((mem "WatchFrom" true) (mem "runWatched" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "lookupProfile" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false))))
@@ -392,6 +417,8 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DFunDef false "probeEngine" ((PCon "VmProbe")) (EVar "EngVm"))
 (DTypeSig true "probeLabel" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "probeLabel" ((PVar "backend")) (EApp (EVar "engineName") (EApp (EVar "probeEngine") (EVar "backend"))))
+(DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
+(DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EVar "runningMedaka") (EVar "root")))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "buildProbe" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
 (DFunDef false "buildProbe" ((PCon "NativeProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildNativeRoots") (EVar "paths")) (EVar "tmpDir")) (EApp (EApp (EVar "heldTo") (ELit (LString "llvm/native-posix"))) (EVar "options"))))
 (DFunDef false "buildProbe" ((PCon "WasmProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildWasmRoots") (EVar "paths")) (EVar "tmpDir")) (EVar "options")))
@@ -401,12 +428,12 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))
 (DTypeSig true "runProbeWith" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EVar "runUnderSeed") (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
+(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EApp (EVar "runWatched") (EVar "FromStart")) (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
 (DTypeSig false "probeRunToken" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "probeRunToken" ((PCon "VmProbe") (PVar "paths")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "paths") "bpOut")) (EUnOp "!" (EVar "builtTokens"))) (arm (PCon "Some" (PVar "token")) () (EApp (EVar "Ok") (EVar "token"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no VM test probe was built at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpOut"))) (ELit (LString " in this run")))))))
 (DFunDef false "probeRunToken" (PWild PWild) (EApp (EVar "Ok") (ELit (LString ""))))
 (DTypeSig false "probeEnv" (TyFun (TyCon "BuildPaths") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "probeEnv" ((PVar "paths")) (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EFieldAccess (EVar "paths") "bpRoot")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EFieldAccess (EVar "paths") "bpMedaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "medaka_emitter")))))))
+(DFunDef false "probeEnv" ((PVar "paths")) (EBlock (DoLet false false (PVar "beside") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EFieldAccess (EVar "paths") "bpMedaka"))) (ELit (LString "medaka_emitter")))) (DoLet false false (PVar "emitter") (EIf (EApp (EVar "fileExists") (EVar "beside")) (EVar "beside") (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpRoot"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA=")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpMedaka"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EApp (EVar "$core.display") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EVar "emitter")))) (ELit (LString "")))))))
 (DTypeSig false "probeRunArgv" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "probeRunArgv" ((PCon "NativeProbe") (PVar "paths") PWild (PVar "assignments") (PVar "arguments")) (EBinOp "++" (EBinOp "++" (EVar "assignments") (EListLit (EFieldAccess (EVar "paths") "bpOut"))) (EVar "arguments")))
 (DFunDef false "probeRunArgv" ((PCon "WasmProbe") (PVar "paths") PWild (PVar "assignments") (PVar "arguments")) (EBinOp "++" (EBinOp "++" (EVar "assignments") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MDK_ARGS=")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "arguments")))) (ELit (LString ""))))) (EListLit (ELit (LString "node")) (EApp (EVar "wasmHostScript") (EFieldAccess (EVar "paths") "bpRoot")) (EFieldAccess (EVar "paths") "bpOut"))))
@@ -449,13 +476,15 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "runBuildNativeRoots" false))))
 (DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "ppBuildReport" false))))
+(DUse false (UseGroup ("driver" "clang_flags") ((mem "buildCc" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
-(DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" false) (mem "BuildOptions" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" true) (mem "BuildOptions" true))))
 (DUse false (UseGroup ("driver" "wasm_build") ((mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "runningMedaka" false) (mem "spliceLine" false))))
+(DUse false (UseGroup ("tools" "probe_watch") ((mem "WatchFrom" true) (mem "runWatched" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "lookupProfile" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false))))
@@ -477,6 +506,8 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DFunDef false "probeEngine" ((PCon "VmProbe")) (EVar "EngVm"))
 (DTypeSig true "probeLabel" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "probeLabel" ((PVar "backend")) (EApp (EVar "engineName") (EApp (EVar "probeEngine") (EVar "backend"))))
+(DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
+(DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EVar "runningMedaka") (EVar "root")))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "buildProbe" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
 (DFunDef false "buildProbe" ((PCon "NativeProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildNativeRoots") (EVar "paths")) (EVar "tmpDir")) (EApp (EApp (EVar "heldTo") (ELit (LString "llvm/native-posix"))) (EVar "options"))))
 (DFunDef false "buildProbe" ((PCon "WasmProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildWasmRoots") (EVar "paths")) (EVar "tmpDir")) (EVar "options")))
@@ -486,12 +517,12 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))
 (DTypeSig true "runProbeWith" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EVar "runUnderSeed") (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
+(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EApp (EVar "runWatched") (EVar "FromStart")) (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
 (DTypeSig false "probeRunToken" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "probeRunToken" ((PCon "VmProbe") (PVar "paths")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "paths") "bpOut")) (EUnOp "!" (EVar "builtTokens"))) (arm (PCon "Some" (PVar "token")) () (EApp (EVar "Ok") (EVar "token"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no VM test probe was built at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpOut"))) (ELit (LString " in this run")))))))
 (DFunDef false "probeRunToken" (PWild PWild) (EApp (EVar "Ok") (ELit (LString ""))))
 (DTypeSig false "probeEnv" (TyFun (TyCon "BuildPaths") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "probeEnv" ((PVar "paths")) (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EFieldAccess (EVar "paths") "bpRoot")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EFieldAccess (EVar "paths") "bpMedaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "medaka_emitter")))))))
+(DFunDef false "probeEnv" ((PVar "paths")) (EBlock (DoLet false false (PVar "beside") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EFieldAccess (EVar "paths") "bpMedaka"))) (ELit (LString "medaka_emitter")))) (DoLet false false (PVar "emitter") (EIf (EApp (EVar "fileExists") (EVar "beside")) (EVar "beside") (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpRoot"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA=")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpMedaka"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EApp (EVar "$core.display") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EVar "emitter")))) (ELit (LString "")))))))
 (DTypeSig false "probeRunArgv" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "probeRunArgv" ((PCon "NativeProbe") (PVar "paths") PWild (PVar "assignments") (PVar "arguments")) (EBinOp "++" (EBinOp "++" (EVar "assignments") (EListLit (EFieldAccess (EVar "paths") "bpOut"))) (EVar "arguments")))
 (DFunDef false "probeRunArgv" ((PCon "WasmProbe") (PVar "paths") PWild (PVar "assignments") (PVar "arguments")) (EBinOp "++" (EBinOp "++" (EVar "assignments") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MDK_ARGS=")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "arguments")))) (ELit (LString ""))))) (EListLit (ELit (LString "node")) (EApp (EVar "wasmHostScript") (EFieldAccess (EVar "paths") "bpRoot")) (EFieldAccess (EVar "paths") "bpOut"))))

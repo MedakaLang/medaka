@@ -11,9 +11,10 @@
 -- metavariable of `rhs` is bound by `lhs`.
 --
 -- Side conditions.  Every lowercase literal name of `lhs` is a head: each use
--- the row matches must resolve to the prelude's binding (`usesPreludeName`),
--- else the finding is reported without a fix.  `HeadFrom m n` says that the head `n`
--- is an export of the library module `m` instead.  A literal name matches the
+-- the row matches must resolve to the prelude's binding (`usesPreludeName`), else
+-- the row does not match: another function of that name need not have the
+-- rewrite's meaning, nor its type.  `HeadFrom m n` says that the head `n` is an
+-- export of the library module `m` instead.  A literal name matches the
 -- unqualified spelling only.  `Atomic m` makes the row match only where
 -- `m` is bound to a name or a literal.  `NotInDefOf names` withholds the fix
 -- inside the definition of a function so named, where the rewrite would call
@@ -361,8 +362,9 @@ hintsKeyed key name severity hints0 pins ctx e = go hints0
     go [] = []
     go (h :: rest) =
       if h.hintKey == "" || h.hintKey == key then match matchHint h e
-        Some found => [hintFinding name severity h found pins ctx e]
-        None => go rest
+        Some found if allHeadsMeant h pins found =>
+          [hintFinding name severity h found pins ctx e]
+        _ => go rest
       else
         go rest
 
@@ -398,8 +400,7 @@ reboundIn pins ctx name = rebinds pins.pnIndex pins.pnFacts ctx name
 
 hintFix : Hint -> Found -> Pins -> Ctx -> Expr -> Expr -> Option Fix
 hintFix h found pins ctx e rewritten =
-  if allHeadsMeant h pins found
-    && not (any (reboundIn pins ctx) h.hintIntro)
+  if not (any (reboundIn pins ctx) h.hintIntro)
     && not (inOwnDefinition h ctx) then
     replaceNodeFix (hintTrust h found pins ctx) h.hintRow.rowFix ctx e rewritten
   else

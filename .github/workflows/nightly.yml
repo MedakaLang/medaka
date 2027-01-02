@@ -4,8 +4,8 @@ name: Nightly
 # test/CI-COVERAGE-EXCEPTIONS.txt for the retired ledger entries this workflow
 # replaces — workstream item T-4, .claude/workstreams/TESTING.md).
 #
-#   check_removed_constructs  ~17 min tree-wide scan. Correct, just too
-#                              slow for every push. Here it is a NORMAL pass/fail
+#   check_removed_constructs  tree-wide scan of every tracked `.mdk` file, about
+#                              half a minute. Here it is a NORMAL pass/fail
 #                              job — a red run is a genuine regression.
 #
 #   fuzz_diff                 a FUZZER. It must NOT be a pass/fail PR gate: a green
@@ -459,7 +459,15 @@ jobs:
       # above has already produced it. It is `set -euo pipefail` and fails loudly on
       # a missing module or a missing guide page, so a broken site cannot look green.
       - name: Assemble the deployable site (playground/site/, incl. the rendered guide)
-        run: bash playground/build_site.sh
+        run: bash playground/build_site.sh --preview
+
+      # Every program with an "Open in Playground" button, compiled and run by the
+      # same compiler the page loads. About three minutes; the site is already built.
+      - name: Every Open in Playground program runs
+        run: >-
+          node playground/guide_wasm_differential.mjs --run-only
+          --guide playground/site/guide --guide playground/site/advanced
+          --guide playground/site/stdlib
 
       # S4 (#2442, epic #2036 visitor-wait-time arm) — F6's analyze() latency
       # ceiling (test/gates.toml `wasm/diff_visitor_analyze_latency`, nightly
@@ -827,6 +835,9 @@ jobs:
   #       byte comparison here.
   #   diff_interface_onoff  every control and fallback row and a sample at merge, the
   #       whole sweep here.
+  #   effect_containment  the escapes, every engine's seams and a sample of the swept
+  #       programs at merge; every program of the swept fixture directories here, so a
+  #       fixture added with no row in the test's lists reds the next night.
   #   compiler/ir/core_ir_sexp_test.mdk  (`make test`, not a registry gate) a sample that
   #       carries every construct the engine fixtures' dumps do at merge; every engine
   #       fixture here, with the check that the sample still drops no construct.
@@ -897,6 +908,12 @@ jobs:
         env:
           ONOFF_TIER: "full"
         run: sh test/diff_interface_onoff.sh
+
+      - name: Effect containment, the whole sweep
+        if: success() || failure()
+        env:
+          MEDAKA_CONTAINMENT_FULL: "1"
+        run: ./medaka test --native compiler/tools/containment_gate_test.mdk
 
       - name: Core IR dump round trip, every engine fixture
         if: success() || failure()

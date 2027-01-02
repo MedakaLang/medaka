@@ -7,7 +7,7 @@ import driver.build_report.{
   BuildReport(..), buildErr, withBuildNotes, withIrScope, withPlanNotes,
   withEnvelopeOk, refusedWith
 }
-import driver.install_root.{defaultMedakaEmitter}
+import driver.install_root.{emitterCommand}
 import driver.scratch_dir.{withBuildScratch, sweepStaleTempDirs}
 import driver.build_request.{
   BuildTarget(..), BuildPaths(..), BuildRun(..), BuildOptions(..),
@@ -17,18 +17,19 @@ import driver.clang_flags.{probeClang, clangMissingError}
 import driver.build_output.{outputPathFault, couldNotWrite}
 import driver.kept_ir.{effectiveKeepIr, keepIrOutcome, labelledIr, keptIrPath}
 import driver.link_inputs.{EntryPlace(..), linkInputsOf}
+import driver.link_libraries.{shownNote}
 import driver.builder_probe.{
   BuilderProbe(..), builderBuildEnv, builderProbe, builderOf, probeTarget
 }
 import driver.emitter_call.{
   askedEnvelope, stripTrailingUnit, underNoProfile, dropTrailingNewline,
-  forwardEmitterStderr, withEmitHalf, withUnitEmit, withStrictEmit,
-  withPreludeCompiler, runEmitterFor
+  forwardEmitterStderr, withEmitHalf, withUnitEmit, withPreludeCompiler,
+  runEmitterFor
 }
 import driver.prelude_object.{preludeObjOf}
 import driver.clang_link.{LinkJob(..), clangLink}
 import driver.wasm_build.{runBuildWasm}
-import driver.native_abi.{nativeIrMatchesAbi, nativeAbiError}
+import driver.native_abi.{nativeIrMatchesAbi, nativeAbiError, nativeRootFault}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{envOr}
 import list.{head}
@@ -102,13 +103,15 @@ runBuildNative : BuildPaths ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
-runBuildNative paths options frontGate = withBuildScratch
-  (tmpDir => runBuildNativeIn BuildRun {
-    brPaths = paths,
-    brTmpDir = tmpDir,
-    brOptions = options,
-    brGate = frontGate,
-  })
+runBuildNative paths options frontGate =
+  match nativeRootFault "a native build" paths.bpRoot
+    Some why => buildErr "error: \{why}"
+    None => withBuildScratch (tmpDir => runBuildNativeIn BuildRun {
+      brPaths = paths,
+      brTmpDir = tmpDir,
+      brOptions = options,
+      brGate = frontGate,
+    })
 
 -- The build verb's own switches and no other: the rest of `BuildOptions` is for the engine
 -- entries.  Under `MEDAKA_BUILD_BUILDER=1` a program of a development tree's own project is
@@ -143,8 +146,7 @@ runBuildNativeIn run =
 
 -- A native build whose caller sets every option: `medaka test`'s native engines, which build an
 -- entry they wrote in the scratch directory [tmpDir].  Nothing above that entry leads to the
--- real project, so `boExtraRoots` gives its search roots.  `boStrictEmit` makes the emitter
--- child refuse to run when its own binary is stale.
+-- real project, so `boExtraRoots` gives its search roots.
 --
 -- No front gate is chosen here, and none is a field of `BuildOptions`: `runBuild` supplies the
 -- one there is.
@@ -186,7 +188,6 @@ runBuildNativeRootsGo run builder =
   let inputAbs = paths.bpInput
   let outPath = paths.bpOut
   let cc = paths.bpCc
-  let emitter = joinPath root "compiler/entries/llvm_emit_modules_main.mdk"
   let runtimeP = joinPath root "stdlib/runtime.mdk"
   let preludeP = joinPath root "stdlib/core.mdk"
   let rtC = joinPath root "runtime/medaka_rt.c"
@@ -200,13 +201,10 @@ runBuildNativeRootsGo run builder =
   let llPath = joinPath tmpDir "program.ll"
   let emitArgsBase =
     [runtimeP, preludeP, inputAbs] ++ inputRoots ++ [compilerDir, stdlibDir]
-  let emitter2 = match builder
-    Some probe => probe.bbEmitter
-    None => envOr "MEDAKA_EMITTER" (defaultMedakaEmitter ())
-  let useNative = emitter2 /= ""
-  let emitProg0 = if useNative then emitter2 else paths.bpMedaka
-  let emitArgs0 =
-    if useNative then emitArgsBase else "run" :: emitter :: emitArgsBase
+  let (emitProg0, emitterArgs) = match builder
+    Some probe => (probe.bbEmitter, [])
+    None => emitterCommand paths.bpMedaka
+  let emitArgs0 = emitterArgs ++ emitArgsBase
   -- With a prebuilt prelude object on offer the emitter emits the program alone, and declares
   -- what the object defines (`preludeObjOf`).
   let (emitProg1, emitArgs1) =
@@ -215,28 +213,23 @@ runBuildNativeRootsGo run builder =
     else
       withEmitHalf "program" emitProg0 emitArgs0
   let (emitProg2, emitArgs2) =
-    if options.boStrictEmit then
-      withStrictEmit emitProg1 emitArgs1
+    if isNone builder then
+      withPreludeCompiler emitProg1 emitArgs1
     else
       (emitProg1, emitArgs1)
-  let (emitProg3, emitArgs3) =
-    if useNative && isNone builder then
-      withPreludeCompiler emitProg2 emitArgs2
-    else
-      (emitProg2, emitArgs2)
   -- A prebuilt prelude object and units are two ways to split the program, and
   -- the object wins: its link line names no unit.
-  let (emitProg4, emitArgs4) =
+  let (emitProg3, emitArgs3) =
     if (isSome builder || envOr "MEDAKA_BUILD_UNITS" "" == "1")
       && preludeObjOf () == "" then
-      withUnitEmit (joinPath tmpDir "units") emitProg3 emitArgs3
+      withUnitEmit (joinPath tmpDir "units") emitProg2 emitArgs2
     else
-      (emitProg3, emitArgs3)
+      (emitProg2, emitArgs2)
   -- Innermost, so what the builder is given stands over what the steps above
   -- set for this compiler's own emitter.
   let (emitProg, emitArgs) = match builder
-    Some probe => ("env", probe.bbEnv ++ [emitProg4] ++ emitArgs4)
-    None => (emitProg4, emitArgs4)
+    Some probe => ("env", probe.bbEnv ++ [emitProg3] ++ emitArgs3)
+    None => (emitProg3, emitArgs3)
   -- The build's packages and the libraries they declare are judged before the
   -- emitter runs, so a fault in them prints alone.
   let place = EntryPlace {
@@ -250,7 +243,9 @@ runBuildNativeRootsGo run builder =
       -- A note goes to stderr before the emitter's own lines on the plain
       -- route; the `--json` route keeps stderr empty and carries it on the
       -- report.
-      each ePutStrLn (if options.boQuietEmit then [] else plan.lpNotes)
+      each
+        (note => ePutStrLn (shownNote note))
+        (if options.boQuietEmit then [] else plan.lpNotes)
       let planNotes =
         if options.boQuietEmit then
           map (n => mkDiag SevWarning WFfiLibDirUnused n None) plan.lpNotes

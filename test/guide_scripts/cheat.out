@@ -1,30 +1,31 @@
-default
+d
 total: 3
-  bonono split  
-"banana split"
-["a", "b", "c"]
+  obbo 7, bonono 12  
+"abba 7, banana 12"
+["  abba 7", " banana 12  "]
 Ok "hello\n"
-[3, 2, 1]
+["ccc", "bb", "a", "a"]
+ccc
 a
-b
-alpha beta
-beta gamma
+bb
+a
+Ok ["alpha beta", "beta gamma"]
 Ok (Some "gamma")
-["alpha beta", "beta gamma"]
-aBa
+Ok ["alpha beta", "beta gamma"]
+  aBa 7, Banana 12  
 []
 [4, 16]
-["1", "22"]
+["7", "12"]
 3.14
 3.14159
-["a", "bb", "ccc"]
+["a", "a", "bb", "ccc"]
 Ok 3
-main.mdk
-[("a", 2), ("b", 1)]
+out.txt
+[("a", 2), ("bb", 1), ("ccc", 1)]
 Ok 1
---- old
-+++ new
+--- a.txt
++++ b.txt
 @@ -1,2 +1,2 @@
- a
--b
-+B
+ one
+-two
++2

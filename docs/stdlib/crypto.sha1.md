@@ -2,6 +2,13 @@
 
 SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
 
+Import it in either form:
+
+```
+import crypto.sha1           -- Sha1.digest
+import crypto.sha1.{digest}  -- digest
+```
+
 The digest is 20 bytes, most significant byte of each word first.
 
 SHA-1 is for legacy protocols that fix it as a constant. RFC 6455 §4.2.2
@@ -20,5 +27,14 @@ digest : Bytes -> Bytes
 digest msg
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1)
+
 The 20-byte SHA-1 digest of `msg`.
+
+```medaka
+> digest (B.encodeUtf8 "abc")
+Bytes "a9993e364706816aba3e25717850c26c9cd0d89d"
+```
+
+[Source of `digest`](../../stdlib/crypto/sha1.mdk#L223)
 

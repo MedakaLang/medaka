@@ -2,6 +2,13 @@
 
 A date and time in UTC, to the millisecond.
 
+Import it in either form:
+
+```
+import time.date_time                       -- DateTime.parseIso
+import time.date_time.{DateTime, parseIso}  -- parseIso
+```
+
 A `DateTime` is a `Date` of `time.date` and a `TimeOfDay` of
 `time.time_of_day`: `combine` puts the two together, and `date` and
 `timeOfDay` take them apart. `fromComponents` builds one from its
@@ -39,6 +46,8 @@ they name a date and time.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Components`](../../stdlib/time/date_time.mdk#L40)
+
 ## `DateTime`
 
 ```
@@ -53,12 +62,16 @@ Values compare in chronological order.
 
 Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-datetime)
 
+[Source of `DateTime`](../../stdlib/time/date_time.mdk#L55)
+
 ## `combine`
 
 ```
 combine : Date -> TimeOfDay -> DateTime
 combine d t
 ```
+
+Types: [`Date`](time.date.md#date), [`TimeOfDay`](time.time_of_day.md#timeofday)
 
 The date and time at a time of day on a date.
 
@@ -67,12 +80,16 @@ The date and time at a time of day on a date.
 Some "2024-02-29T07:08:09Z"
 ```
 
+[Source of `combine`](../../stdlib/time/date_time.mdk#L64)
+
 ## `date`
 
 ```
 date : DateTime -> Date
 date dt
 ```
+
+Types: [`Date`](time.date.md#date)
 
 The date of a date and time.
 
@@ -81,12 +98,16 @@ The date of a date and time.
 "2001-09-09"
 ```
 
+[Source of `date`](../../stdlib/time/date_time.mdk#L72)
+
 ## `timeOfDay`
 
 ```
 timeOfDay : DateTime -> TimeOfDay
 timeOfDay dt
 ```
+
+Types: [`TimeOfDay`](time.time_of_day.md#timeofday)
 
 The time of day of a date and time.
 
@@ -95,12 +116,16 @@ The time of day of a date and time.
 "01:46:40"
 ```
 
+[Source of `timeOfDay`](../../stdlib/time/date_time.mdk#L80)
+
 ## `fromComponents`
 
 ```
 fromComponents : Components -> Option DateTime
 fromComponents c
 ```
+
+Types: [`Components`](#components), [`Option`](core.md#option)
 
 The date and time with these calendar fields, or `None` when they name
 none.
@@ -120,12 +145,16 @@ None
 None
 ```
 
+[Source of `fromComponents`](../../stdlib/time/date_time.mdk#L99)
+
 ## `toComponents`
 
 ```
 toComponents : DateTime -> Components
 toComponents dt
 ```
+
+Types: [`Components`](#components)
 
 The calendar fields of a date and time.
 
@@ -135,6 +164,8 @@ The calendar fields of a date and time.
 > toComponents (fromEpochSeconds 1000000000)
 Components { year = 2001, month = 9, day = 9, hour = 1, minute = 46, second = 40, millisecond = 0 }
 ```
+
+[Source of `toComponents`](../../stdlib/time/date_time.mdk#L112)
 
 ## `year`
 
@@ -150,6 +181,8 @@ The year of the date. Year 0 is the year before year 1.
 2001
 ```
 
+[Source of `year`](../../stdlib/time/date_time.mdk#L128)
+
 ## `month`
 
 ```
@@ -163,6 +196,8 @@ The month of the date, from 1 for January to 12.
 > month (fromEpochSeconds 1000000000)
 9
 ```
+
+[Source of `month`](../../stdlib/time/date_time.mdk#L136)
 
 ## `day`
 
@@ -178,6 +213,8 @@ The day of the month, from 1.
 9
 ```
 
+[Source of `day`](../../stdlib/time/date_time.mdk#L144)
+
 ## `hour`
 
 ```
@@ -191,6 +228,8 @@ The hour of the day, from 0 to 23.
 > hour (fromEpochSeconds 1000000000)
 1
 ```
+
+[Source of `hour`](../../stdlib/time/date_time.mdk#L152)
 
 ## `minute`
 
@@ -206,6 +245,8 @@ The minute of the hour, from 0 to 59.
 46
 ```
 
+[Source of `minute`](../../stdlib/time/date_time.mdk#L160)
+
 ## `second`
 
 ```
@@ -220,6 +261,8 @@ The second of the minute, from 0 to 59.
 40
 ```
 
+[Source of `second`](../../stdlib/time/date_time.mdk#L168)
+
 ## `millisecond`
 
 ```
@@ -233,6 +276,8 @@ The millisecond of the second, from 0 to 999.
 > millisecond (shift (millis 1500) (fromEpochSeconds 0))
 500
 ```
+
+[Source of `millisecond`](../../stdlib/time/date_time.mdk#L176)
 
 ## `fromEpochSeconds`
 
@@ -254,6 +299,8 @@ the years -999999 to 999999.
 "2001-09-09T01:46:40Z"
 ```
 
+[Source of `fromEpochSeconds`](../../stdlib/time/date_time.mdk#L202)
+
 ## `toEpochSeconds`
 
 ```
@@ -271,12 +318,16 @@ The millisecond is ignored, so the count is rounded down to the second.
 1000000000
 ```
 
+[Source of `toEpochSeconds`](../../stdlib/time/date_time.mdk#L224)
+
 ## `shift`
 
 ```
 shift : Duration -> DateTime -> DateTime
 shift d dt
 ```
+
+Types: [`Duration`](time.duration.md#duration)
 
 The date and time a duration later, or earlier when the duration is
 negative.
@@ -292,12 +343,16 @@ Panics when the result is outside the years -999999 to 999999.
 "1969-12-31T00:00:00Z"
 ```
 
+[Source of `shift`](../../stdlib/time/date_time.mdk#L251)
+
 ## `durationBetween`
 
 ```
 durationBetween : DateTime -> DateTime -> Duration
 durationBetween start end
 ```
+
+Types: [`Duration`](time.duration.md#duration)
 
 The duration from `start` to `end`, negative when `end` is earlier.
 
@@ -307,6 +362,8 @@ The duration from `start` to `end`, negative when `end` is earlier.
 > toMillis (durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90))
 90000
 ```
+
+[Source of `durationBetween`](../../stdlib/time/date_time.mdk#L261)
 
 ## `addMonths`
 
@@ -328,6 +385,8 @@ Panics when the result is outside the years -999999 to 999999.
 Some "2024-02-29T07:08:09Z"
 ```
 
+[Source of `addMonths`](../../stdlib/time/date_time.mdk#L275)
+
 ## `addYears`
 
 ```
@@ -347,12 +406,16 @@ Panics when the result is outside the years -999999 to 999999.
 Some "2025-02-28T07:08:09Z"
 ```
 
+[Source of `addYears`](../../stdlib/time/date_time.mdk#L288)
+
 ## `weekday`
 
 ```
 weekday : DateTime -> Weekday
 weekday dt
 ```
+
+Types: [`Weekday`](time.date.md#weekday)
 
 The day of the week of the date, by the proleptic Gregorian calendar.
 
@@ -364,6 +427,8 @@ Thursday
 > map weekday (parseIso "2000-02-29T12:00:00Z")
 Some Tuesday
 ```
+
+[Source of `weekday`](../../stdlib/time/date_time.mdk#L300)
 
 ## `dayOfYear`
 
@@ -381,6 +446,8 @@ on December 31st of a leap year.
 > map dayOfYear (parseIso "2024-12-31T00:00:00Z")
 Some 366
 ```
+
+[Source of `dayOfYear`](../../stdlib/time/date_time.mdk#L311)
 
 ## `formatIso`
 
@@ -407,12 +474,16 @@ digits. Year 0 is the year before year 1.
 "+10000-01-01T00:00:00Z"
 ```
 
+[Source of `formatIso`](../../stdlib/time/date_time.mdk#L330)
+
 ## `parseIso`
 
 ```
 parseIso : String -> Option DateTime
 parseIso s
 ```
+
+Types: [`Option`](core.md#option)
 
 The date and time written in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ` or
 `YYYY-MM-DDThh:mm:ss.mmmZ`, or `None`.
@@ -445,12 +516,16 @@ Some (-63555753600)
 None
 ```
 
+[Source of `parseIso`](../../stdlib/time/date_time.mdk#L390)
+
 ## `parseRfc3339`
 
 ```
 parseRfc3339 : String -> Option DateTime
 parseRfc3339 s
 ```
+
+Types: [`Option`](core.md#option)
 
 The instant written in an RFC 3339 timestamp, as a UTC date and time, or
 `None`.
@@ -487,12 +562,16 @@ None
 None
 ```
 
+[Source of `parseRfc3339`](../../stdlib/time/date_time.mdk#L466)
+
 ## `parseRfc3339WithOffset`
 
 ```
 parseRfc3339WithOffset : String -> Option (DateTime, Offset)
 parseRfc3339WithOffset s
 ```
+
+Types: [`Option`](core.md#option), [`Offset`](time.offset.md#offset)
 
 The instant written in an RFC 3339 timestamp, with the offset the text
 gave it, or `None`.
@@ -510,12 +589,16 @@ Some "Z"
 None
 ```
 
+[Source of `parseRfc3339WithOffset`](../../stdlib/time/date_time.mdk#L483)
+
 ## `formatRfc3339`
 
 ```
 formatRfc3339 : Offset -> DateTime -> String
 formatRfc3339 off dt
 ```
+
+Types: [`Offset`](time.offset.md#offset)
 
 The date and time in RFC 3339 form, as a clock at an offset from UTC
 shows it.
@@ -536,12 +619,16 @@ Some "2024-03-05T09:08:09+02:00"
 Some "1969-12-31T18:30:00-05:30"
 ```
 
+[Source of `formatRfc3339`](../../stdlib/time/date_time.mdk#L526)
+
 ## `toComponentsAt`
 
 ```
 toComponentsAt : Offset -> DateTime -> Components
 toComponentsAt off dt
 ```
+
+Types: [`Offset`](time.offset.md#offset), [`Components`](#components)
 
 The calendar fields a clock at an offset from UTC shows at a date and
 time.
@@ -553,12 +640,16 @@ Panics when the local date is outside the years -999999 to 999999.
 Some (Components { year = 1970, month = 1, day = 1, hour = 1, minute = 0, second = 0, millisecond = 0 })
 ```
 
+[Source of `toComponentsAt`](../../stdlib/time/date_time.mdk#L539)
+
 ## `fromComponentsAt`
 
 ```
 fromComponentsAt : Offset -> Components -> Option DateTime
 fromComponentsAt off c
 ```
+
+Types: [`Offset`](time.offset.md#offset), [`Components`](#components), [`Option`](core.md#option)
 
 The date and time at which a clock at an offset from UTC shows these
 calendar fields, or `None`.
@@ -571,6 +662,8 @@ also `None` when the instant in UTC is outside the years -999999 to
 > map formatIso (flatMap (o => fromComponentsAt o (Components { year = 2024, month = 3, day = 5, hour = 9, minute = 8, second = 9, millisecond = 0 })) (Offset.fromMinutes 120))
 Some "2024-03-05T07:08:09Z"
 ```
+
+[Source of `fromComponentsAt`](../../stdlib/time/date_time.mdk#L575)
 
 ## `formatHttp`
 
@@ -594,12 +687,16 @@ digits or a sign.
 "Thu, 01 Jan 1970 00:00:00 GMT"
 ```
 
+[Source of `formatHttp`](../../stdlib/time/date_time.mdk#L618)
+
 ## `parseHttp`
 
 ```
 parseHttp : String -> Option DateTime
 parseHttp s
 ```
+
+Types: [`Option`](core.md#option)
 
 The date and time written in an HTTP header, or `None`.
 
@@ -625,6 +722,8 @@ Some "1994-11-06T08:49:37Z"
 None
 ```
 
+[Source of `parseHttp`](../../stdlib/time/date_time.mdk#L716)
+
 ## `now`
 
 ```
@@ -634,6 +733,14 @@ now u
 
 The current UTC date and time, to the second: `millisecond` is 0.
 
+```medaka
+import time.date_time.{formatIso, now}
+
+main = println "started at \{formatIso (now ())}"
+```
+
+[Source of `now`](../../stdlib/time/date_time.mdk#L732)
+
 ## Instances
 
 ### `Display DateTime`
@@ -642,5 +749,9 @@ The current UTC date and time, to the second: `millisecond` is 0.
 impl Display DateTime
 ```
 
+Types: [`Display`](core.md#display)
+
 `display` renders a date and time in ISO 8601 form, like `formatIso`.
+
+[Source of `Display DateTime`](../../stdlib/time/date_time.mdk#L722)
 

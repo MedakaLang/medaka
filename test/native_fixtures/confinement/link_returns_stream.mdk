@@ -1,0 +1,58 @@
+-- A stream open on a file inside the bound, whose name then goes through a
+-- link that leaves the bound and comes back: refused, whatever stands at the
+-- directory outside. A name that leads to no file, or to another inside, ends
+-- no stream.
+import bytes.{encodeUtf8}
+import file.{
+  closeReader, closeWriter, flush, openAppender, openReader, readLine, write
+}
+import io_error.{IoError(..)}
+
+point : String -> <FileWrite "lt/in/*", FileLink> Unit
+point target = match removeFile "lt/in/l"
+  _ => match createSymlink target "lt/in/l"
+    _ => ()
+
+said : Result IoError a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e.message}"
+
+after : (Unit -> <FileWrite "lt/in/*", FileLink> Unit) ->
+  <FileRead "lt/in/*", FileWrite "lt/in/*", FileLink> List String
+after change =
+  point "kept"
+  let _ = writeFile "lt/in/kept/f" "line\n"
+  match (openReader "lt/in/l/f", openAppender "lt/in/l/f")
+    (Ok reader, Ok writer) =>
+      change ()
+      let line = said (readLine reader)
+      let _ = write writer (encodeUtf8 "more\n")
+      let more = said (flush writer)
+      let _ = closeReader reader
+      let _ = closeWriter writer
+      [line, more]
+    _ => ["not opened"]
+
+-- The answers with nothing at `lt/o/d`, a file, and a directory.
+worlds : String -> <FileRead, FileWrite, FileLink> List (List String)
+worlds target =
+  let absent = after (() => point target)
+  let _ = writeFile "lt/o/d" "outside"
+  let file = after (() => point target)
+  let _ = removeFile "lt/o/d"
+  let _ = makeDir "lt/o/d"
+  let dir = after (() => point target)
+  let _ = removeDir "lt/o/d"
+  [absent, file, dir]
+
+moved : Unit -> <FileWrite "lt/in/*", FileLink> Unit
+moved () = match rename "lt/in/kept/f" "lt/in/kept/f.1"
+  _ => ()
+
+main : <FileRead, FileWrite, FileLink, Stdout> Unit
+main =
+  let _ = map makeDir ["lt", "lt/in", "lt/in/kept", "lt/in/sub", "lt/o"]
+  let answers = worlds "../o/d/../../in/kept"
+  let _ = map (answer => println (debug answer)) answers
+  println "the file renamed: \{debug (after moved)}"
+  println "another way inside: \{debug (after (() => point "sub/../kept"))}"

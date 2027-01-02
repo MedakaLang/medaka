@@ -2,12 +2,12 @@
 source_lines=14
 stages=DESUGAR,MARK
 # SOURCE
-{- | SHA-256 of non-secret data, computed in the runtime.
+{- | Faster SHA-256, for data that is not secret.
 
-   `digest` returns the same 32-byte digest as `crypto.sha256.digest`.
-   The runtime kernel makes no constant-time promise, so code that hashes
-   secret material (HMAC, signing) uses `crypto.sha256.digest`, the audited
-   Medaka implementation, and never this module. -}
+   `digest` returns the same 32-byte digest as `crypto.sha256.digest`. It is
+   computed in the runtime, which makes no constant-time promise, so code that
+   hashes secret material (HMAC, signing) uses `crypto.sha256.digest`, the
+   audited Medaka implementation, and never this module. -}
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 

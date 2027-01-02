@@ -3,6 +3,13 @@
 The process's environment: its variables, arguments, working directory
 and executable, and the machine it runs on.
 
+Import it in either form:
+
+```
+import env          -- Env.getOr
+import env.{getOr}  -- getOr
+```
+
 The primitives `getEnv`, `environment`, `args`, `currentDir` and
 `executablePath` are in scope without an import. This module gives each a
 qualified name, and gives `currentDir` a typed error.
@@ -29,6 +36,8 @@ get : (name : String) -> <Env name> Option String
 get name
 ```
 
+Types: [`Option`](core.md#option)
+
 The value of the environment variable `name`, or `None` when it is unset.
 
 A variable set to the empty text is `Some ""`. Bytes that are not valid
@@ -38,6 +47,8 @@ UTF-8 read as U+FFFD.
 > get "MEDAKA_DOCTEST_UNSET_VARIABLE"
 None
 ```
+
+[Source of `get`](../../stdlib/env.mdk#L35)
 
 ### `getOr`
 
@@ -54,6 +65,8 @@ unset.
 "fallback"
 ```
 
+[Source of `getOr`](../../stdlib/env.mdk#L44)
+
 ### `vars`
 
 ```
@@ -65,6 +78,17 @@ system lists them.
 
 A value may contain `=`. An entry the system lists without `=` is left
 out.
+
+```medaka
+import env
+import string.{startsWith}
+
+main =
+  let ours = filter ((name, _) => startsWith "GIT_" name) (Env.vars ())
+  each ((name, value) => println "\{name}=\{value}") ours
+```
+
+[Source of `vars`](../../stdlib/env.mdk#L62)
 
 ### `override`
 
@@ -99,14 +123,29 @@ main =
 [("HOME", "/srv"), ("PATH", "/bin"), ("LANG", "C")]
 ```
 
+[Source of `override`](../../stdlib/env.mdk#L89)
+
 ### `homeDir`
 
 ```
 homeDir : Unit -> <Env "HOME"> Option String
 ```
 
+Types: [`Option`](core.md#option)
+
 The user's home directory: the value of `HOME`, or `None` when it is unset
 or empty.
+
+```medaka
+import env
+import path as Path
+
+settingsPath : Unit -> <Env "HOME"> Option String
+settingsPath () =
+  map (home => Path.join home ".config/notes.toml") (Env.homeDir ())
+```
+
+[Source of `homeDir`](../../stdlib/env.mdk#L110)
 
 ### `tempDir`
 
@@ -119,6 +158,8 @@ is unset or empty.
 
 `temp.createFileIn` makes a file there that no other program can guess.
 
+[Source of `tempDir`](../../stdlib/env.mdk#L118)
+
 ## The process
 
 ### `args`
@@ -129,16 +170,32 @@ args : Unit -> List String
 
 The command-line arguments after the program name.
 
+```medaka
+import env
+
+main = match Env.args ()
+  [name] => println "hello, \{name}"
+  _ =>
+    ePutStrLn "usage: greet <name>"
+    exit 2
+```
+
+[Source of `args`](../../stdlib/env.mdk#L139)
+
 ### `currentDir`
 
 ```
 currentDir : Unit -> <Env> Result IoError String
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 The absolute path of the process's working directory.
 
 It is an `Err` when the directory cannot be read, for instance because it
 has been removed.
+
+[Source of `currentDir`](../../stdlib/env.mdk#L147)
 
 ### `executablePath`
 
@@ -148,6 +205,8 @@ executablePath : Unit -> <Env> String
 
 The absolute path of the running executable.
 
+[Source of `executablePath`](../../stdlib/env.mdk#L152)
+
 ### `pid`
 
 ```
@@ -155,6 +214,8 @@ pid : Unit -> <Env> Int
 ```
 
 The number the system knows this process by.
+
+[Source of `pid`](../../stdlib/env.mdk#L157)
 
 ## The machine
 
@@ -172,6 +233,8 @@ constructor of its own.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Os`](../../stdlib/env.mdk#L165)
+
 ### `Arch`
 
 ```
@@ -186,14 +249,29 @@ constructor of its own.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Arch`](../../stdlib/env.mdk#L169)
+
 ### `os`
 
 ```
 os : Os
 ```
 
+Types: [`Os`](#os)
+
 The operating system this program was built for. A program built for the
 browser has `OtherOs "wasm"`.
+
+```medaka
+import env.{Os(..)}
+
+openCommand : String
+openCommand = match Env.os
+  MacOs => "open"
+  _ => "xdg-open"
+```
+
+[Source of `os`](../../stdlib/env.mdk#L182)
 
 ### `arch`
 
@@ -201,8 +279,12 @@ browser has `OtherOs "wasm"`.
 arch : Arch
 ```
 
+Types: [`Arch`](#arch)
+
 The processor type this program was built for. A program built for the
 browser has `OtherArch "wasm32"`.
+
+[Source of `arch`](../../stdlib/env.mdk#L191)
 
 ### `hostName`
 
@@ -212,6 +294,8 @@ hostName : Unit -> <Env> String
 
 The name the system reports for this machine, or the empty text when it
 reports none.
+
+[Source of `hostName`](../../stdlib/env.mdk#L204)
 
 ### `cpuCount`
 
@@ -224,4 +308,13 @@ How many processors this process may use, at least 1.
 On Linux it counts the processors the process is allowed to run on, which can
 be fewer than the machine has. It does not see a limit on processor time,
 such as a container's CPU quota.
+
+```medaka
+import env
+
+-- One job for each processor, with one left for other work.
+main = println "make -j\{max 1 (Env.cpuCount () - 1)}"
+```
+
+[Source of `cpuCount`](../../stdlib/env.mdk#L220)
 

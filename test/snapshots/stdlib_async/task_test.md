@@ -1,5 +1,5 @@
 # META
-source_lines=176
+source_lines=168
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/async/task.mdk`.
@@ -14,6 +14,7 @@ import async.{
 import async.scope.{Scope, scope}
 import async.task.{join}
 import time.duration.{millis}
+import async.testkit_test.{idle}
 import test.{expectAll, expectEqual, expectNone, expectFalse, expectTrue}
 
 -- A task that sleeps 50 milliseconds, sets `done`, and answers 9.
@@ -99,15 +100,6 @@ test "a join cut when another task ends its region answers None, and the task st
     expectTrue !done,
   ]
 
--- `n` steps that do nothing, none of them a place where a task is cancelled:
--- the steps a region's watcher takes to cancel it.  The helper of
--- stdlib/async_cancel_test.mdk again: one shared copy would need a new stdlib
--- export, because no module both test files import can hold it.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
 -- A task that waits on an event nothing sets.
 parked : Unit -> Async e Int
 parked _ = deferThen
@@ -185,6 +177,7 @@ test "a join begun by a cancelled task does not answer, though its task has fini
 (DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseGroup ("async" "task") ((mem "join" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
+(DUse false (UseGroup ("async" "testkit_test") ((mem "idle" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "slow" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyCon "Int"))))
 (DFunDef false "slow" ((PVar "done")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 50))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "markDone") (EVar "done")))))))
@@ -199,8 +192,6 @@ test "a join begun by a cancelled task does not answer, though its task has fini
 (DFunDef false "reachAndAnswer" ((PVar "limit")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "limit"))) (DoExpr (ELit (LInt 7)))))
 (DTest false "a join whose task ends in the step its limit is reached answers None, and the value is still there" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "limit")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EVar "endsAtLimit") (ELit (LInt 12))) (EVar "limit")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "join") (EVar "task")))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "join") (EVar "task"))) (ELam ((PVar "again")) (EApp (EVar "deferPure") (ETuple (EVar "cut") (EApp (EVar "finished") (EVar "task")) (EVar "again"))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 7))))) (EApp (EVar "run") (EVar "prog"))))))
 (DTest false "a join cut when another task ends its region answers None, and the task still finishes" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "join") (EVar "task")))) (ELam ((PVar "result")) (EApp (EVar "deferPure") (ETuple (EVar "result") (EUnOp "!" (EVar "done")))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "Bool"))))) (DoLet false false (PTuple (PVar "result") (PVar "doneThen")) (EApp (EVar "run") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectNone") (EVar "result")) (EApp (EVar "expectFalse") (EVar "doneThen")) (EApp (EVar "expectTrue") (EUnOp "!" (EVar "done"))))))))
-(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "deferPure") (ELit LUnit)) (EApp (EApp (EVar "deferThen") (EApp (EVar "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
 (DTypeSig false "parked" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))
 (DFunDef false "parked" (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "never"))))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 1))))))))
 (DTypeSig false "tells" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int")))) (TyFun (TyApp (TyCon "Task") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
@@ -219,6 +210,7 @@ test "a join begun by a cancelled task does not answer, though its task has fini
 (DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseGroup ("async" "task") ((mem "join" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
+(DUse false (UseGroup ("async" "testkit_test") ((mem "idle" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "slow" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyCon "Int"))))
 (DFunDef false "slow" ((PVar "done")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 50))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "markDone") (EVar "done")))))))
@@ -233,8 +225,6 @@ test "a join begun by a cancelled task does not answer, though its task has fini
 (DFunDef false "reachAndAnswer" ((PVar "limit")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "limit"))) (DoExpr (ELit (LInt 7)))))
 (DTest false "a join whose task ends in the step its limit is reached answers None, and the value is still there" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "limit")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EVar "endsAtLimit") (ELit (LInt 12))) (EVar "limit")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "join") (EVar "task")))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "join") (EVar "task"))) (ELam ((PVar "again")) (EApp (EMethodRef "deferPure") (ETuple (EVar "cut") (EApp (EVar "finished") (EVar "task")) (EVar "again"))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 7))))) (EApp (EVar "run") (EVar "prog"))))))
 (DTest false "a join cut when another task ends its region answers None, and the task still finishes" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "join") (EVar "task")))) (ELam ((PVar "result")) (EApp (EMethodRef "deferPure") (ETuple (EVar "result") (EUnOp "!" (EVar "done")))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "Bool"))))) (DoLet false false (PTuple (PVar "result") (PVar "doneThen")) (EApp (EVar "run") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectNone") (EVar "result")) (EApp (EVar "expectFalse") (EVar "doneThen")) (EApp (EVar "expectTrue") (EUnOp "!" (EVar "done"))))))))
-(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EMethodRef "deferPure") (ELit LUnit)) (EApp (EApp (EMethodRef "deferThen") (EApp (EMethodRef "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
 (DTypeSig false "parked" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))
 (DFunDef false "parked" (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "never"))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 1))))))))
 (DTypeSig false "tells" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int")))) (TyFun (TyApp (TyCon "Task") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))

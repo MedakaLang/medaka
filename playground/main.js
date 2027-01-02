@@ -15,60 +15,26 @@
 //                 as squiggles + console problem lines, then the program still runs
 //                 via worker.js (stdout/stderr/done).
 //
-// Layout (2026-07 redesign): a single centered "quiet column" — slim header,
-// dismissible funnel strip, toolbar (examples / share / run), editor, and one
-// unified console pane (stdout + stderr + problems all render there; inline
-// squiggles/gutter markers stay in the editor via editor.js).
+// Layout: one centered column: header and site links, a short introduction, the
+// toolbar (example / share / run), the editor, the list of live problems, and one
+// console pane (stdout, stderr and the problems a Run found).
 
-import { createEditor, getValue, setValue, setDiagnostics as setSquiggles } from './editor.js';
+import {
+  createEditor, getValue, setValue, setDiagnostics as setSquiggles, selectRange, dismissTooltips,
+} from './editor.js';
+import { problemList, problemCount, explanationUrl } from './diagnostics_map.js';
 import { hover as compileHover, complete as compileComplete } from './compile.mjs';
 import { createAnimationController } from './animation_controller.mjs';
 import { createCanvasRenderer } from './canvas_renderer.mjs';
 import { createCompileDispatcher } from './compile_dispatcher.mjs';
-import { ANIMATION_EXAMPLES } from './animation_examples.mjs';
+import { TEXT_EXAMPLES, ANIMATION_EXAMPLES } from './animation_examples.mjs';
 
 const RUN_TIMEOUT_MS = 10000; // 10 s wall-clock budget per run
 const ANALYZE_DEBOUNCE_MS = 300;
-const FUNNEL_DISMISS_KEY = 'medaka-playground-funnel-dismissed';
+const PROBLEMS_DELAY_MS = 600; // quiet time before the problem list changes
 
 // ── Embedded examples ─────────────────────────────────────────────────────────
-const EXAMPLES = {
-  ...ANIMATION_EXAMPLES,
-  hello: `-- Medaka playground: edit this program and press Run.
-
-main =
-  println (sum [1, 2, 3, 4, 5])
-  println (map (x => x * 2) [1, 2, 3, 4, 5])
-  println "hello from Medaka!"
-`,
-  shapes: `-- A tiny shape calculator
-data Shape = Circle Float | Rect Float Float
-
-area : Shape -> Float
-area (Circle r) = 3.14159 * r * r
-area (Rect w h) = w * h
-
-main =
-  let shapes = [Circle 1.0, Rect 3.0 4.0]
-  println "areas: \\{map area shapes}"
-`,
-  pipeline: `-- Recursion + a map/filter/fold pipeline
-fib : Int -> Int
-fib 0 = 0
-fib 1 = 1
-fib n = fib (n - 1) + fib (n - 2)
-
-main =
-  let fibs = map fib [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-  let evens = filter (x => x % 2 == 0) fibs
-  let total = fold (acc x => acc + x) 0 fibs
-  println "fibs: \\{fibs}"
-  println "even fibs: \\{evens}"
-  println "sum: \\{total}"
-`,
-};
-
-const DEFAULT_PROGRAM = EXAMPLES.shapes;
+const EXAMPLES = { ...TEXT_EXAMPLES, ...ANIMATION_EXAMPLES };
 
 // ── WasmGC feature detection ──────────────────────────────────────────────────
 const GC_PROBE = new Uint8Array([
@@ -90,20 +56,10 @@ const exampleSelect  = document.getElementById('example-select');
 const consolePane    = document.getElementById('console');
 const gcBanner       = document.getElementById('gc-banner');
 const statusLine     = document.getElementById('status');
-const funnelStrip    = document.getElementById('funnel-strip');
-const funnelDismiss  = document.getElementById('funnel-dismiss');
-
-// ── Funnel strip dismissal (persists via localStorage) ────────────────────────
-try {
-  if (localStorage.getItem(FUNNEL_DISMISS_KEY) === '1') {
-    funnelStrip.classList.add('hidden');
-  }
-} catch { /* localStorage unavailable — leave the strip showing */ }
-
-funnelDismiss.addEventListener('click', () => {
-  funnelStrip.classList.add('hidden');
-  try { localStorage.setItem(FUNNEL_DISMISS_KEY, '1'); } catch { /* best-effort */ }
-});
+const problemsPane   = document.getElementById('problems');
+const problemsLabel  = document.getElementById('problems-label');
+const problemsList   = document.getElementById('problems-list');
+const announcer      = document.getElementById('announcer');
 
 // ── Permalink (Share) — encode the program into the URL hash ─────────────────
 function encodeProgram(src) {
@@ -134,8 +90,34 @@ function exampleFromHash() {
   return m && Object.hasOwn(EXAMPLES, m[1]) ? m[1] : null;
 }
 
-const initialExample = exampleFromHash();
-const initialProgram = programFromHash() || (initialExample ? EXAMPLES[initialExample] : DEFAULT_PROGRAM);
+// ── The visitor's program, kept for the tab ──────────────────────────────────
+// A program that is not one of the examples is kept, with the hash it was typed
+// under, and comes back when the page is opened without a link, reloaded, or
+// returned to. Following a `#code=` or `#example=` link shows what the link names.
+const DRAFT_KEY = 'medaka.playground.program';
+
+function readDraft() {
+  try {
+    const draft = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY));
+    return typeof draft?.source === 'string' ? draft : null;
+  } catch { return null; }  // storage may be refused
+}
+
+function keepDraft(source) {
+  try {
+    if (Object.values(EXAMPLES).includes(source)) window.sessionStorage.removeItem(DRAFT_KEY);
+    else window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ source, hash: window.location.hash }));
+  } catch { /* nothing is kept */ }
+}
+
+const startExample = exampleFromHash();
+const sharedProgram = programFromHash();
+const linked = sharedProgram ?? (startExample && EXAMPLES[startExample]);
+const arrival = performance.getEntriesByType('navigation')[0]?.type;
+const returning = arrival === 'reload' || arrival === 'back_forward';
+const draft = readDraft();
+const restored = draft && (linked === null || (returning && draft.hash === window.location.hash));
+const initialProgram = restored ? draft.source : linked ?? EXAMPLES.effects;
 
 // ── Language-service (hover + completion) — runs on the MAIN THREAD ───────────
 // Unlike analyze (in the language worker), hover/completion run here: a full
@@ -179,7 +161,12 @@ const langService = {
 };
 
 // ── Editor ────────────────────────────────────────────────────────────────────
-const view = createEditor(editorEl, initialProgram, onEditorChange, langService);
+const view = createEditor(editorEl, initialProgram, {
+  onDocChange: onEditorChange,
+  langService,
+  say: (text, shown) => (shown ? setStatus(text) : announce(text)),
+  describedBy: 'editor-hint',
+});
 // Expose the view + language service for browser debugging / automated e2e tests
 // (harmless).  __mdkLang lets the e2e assert hover/completion data deterministically,
 // independent of CM6's timing-finicky synthetic-mouse hover trigger.
@@ -189,8 +176,9 @@ window.__mdkLang = langService;
 // ── Engine gate ───────────────────────────────────────────────────────────────
 const gcOk = hasWasmGC();
 if (!gcOk) {
-  gcBanner.style.display = 'block';
-  runBtn.disabled = true;
+  gcBanner.textContent = 'This browser cannot run the playground because it does not support WasmGC. '
+    + 'Recent versions of Chrome, Firefox and Safari (18.2 or later) do.';
+  setAvailable(runBtn, false);
 }
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -207,28 +195,21 @@ let analyzeInFlight = false;
 let pendingSource   = null; // latest un-analyzed source when a request is in flight
 let debounceTimer   = null;
 
-// Latest diagnostics (kept so the console can re-render problems alongside
-// fresh run output without losing them).
-let lastDiagnosticFiles = [];
-
-function escapeHtml(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 // Console appends are buffered and flushed once per animation frame as a
 // single fragment, with one scroll per flush: a per-call append plus scrollTop
 // write forces a synchronous layout for every printed line.
 let consoleQueue = [];
 let consoleFlushScheduled = false;
+let lastConsoleClass = '';
 
 function flushConsole() {
   consoleFlushScheduled = false;
   if (consoleQueue.length === 0) return;
   const frag = document.createDocumentFragment();
-  for (const [cls, text] of consoleQueue) {
+  for (const [cls, ...parts] of consoleQueue) {
     const span = document.createElement('span');
     span.className = cls;
-    span.textContent = text;
+    span.append(...parts);
     frag.appendChild(span);
   }
   consoleQueue = [];
@@ -264,11 +245,18 @@ function clearConsole() {
   consoleOutChars = 0;
   consoleCapNoticed = false;
   consoleQueue = [];
+  lastConsoleClass = '';
   consolePane.innerHTML = '';
 }
 
-function appendConsole(cls, text) {
-  consoleQueue.push([cls, text]);
+function appendConsole(cls, text, ...after) {
+  // Colour alone would not tell stderr from stdout, so each stretch of it starts
+  // with its name.
+  if (cls === 'con-stderr' && lastConsoleClass !== cls) {
+    text = text.replace(/^\n*/, '$&stderr: ');
+  }
+  lastConsoleClass = cls;
+  consoleQueue.push([cls, text, ...after]);
   if (!consoleFlushScheduled) {
     consoleFlushScheduled = true;
     requestAnimationFrame(flushConsole);
@@ -276,34 +264,89 @@ function appendConsole(cls, text) {
 }
 
 function setStatus(msg, cls) {
-  statusLine.textContent = msg;
+  // A live region: writing the same text again could have it read again.
+  if (statusLine.textContent !== msg) statusLine.textContent = msg;
   statusLine.className = 'b-status ' + (cls || '');
 }
 
-// ── Diagnostics renderer (console problem lines) ──────────────────────────────
-function renderProblems() {
-  const files = lastDiagnosticFiles || [];
-  let count = 0;
-  for (const f of files) {
-    for (const d of f.diagnostics) {
-      // Another place of a mistake already listed: the editor marks it.
-      if (d.repeatOf) continue;
-      count++;
-      const s = d.range && d.range.start;
-      const loc = s ? (s.line + 1) + ':' + (s.character + 1) : '?';
-      const sev = d.severity === 2 ? 'warning' : 'error';
-      appendConsole('con-problem', '[' + sev + '] ' + loc + '  ' + d.message);
-    }
-  }
-  return count;
+// ── Problems ─────────────────────────────────────────────────────────────────
+// A link to the code's entry in the error reference.
+function explanationLink(url, code, text) {
+  const link = document.createElement('a');
+  link.className = 'code-link';
+  link.href = url;
+  link.textContent = text;
+  if (text === code) link.setAttribute('aria-label', 'About ' + code);
+  return link;
 }
 
-// Apply a diagnostics object to BOTH the console problems list and inline
-// editor squiggles.  Does NOT touch stdout/stderr already in the console —
-// callers clear the console first if they want a clean slate.
+// Three places show the compiler's findings: the editor marks them, the list under
+// it names them with a button that goes to each, and the console prints them after
+// a Run.  The list also reaches a screen reader, through #announcer.
+function printProblems(problems) {
+  for (const p of problems) {
+    const place = p.line === null ? '' : ' ' + p.line + ':' + p.column;
+    const url = explanationUrl(p.code);
+    const code = !p.code ? [] : url ? [' [', explanationLink(url, p.code, p.code), ']'] : [' [' + p.code + ']'];
+    appendConsole('con-problem', '[' + p.severity + ']' + place + '  ' + p.message, ...code);
+    if (p.help) appendConsole('con-help', 'help: ' + p.help);
+  }
+}
+
+let listedProblems = '[]';  // what the list shows, as JSON
+
+function listProblems(problems) {
+  const shown = JSON.stringify(problems);
+  if (shown === listedProblems) return;
+  listedProblems = shown;
+  problemsPane.hidden = problems.length === 0;
+  problemsLabel.textContent = problemCount(problems);
+  problemsList.replaceChildren(...problems.map((p) => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = (p.line === null ? '' : 'line ' + p.line + ': ') + p.message;
+    button.addEventListener('click', () => selectRange(view, p.from, p.to));
+    item.append(button);
+    if (p.help) {
+      const help = document.createElement('p');
+      help.textContent = 'help: ' + p.help;
+      item.append(help);
+    }
+    const url = explanationUrl(p.code);
+    if (url) item.append(explanationLink(url, p.code, 'About ' + p.code));
+    return item;
+  }));
+}
+
+// Text for a screen reader only.  Emptied first, so that the same text twice is
+// read twice.
+let announceTimer = null;
+function announce(text) {
+  announcer.textContent = '';
+  clearTimeout(announceTimer);
+  announceTimer = setTimeout(() => { announcer.textContent = text; }, 60);
+}
+
+// The list and its announcement wait for a pause in the typing: a half-written
+// line is wrong at every keystroke.
+let problemsTimer = null;
+function showLiveProblems(problems) {
+  clearTimeout(problemsTimer);
+  problemsTimer = setTimeout(() => {
+    const before = listedProblems;
+    listProblems(problems);
+    if (listedProblems === before) return;
+    const first = problems[0];
+    announce(problemCount(problems)
+      + (first ? '. ' + (first.line === null ? '' : 'Line ' + first.line + ': ') + first.message : ''));
+  }, PROBLEMS_DELAY_MS);
+}
+
+// Mark `files` in the editor and return them as the page lists them.
 function applyDiagnostics(files) {
-  lastDiagnosticFiles = files || [];
   setSquiggles(view, files || []);
+  return problemList(getValue(view), files);
 }
 
 // ── Asset loader ──────────────────────────────────────────────────────────────
@@ -367,9 +410,11 @@ async function loadAssets() {
       wat2wasmResp.arrayBuffer(),
     ]);
     cachedAssets = { wasm, runtime, core, wat2wasmBytes, extra, coreInterface, compilerFingerprint };
-    assetsLoading = null;
     return cachedAssets;
   })();
+  // A failed load is forgotten too, so that the next Run tries again.
+  const settled = () => { assetsLoading = null; };
+  assetsLoading.then(settled, settled);
 
   return assetsLoading;
 }
@@ -383,13 +428,13 @@ function getLanguageWorker() {
       if (m.type === 'ready') { langReady = true; return; }
       if (m.type === 'diagnostics') {
         // Ignore stale responses (only the newest analyzeSeq matters).
-        if (m.id === analyzeSeq) applyDiagnostics(m.files);
+        if (m.id === analyzeSeq) showLiveProblems(applyDiagnostics(m.files));
         onAnalyzeDone();
       } else if (m.type === 'error') {
         onAnalyzeDone();
       }
     };
-    langWorker.onerror = () => { langReady = false; langWorker = null; };
+    langWorker.onerror = () => { langReady = false; langWorker = null; analyzeInFlight = false; };
   }
   return langWorker;
 }
@@ -412,6 +457,9 @@ async function initLanguageService() {
 }
 
 function onEditorChange() {
+  keepDraft(getValue(view));
+  showPicked();
+  clearTimeout(problemsTimer);
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(scheduleAnalyze, ANALYZE_DEBOUNCE_MS);
 }
@@ -439,7 +487,31 @@ function onAnalyzeDone() {
   }
 }
 
-// ── Run and canvas ───────────────────────────────────────────────────────────
+// ── Run, Stop, Pause ─────────────────────────────────────────────────────────
+// A `disabled` button that has the focus loses it, and the keyboard user with it.
+// These three are marked unavailable instead, and a press then does nothing.
+function setAvailable(button, available) {
+  const state = String(!available);
+  if (button.getAttribute('aria-disabled') !== state) button.setAttribute('aria-disabled', state);
+}
+
+function onPress(button, action) {
+  button.addEventListener('click', () => {
+    if (button.getAttribute('aria-disabled') !== 'true') action();
+  });
+}
+
+function hidePause(hidden) {
+  if (hidden && document.activeElement === pauseBtn) runBtn.focus();
+  pauseBtn.hidden = hidden;
+}
+
+// On a short window the result can be below the fold.
+function reveal(pane) {
+  pane.scrollIntoView({ block: 'nearest' });
+}
+
+// ── Canvas and program state ─────────────────────────────────────────────────
 const canvasPanel = document.getElementById('canvas-pane');
 const canvas = document.getElementById('animation-canvas');
 const pauseBtn = document.getElementById('pause-btn');
@@ -455,23 +527,29 @@ function measureViewport() {
   return { width, height: width * 9 / 16, dpr: window.devicePixelRatio || 1 };
 }
 function displayState({ state, continuous, message, shown, presented }) {
-  if (presented) canvasPanel.hidden = false;
-  if (presented || ['done', 'failed', 'stopped'].includes(state)) runBtn.disabled = !gcOk;
-  pauseBtn.hidden = continuous !== true && state !== 'loading' && state !== 'paused';
-  pauseBtn.disabled = state === 'failed' || state === 'done' || state === 'stopped';
+  const ended = ['done', 'failed', 'stopped'].includes(state);
+  if (presented && canvasPanel.hidden) {
+    canvasPanel.hidden = false;
+    reveal(canvasPanel);
+  }
+  if (presented || ended) setAvailable(runBtn, gcOk);
+  hidePause(continuous !== true && state !== 'loading' && state !== 'paused');
+  setAvailable(pauseBtn, !ended);
   pauseBtn.textContent = manualPaused ? 'Resume' : 'Pause';
   if (continuous && state === 'paused' && !document.hidden) {
     manualPaused = true;
     pauseBtn.textContent = 'Resume';
   }
-  stopBtn.disabled = ['done', 'failed', 'stopped'].includes(state);
+  setAvailable(stopBtn, !ended);
   if (state === 'failed') {
     if (!shown || consoleCapNoticed) appendConsole('con-stderr', '\n' + message + '\n');
     setStatus('runtime error', 'error');
+    reveal(consolePane.parentElement);
   } else if (state === 'done') {
     const ms = Math.round(performance.now() - runningStartedAt);
-    setStatus('✓ no problems · ran in ' + ms + ' ms', 'ok');
-    appendConsole('con-meta', '✓ compiled & ran in ' + ms + ' ms · WasmGC, fully in your browser');
+    setStatus('finished', 'ok');
+    appendConsole('con-meta', 'Compiled and ran in ' + ms + ' ms.');
+    if (canvasPanel.hidden) reveal(consolePane.parentElement);
   } else if (state === 'stopped') setStatus('stopped');
   else setStatus(state === 'paused' ? 'paused' : 'running…');
 }
@@ -488,16 +566,20 @@ const animationController = createAnimationController({
   status: displayState,
   output: ({ type, text }) => appendProgramOutput(type === 'stdout' ? 'con-stdout' : 'con-stderr', text),
 });
+// Returns whether a compile was under way; the controller says 'stopped' either way.
 function stopProgram() {
   runGeneration++;
-  if (activeCompile !== null) compileDispatcher.cancel(activeCompile);
+  const compiling = activeCompile !== null && compileDispatcher.cancel(activeCompile);
   activeCompile = null;
   animationController.stop();
   manualPaused = false;
   releasePointer();
+  return compiling;
 }
-stopBtn.addEventListener('click', stopProgram);
-pauseBtn.addEventListener('click', () => {
+onPress(stopBtn, () => {
+  if (stopProgram()) setStatus('stopped while compiling; the program did not run');
+});
+onPress(pauseBtn, () => {
   manualPaused = !manualPaused;
   if (manualPaused) animationController.pause();
   else animationController.resume();
@@ -536,9 +618,16 @@ for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 
 }
 window.addEventListener('blur', releasePointer);
 document.addEventListener('visibilitychange', () => { if (document.hidden) releasePointer(); });
-window.addEventListener('pagehide', () => {
-  stopProgram(); compileDispatcher.dispose(); animationController.dispose(); observer.disconnect();
+window.addEventListener('pagehide', (event) => {
+  stopProgram();
+  // A page the browser keeps for Back is shown again as it is, and must still run.
+  if (event.persisted) return;
+  compileDispatcher.dispose(); animationController.dispose(); observer.disconnect();
 });
+function endRun() {
+  setAvailable(stopBtn, false);
+  setAvailable(runBtn, true);
+}
 async function runProgram() {
   if (!gcOk) return;
   stopProgram();
@@ -546,22 +635,23 @@ async function runProgram() {
   manualPaused = false;
   canvasPanel.hidden = true;
   clearConsole();
-  runBtn.disabled = true;
-  stopBtn.disabled = false;
-  pauseBtn.hidden = true;
+  setAvailable(runBtn, false);
+  setAvailable(stopBtn, true);
+  hidePause(true);
   setStatus('loading compiler…');
-  runningStartedAt = performance.now();
   const source = getValue(view);
   let assets;
   try { assets = await loadAssets(); }
   catch (error) {
     if (generation !== runGeneration) return;
-    stopBtn.disabled = true;
-    runBtn.disabled = false;
-    setStatus('asset load failed: ' + error.message, 'error');
+    endRun();
+    setStatus('could not load the compiler: ' + error.message, 'error');
     return;
   }
   if (generation !== runGeneration) return;
+  // The first load may have failed, or the worker since: live checking starts here too.
+  if (!langWorker) initLanguageService();
+  runningStartedAt = performance.now();
   setStatus('compiling…');
   activeCompile = generation;
   let reply;
@@ -569,60 +659,85 @@ async function runProgram() {
   catch (error) {
     if (generation !== runGeneration) return;
     activeCompile = null;
-    stopBtn.disabled = true;
-    runBtn.disabled = false;
+    endRun();
     setStatus('compiler error: ' + error.message, 'error');
     return;
   }
   if (generation !== runGeneration || reply.kind === 'cancelled') return;
   activeCompile = null;
   const result = reply.result;
+  const files = result.diagnostics?.files;
+  const problems = problemList(source, files);
+  // After an edit made during the compile these places are not the editor's any more.
+  if (getValue(view) === source) {
+    applyDiagnostics(files);
+    listProblems(problems);
+  }
+  printProblems(problems);
   if (!result.ok) {
-    applyDiagnostics(result.diagnostics?.files || []);
-    if (renderProblems() === 0) appendConsole('con-problem', 'compile failed (no diagnostics)');
-    stopBtn.disabled = true;
-    runBtn.disabled = false;
+    if (problems.length === 0) appendConsole('con-problem', 'The compiler failed without giving a reason. This is a bug in Medaka.');
+    endRun();
     setStatus('compile error', 'error');
+    reveal(consolePane.parentElement);
     return;
   }
-  applyDiagnostics(result.diagnostics?.files || []);
-  renderProblems();
   animationController.start({ runId: generation, wasm: result.wasm, isolated: crossOriginIsolated,
     viewport: { ...measureViewport(), revision: 0 } });
   if (document.hidden) animationController.visibility(true);
 }
 
-runBtn.addEventListener('click', runProgram);
+onPress(runBtn, runProgram);
 
-// Cmd/Ctrl+Enter runs the program from anywhere on the page (including while
-// focused in the CM6 editor — editor.js's keymap does not intercept it, so it
-// bubbles here).
+const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
+document.getElementById('run-keys').textContent = onMac ? '⌘⏎' : 'Ctrl+Enter';
+
+// Cmd/Ctrl+Enter runs the program from anywhere on the page.  Taken on the way
+// down, before the editor sees it: CodeMirror's own binding inserts a blank line.
 window.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
-    runProgram();
-  }
+    e.stopPropagation();
+    if (!e.repeat) runProgram();
+  } else if (e.key === 'Escape') dismissTooltips(view);
+}, true);
+
+// Following the link would put its own hash over a shared program's.
+document.querySelector('.skip-link').addEventListener('click', (e) => {
+  e.preventDefault();
+  view.focus();
 });
 
 // ── Examples picker ───────────────────────────────────────────────────────────
 for (const id of Object.keys(ANIMATION_EXAMPLES)) {
-  const option = document.createElement('option');
-  option.value = id;
-  option.textContent = id;
-  exampleSelect.append(option);
+  exampleSelect.append(new Option(id, id));
 }
-if (initialExample) {
-  exampleSelect.value = initialExample;
-  const label = document.getElementById('example-label');
-  if (label) label.textContent = initialExample;
+// The picker names the example in the editor. Any other text has an entry of its
+// own, so that choosing an example, the one it was made from too, loads it.
+const otherProgram = new Option('', '');
+otherProgram.hidden = true;
+exampleSelect.prepend(otherProgram);
+function showPicked() {
+  const source = getValue(view);
+  const id = Object.keys(EXAMPLES).find((k) => EXAMPLES[k] === source);
+  otherProgram.textContent = source === sharedProgram ? 'shared program' : 'your program';
+  exampleSelect.value = id ?? '';
 }
+showPicked();
+
 exampleSelect.addEventListener('change', () => {
   const src = EXAMPLES[exampleSelect.value];
-  if (!src) return;
-  const label = document.getElementById('example-label');
-  if (label) label.textContent = exampleSelect.value;
+  const current = getValue(view);
+  // Arrow keys change a closed picker at once in some browsers, so a program of
+  // the visitor's own is never replaced without a question.
+  const own = current.trim() !== '' && !Object.values(EXAMPLES).includes(current);
+  if (own && !window.confirm('Replace the program in the editor with the example "' + exampleSelect.value + '"?')) {
+    showPicked();
+    return;
+  }
+  const picked = exampleSelect.value;
+  stopProgram(); // its output would land under the new example
   setValue(view, src);
-  window.history.replaceState(null, '', '#example=' + encodeURIComponent(exampleSelect.value));
+  window.history.replaceState(null, '', '#example=' + encodeURIComponent(picked));
   clearConsole();
   setStatus('');
   scheduleAnalyze();
@@ -630,23 +745,22 @@ exampleSelect.addEventListener('change', () => {
 
 // ── Share (permalink) ─────────────────────────────────────────────────────────
 shareBtn.addEventListener('click', async () => {
-  const src = getValue(view);
-  const hash = '#code=' + encodeProgram(src);
-  const url = window.location.origin + window.location.pathname + hash;
+  const hash = '#code=' + encodeProgram(getValue(view));
   window.history.replaceState(null, '', hash);
   try {
-    await navigator.clipboard.writeText(url);
-    const prevText = shareBtn.textContent;
-    shareBtn.textContent = 'copied!';
-    setTimeout(() => { shareBtn.textContent = prevText; }, 1500);
+    await navigator.clipboard.writeText(window.location.origin + window.location.pathname + hash);
+    setStatus('link copied');
   } catch {
-    // Clipboard API unavailable (e.g. insecure context) — the URL is still in
-    // the address bar via replaceState above.
-    const prevText = shareBtn.textContent;
-    shareBtn.textContent = 'copy failed';
-    setTimeout(() => { shareBtn.textContent = prevText; }, 1500);
+    // The clipboard is refused on an insecure origin, for one.
+    setStatus('not copied; the link is in the address bar');
   }
 });
+
+// A shared program is what its link was for, and on a phone the introduction
+// fills the first screen. The focus stays where it was, and the jump is not animated.
+if (sharedProgram !== null && !returning) {
+  document.querySelector('.b-toolbar').scrollIntoView({ block: 'start', behavior: 'instant' });
+}
 
 // ── Boot the live language service (only if the engine can run) ───────────────
 if (gcOk) initLanguageService();

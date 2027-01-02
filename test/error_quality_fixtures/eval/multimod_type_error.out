@@ -1,7 +1,7 @@
 cmd: medaka run
 exit: 1
 ---
-error: test/error_quality_fixtures/eval/xmod2798/lib.mdk:3:6: type mismatch: Int vs String
+error: test/error_quality_fixtures/eval/xmod2798/lib.mdk:3:6: type mismatch: Int vs String [T-TYPE-MISMATCH]
   |
 3 | bad = 1 + "x"
   |       ^

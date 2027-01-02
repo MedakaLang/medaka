@@ -1,1 +1,1 @@
-warning: non-exhaustive match on `Int`: missing `_`
+warning: non-exhaustive match on `Int`: missing `_` [W-NONEXHAUSTIVE]

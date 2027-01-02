@@ -1,0 +1,99 @@
+import list.{zip}
+import string.{join, lines, unlines}
+import test.{expectEach, expectEqual}
+import tools.codemod_decl.{DeclFault(..), deleteDecls, replaceDecl}
+
+source : String
+source =
+  """
+  import list.{head}
+
+  -- # Counting
+
+  {- | The number of things.
+     Two lines. -}
+  @deprecated "gone"
+  export
+  count : List a -> Int
+  -- The empty list.
+  count [] = 0
+  -- lint-disable-next-line rule-prefer-stdlib
+  count (_ :: xs) = 1 + count xs
+
+
+  x = 1 -- after code
+  data Tree a = Leaf | Node a
+  effect Wide
+
+  last   =   2
+  """
+
+-- [edit]'s answer about `source`, with what it may say in place of a text.
+says : (String -> Result DeclFault String) -> String
+says edit = match edit source
+  Ok text => text
+  Err (NotDeclared name) => "no \{name}"
+  Err (DeclaredApart name rows) => "\{name} at \{debug rows}"
+  Err (SourceUnparsed _) => "source"
+  Err (ResultUnparsed _) => "result"
+
+-- `source` with its lines [first] to [end], from 1, replaced by [rows].
+without : Int -> Int -> List String -> String
+without first end rows =
+  let all = indexed (lines source)
+  join
+    "\n"
+    (map snd (filter ((i, _) => i < first) all)
+      ++ rows
+      ++ map snd (filter ((i, _) => i > end) all))
+
+indexed : List String -> List (Int, String)
+indexed rows = zip [1..=length rows] rows
+
+test "a declaration is deleted with its comment, attributes, signature and clauses" = expectEach
+  [
+    (
+      "the whole of it",
+      expectEqual (without 5 15 []) (says (deleteDecls ["count"])),
+    ),
+    (
+      "a comment after code is not the comment of what follows",
+      expectEqual (without 17 17 []) (says (deleteDecls ["Tree"])),
+    ),
+    (
+      "an effect, and the blank line after it",
+      expectEqual (without 18 19 []) (says (deleteDecls ["Wide"])),
+    ),
+    (
+      "several",
+      expectEqual (without 16 17 []) (says (deleteDecls ["x", "Tree"])),
+    ),
+    (
+      "a name the file does not declare",
+      expectEqual "no head" (says (deleteDecls ["x", "head"])),
+    ),
+  ]
+
+test "a declaration is replaced by a text, and the rest is kept as written" = expectEach
+  [
+    (
+      "its comment goes with it",
+      expectEqual
+        (without 5 13 ["count : Int", "count = 0"])
+        (says (replaceDecl "count" (unlines ["count : Int", "count = 0"]))),
+    ),
+    (
+      "a text that does not parse",
+      expectEqual "result" (says (replaceDecl "count" "count = = 0")),
+    ),
+    (
+      "clauses that are apart",
+      expectEqual
+        (Err "f at [1, 3]")
+        (mapErr
+          (why => match why
+            DeclaredApart name rows => "\{name} at \{debug rows}"
+            _ => "another")
+          (replaceDecl "f" "f = 1" (unlines ["f 0 = 1", "g = 2", "f n = 3"]))),
+    ),
+  ]

@@ -3,6 +3,13 @@
 Child processes under the async scheduler: reads, writes, waits and
 launches that park the task until they finish.
 
+Import it in either form:
+
+```
+import process_async          -- ProcessAsync.start
+import process_async.{start}  -- start
+```
+
 Each operation parks the task instead of blocking, so other tasks run
 meanwhile. `start` launches a program, `read` and `write` move bytes
 through its pipes, `writeAll` writes a whole message, `drain` reads a
@@ -102,10 +109,14 @@ data DrainResult
   | DrainLimited Bytes
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1)
+
 How `drain` ended, with the bytes it read: `Drained` when the stream
 ended, or `DrainLimited` when the child wrote more than the limit.
 
 Instances: `Eq`, `Debug`
+
+[Source of `DrainResult`](../../stdlib/process_async.mdk#L116)
 
 ## Reading and writing
 
@@ -116,6 +127,8 @@ read : Process p -> OutputStream -> Int -> Async <Clock, Exec p | e> (Result Pro
 read p stream limit
 ```
 
+Types: [`Process`](core.md#process), [`OutputStream`](process.md#outputstream), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`Bytes`](bytes.md#bytes-1)
+
 Reads one chunk of at most `limit` bytes from `stream`, parking until
 some arrive.
 
@@ -124,12 +137,16 @@ again for more. No bytes at all means the child closed the stream.
 `limit` must be from 1 to 65536. A read that is cut has consumed
 nothing.
 
+[Source of `read`](../../stdlib/process_async.mdk#L150)
+
 ### `write`
 
 ```
 write : Process p -> Bytes -> Async <Clock, Exec p | e> (Result ProcessError Int)
 write p bytes
 ```
+
+Types: [`Process`](core.md#process), [`Bytes`](bytes.md#bytes-1), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror)
 
 Writes as much of `bytes` as the child's standard input takes at once,
 parking until it takes some.
@@ -138,12 +155,16 @@ The result is the number of bytes written, which may be fewer than
 given; `writeAll` is the form that writes everything. A write that is
 cut has written nothing.
 
+[Source of `write`](../../stdlib/process_async.mdk#L179)
+
 ### `writeAll`
 
 ```
 writeAll : Process p -> Bytes -> Async <Clock, Exec p | e> (Result (ProcessError, Int) Unit)
 writeAll p bytes
 ```
+
+Types: [`Process`](core.md#process), [`Bytes`](bytes.md#bytes-1), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror)
 
 Writes all of `bytes` to the child's standard input, parking whenever
 the pipe is full.
@@ -156,12 +177,16 @@ A write that is cut part of the way has put some of the bytes out, and
 nothing says how many: the child holds part of a message. A caller that
 has to know writes with `write` in a loop of its own and counts.
 
+[Source of `writeAll`](../../stdlib/process_async.mdk#L225)
+
 ### `drain`
 
 ```
 drain : Process p -> OutputStream -> Option Int -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)
 drain p stream limit
 ```
+
+Types: [`Process`](core.md#process), [`OutputStream`](process.md#outputstream), [`Option`](core.md#option), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`DrainResult`](#drainresult)
 
 Reads `stream` to its end and answers everything it held.
 
@@ -180,6 +205,8 @@ and standard error piped, drain each stream in a task of its own
 (`async.scope.spawnTask`), and `wait` for it: a child that fills a pipe
 nobody reads waits for ever.
 
+[Source of `drain`](../../stdlib/process_async.mdk#L267)
+
 ## Waiting and stopping
 
 ### `wait`
@@ -189,10 +216,14 @@ wait : Process p -> Async <Clock, Exec p | e> (Result ProcessError ExitStatus)
 wait p
 ```
 
+Types: [`Process`](core.md#process), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`ExitStatus`](process.md#exitstatus)
+
 Waits for the child to exit.
 
 Only the child itself is waited for. Processes it started may outlive
 it. A wait that is cut leaves the child running.
+
+[Source of `wait`](../../stdlib/process_async.mdk#L303)
 
 ## Launching
 
@@ -202,6 +233,8 @@ it. A wait that is cut leaves the child running.
 start : (program : String) -> SpawnOptions -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (Process program))
 start program opts
 ```
+
+Types: [`SpawnOptions`](process.md#spawnoptions), [`Async`](async.md#async-1), [`Result`](core.md#result), [`StartError`](process.md#starterror), [`LaunchTicket`](core.md#launchticket), [`Process`](core.md#process)
 
 Starts `program`, parking until the child is running.
 
@@ -220,6 +253,8 @@ Any number of tasks may be starting a program at one time. The runtime
 queues a few launches at once, and a call that finds the queue full
 parks until there is room.
 
+[Source of `start`](../../stdlib/process_async.mdk#L361)
+
 ### `StopResult`
 
 ```
@@ -228,6 +263,8 @@ data StopResult
   | Killed ExitStatus
   | KillTimedOut
 ```
+
+Types: [`ExitStatus`](process.md#exitstatus)
 
 How `terminateUntil` ended.
 
@@ -238,12 +275,16 @@ process.
 
 Instances: `Eq`, `Debug`
 
+[Source of `StopResult`](../../stdlib/process_async.mdk#L437)
+
 ### `terminateUntil`
 
 ```
 terminateUntil : Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)
 terminateUntil p grace deadline
 ```
+
+Types: [`Process`](core.md#process), [`Duration`](time.duration.md#duration), [`Deadline`](async.deadline.md#deadline), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`StopResult`](#stopresult)
 
 Stops the child: asks it to exit, waits up to `grace`, and kills it
 when it has not.
@@ -262,4 +303,6 @@ the task that asked for it: its limits are its own. A child started with
 `process.OwnGroup`
 takes its group with it. A signal or wait that fails is an `Err`, and so
 is stopping a child that has already been collected.
+
+[Source of `terminateUntil`](../../stdlib/process_async.mdk#L460)
 

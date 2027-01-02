@@ -18,9 +18,9 @@ import types.tc_trace.{
   NumericPredicateTraceEntry(..)
 }
 import types.tc_decl_envs.{
-  DeclEnvs(..), ImplRow(..), BuiltinClasses(..), RecordInfo(..), AliasTable(..),
-  ImplEnv(..), ImplUniverse(..), InvocationBasis(..), Kind(..), MethodEntry(..),
-  MethodScope(..), Polarity(..)
+  AliasOccurrence, DeclEnvs(..), ImplRow(..), BuiltinClasses(..),
+  RecordInfo(..), AliasTable(..), ImplEnv(..), ImplUniverse(..),
+  InvocationBasis(..), Kind(..), MethodEntry(..), MethodScope(..), Polarity(..)
 }
 import types.tc_boundary_goals.{
   LiveGoal(..), AnnotatedGoal(..), GoalBoundary(..), HeldWrittenGoal(..),
@@ -84,6 +84,9 @@ public export data GraphCtx = GraphCtx {
   -- The ids of the modules resolve rejected (`DriveInputs.diRejected`), fixed at the
   -- mint: a method nothing binds in one is a diagnostic, in any other a panic.
   graphRejected : List String,
+  -- The alias occurrences with arguments in each module's heads, contexts and method
+  -- types (`DriveInputs.diAliasOccurrences`), fixed at the mint.
+  graphAliasOccurrences : OrdMap (List AliasOccurrence),
   declEnvsRef : Ref DeclEnvs,
   abstractRecordTypesRef : Ref (OrdMap Unit),
   argDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),
@@ -328,6 +331,9 @@ public export data GraphRun = GraphRun {
   -- the counter for the same reason: an instantiation checks that such an id
   -- still has its cell (`freshInferenceAuthvar`).
   patternAuthIdsRef : Ref (Map Int Unit),
+  -- The aliases whose own right-hand side was refused, by `aliasNode`: `judgeAliases`
+  -- adds a module's, and a use of one says nothing of what is inside it.
+  refusedAliasesRef : Ref (OrdMap Unit),
   -- set once any constructor with an existential binder is registered, so a
   -- program without one pays nothing per pattern
   anyExistentialsRef : Ref Bool,
@@ -670,21 +676,35 @@ public export data ModuleCells = ModuleCells {
 -- gone out of scope is absent, because the environment is restored on return.  Only
 -- `extendLocalVar` and `extendLocalVars` set it; a top-level binding, an interface method
 -- and a constructor are added by `extendVar` and `extendVars`.
+--
+-- [teCopiedBase] is the base of the nearest variant update around, where a dotted path in
+-- it made the parser write copies of the base.
 public export data TcEnv = TcEnv {
   teVars : OrdMap EnvBinding,
   teCtors : SpellingPop Scheme,
   teAlphaLets : List (String, AlphaBinder),
   teIsLocal : OrdMap Bool,
+  teCopiedBase : Option CopiedBase,
   teDyn : DynCtx,
 }
 
+-- The base of `C { base | a.b = e }`, whose expansion reads `base.a`.  The update takes only
+-- a base that holds a `C`, so a field of a copy of it is a field of `C`, whose name and
+-- record these are.
+public export data CopiedBase = CopiedBase {
+  cbBase : Expr,
+  cbCtor : String,
+  cbRecord : RecordInfo,
+}
+
 -- A chain lowered from a `do` block: the block's place, whether the block is a `defer`'s,
--- and whether each of the block's two reports was made, so that a later mismatch
+-- the chain itself, and whether each of the block's two reports was made, so that a later mismatch
 -- in the same chain is reported plainly.  The `EDoOrigin` arm mints it, and a nested chain
 -- mints its own.
 public export data DoCtx = DoCtx {
   doLoc : Loc,
   doDeferred : Bool,
+  doChain : Expr,
   doReported : Ref Bool,
   doUnitReported : Ref Bool,  -- whether a `Unit` statement of the block was reported
 }
@@ -724,9 +744,12 @@ public export data PinWatch = PinWatch {
 -- What is unified against the type a parameter declares: a whole argument, with its
 -- application, the slot's type and the argument's, all of which a mismatch inside them
 -- names; or a part of an argument that builds a value, before the argument has a type.
+-- Or what is unified against the type its place declares for a value returned there: that
+-- type and the value's.
 public export data ArgumentRead =
   | WholeArgument Expr Mono Mono
   | PartOfArgument Mono
+  | ReturnedValue Mono Mono
 
 -- The dynamic context of one inference walk: what the construct being checked
 -- tells the checks below it.  A nested walk is handed an updated copy, so the
@@ -745,13 +768,14 @@ public export data ArgumentRead =
 --     spelling of the application's head when that head is not a body-local
 --     binder; a mismatch there can name a selectively imported head as the cause.
 --   dcArgument — while unifying one argument of an application with the slot it
---     fills, or a part of one with the slot of that part (`ArgumentRead`).
+--     fills, a part of one with the slot of that part, or a returned value with the type
+--     declared for it (`ArgumentRead`).
 --   dcBuilding — while reading an argument that builds a value against the type
 --     its parameter declares: the application's head, as `dcCallee` has it, and
 --     that type.
---   dcTupleCall — while applying a function to a tuple of as many elements as the
---     function takes arguments: the help and the edit for a call written `f(a, b)`,
---     which a mismatch there carries.
+--   dcForeignCall — while applying a function to the tuple of a call written
+--     `f(a, b)`, or reading the `!` of one written `f!(a)`: the help and the edit for
+--     it, which a mismatch there carries.
 --   dcBlame — while a pattern meets the type of what it matches: where the part of
 --     the pattern that a mismatch of two types comes from is written.
 --   dcPins — inside a method body: the variables the body must leave free, and where
@@ -776,7 +800,7 @@ public export data DynCtx = DynCtx {
   dcCallee : Option String,
   dcArgument : Option ArgumentRead,
   dcBuilding : Option (Option String, Mono),
-  dcTupleCall : Option (String, Option (Loc, String)),
+  dcForeignCall : Option (String, Option (Loc, String)),
   dcBlame : Option (Mono -> Mono -> Option Loc),
   dcPins : Option PinWatch,
   dcGroup : Option GroupCtx,
@@ -797,7 +821,7 @@ dynFor mctx = DynCtx {
   dcCallee = None,
   dcArgument = None,
   dcBuilding = None,
-  dcTupleCall = None,
+  dcForeignCall = None,
   dcBlame = None,
   dcPins = None,
   dcGroup = None,

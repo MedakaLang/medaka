@@ -26,6 +26,11 @@
 #endif
 #include <sys/syscall.h>
 #include <limits.h>
+/* waitid's id type for a pidfd. glibc's headers name it from 2.36; the kernel
+   has it from 5.4. */
+#if defined(__GLIBC__) && !__GLIBC_PREREQ(2, 36)
+#define P_PIDFD 3
+#endif
 #endif
 
 typedef struct { int operation, error; const char *message; } MdkProcessError;
@@ -52,6 +57,8 @@ struct MdkProcess {
   pid_t pid;
   /* Nonzero only for an owned group: the leader's pid, pinned by its unreaped zombie. */
   pid_t pgid;
+  /* The file the child was to execute, for what is said when it may not. */
+  char *image;
   /* The address of owner_mark: no block this file did not allocate holds it. */
   const void *mark;
 #ifdef MDK_PROCESS_TESTING
@@ -318,7 +325,8 @@ typedef struct {
   MdkSpawnSpec spec;
   _Atomic int *stop;
   int pidfd, error_fd, streams[3], created, cancelled;
-  /* Written by the kernel, and only for a clone that made a child: see `stop_unpublished`. */
+  /* Written only when a child was made: see `stop_unpublished`. The kernel writes it,
+     except for a copying child of clone: the thread that made that one does, after the call. */
   pid_t child_tid;
   pid_t pgid;
   MdkProcessError failure;
@@ -384,7 +392,7 @@ typedef struct {
 } ChildSetup;
 
 /* The child, from its first instruction to execve. It may be running in the
-   parent's address space (`borrowed_clone3`), so it makes system calls and
+   parent's address space (`borrowed_child`), so it makes system calls and
    writes nothing but its own stack. It does not return. */
 static int child_main(void *arg) {
   const ChildSetup *c = arg;
@@ -432,34 +440,50 @@ child_report:
   _exit(127);
 }
 
+/* A filter that cannot read clone3's arguments, which are in memory, answers
+   ENOSYS so that its caller uses clone: the default filter of a container does.
+   These are clone's flags for the same child. The exit signal is their low
+   byte, and the kernel stores the pidfd where the third argument points, so
+   CLONE_PARENT_SETTID, which would use that argument too, is refused beside
+   CLONE_PIDFD. A kernel without CLONE_PIDFD would ignore it: `capability` has
+   refused one by then, since close_range is newer. EPERM is a refusal and is
+   not answered with another call. */
+enum { CLONE_FLAGS = CLONE_PIDFD | SIGCHLD };
+
 #if defined(__x86_64__)
-/* clone3 for a child that starts on the stack `args` names. The kernel resumes
-   such a child with that stack empty, so there is no frame for C to return
-   into: the child calls `fn(arg)` here and exits with what it returns. The
-   parent gets the system call's result, a negated errno on failure. */
-long mdk_process_clone3_call(struct clone_args *args, size_t size, int (*fn)(void *), void *arg);
+/* A clone3 or clone call for a child that starts on a stack of its own. The
+   kernel resumes such a child with that stack empty, so there is no frame for C
+   to return into: the child calls `fn(arg)` here and exits with what it returns.
+   The parent gets the system call's result, a negated errno on failure. `arg`
+   is in the register of clone's fifth argument, which the kernel reads only
+   under CLONE_SETTLS. */
+long mdk_process_clone_call(long number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d,
+                            int (*fn)(void *), void *arg);
 __asm__(
   ".text\n"
-  ".globl mdk_process_clone3_call\n"
-  ".hidden mdk_process_clone3_call\n"
-  ".type mdk_process_clone3_call,@function\n"
-  "mdk_process_clone3_call:\n"
-  "  movq %rdx, %r8\n"
-  "  movq %rcx, %r9\n"
-  "  movl $435, %eax\n"
+  ".globl mdk_process_clone_call\n"
+  ".hidden mdk_process_clone_call\n"
+  ".type mdk_process_clone_call,@function\n"
+  "mdk_process_clone_call:\n"
+  "  movq %rdi, %rax\n"
+  "  movq %rsi, %rdi\n"
+  "  movq %rdx, %rsi\n"
+  "  movq %rcx, %rdx\n"
+  "  movq %r8, %r10\n"
+  "  movq 8(%rsp), %r8\n"
   "  syscall\n"
   "  testq %rax, %rax\n"
   "  jnz 1f\n"
   "  xorl %ebp, %ebp\n"
-  "  movq %r9, %rdi\n"
-  "  callq *%r8\n"
+  "  movq %r8, %rdi\n"
+  "  callq *%r9\n"
   "  movl %eax, %edi\n"
   "  movl $60, %eax\n"
   "  syscall\n"
   "  hlt\n"
   "1:\n"
   "  ret\n"
-  ".size mdk_process_clone3_call, .-mdk_process_clone3_call\n");
+  ".size mdk_process_clone_call, .-mdk_process_clone_call\n");
 enum { CHILD_STACK_BYTES = 65536 };
 
 /* Creates the child in this process's address space, on a stack of its own,
@@ -471,14 +495,24 @@ enum { CHILD_STACK_BYTES = 65536 };
    the submission worker while its owner runs on, and the owner can end a
    child whose execve is slow through `stop_unpublished`.
    -2 when no stack could be mapped: the caller then makes the copying child. */
-static long borrowed_clone3(struct clone_args *args, ChildSetup *setup) {
+static long borrowed_child(struct clone_args *args, ChildSetup *setup, const char **made_by) {
   void *stack = mmap(NULL, CHILD_STACK_BYTES, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
   if (stack == MAP_FAILED) return -2;
   struct clone_args borrowed = *args;
   borrowed.flags |= CLONE_VM | CLONE_VFORK;
   borrowed.stack = (uintptr_t)stack; borrowed.stack_size = CHILD_STACK_BYTES;
-  long pid = mdk_process_clone3_call(&borrowed, sizeof(borrowed), child_main, setup);
+  long pid = mdk_process_clone_call(SYS_clone3, (uintptr_t)&borrowed, sizeof(borrowed), 0, 0,
+                                    child_main, setup);
+  if (pid == -ENOSYS) {
+    /* clone takes the end of the stack. The child's id goes through
+       CLONE_CHILD_SETTID: the child writes it in the kernel, before its first
+       instruction, into the memory it shares with this process. */
+    *made_by = "clone";
+    pid = mdk_process_clone_call(SYS_clone, CLONE_FLAGS | CLONE_VM | CLONE_VFORK | CLONE_CHILD_SETTID,
+                                 (uintptr_t)stack + CHILD_STACK_BYTES, args->pidfd, args->parent_tid,
+                                 child_main, setup);
+  }
   int saved = pid < 0 ? (int)-pid : 0;
   /* The child is past execve or gone, or was never made. */
   munmap(stack, CHILD_STACK_BYTES);
@@ -573,20 +607,28 @@ static void *construct_native(void *arg) {
       !(p->stop && atomic_load_explicit(&test_borrowed_hold, memory_order_acquire))) copied = 1;
 #endif
   long pid = -2;
+  const char *made_by = "clone3";
 #if defined(__x86_64__)
-  if (!copied) pid = borrowed_clone3(&args, &setup);
+  if (!copied) pid = borrowed_child(&args, &setup, &made_by);
 #endif
   if (pid == -2) {
     (void)copied;
     pid = syscall(SYS_clone3, &args, sizeof(args));
+    if (pid < 0 && errno == ENOSYS) {
+      made_by = "clone";
+      pid = syscall(SYS_clone, CLONE_FLAGS, 0, &p->pidfd, 0, 0);
+    }
     if (!pid) child_main(&setup);
   }
   int saved = errno;
+  /* A copying child of clone has no memory here to write its id in. Until this
+     store an abort finds no id, and asks again. */
+  if (pid > 0) __atomic_store_n(&p->child_tid, (pid_t)pid, __ATOMIC_RELEASE);
   /* The kernel may have written a number for a descriptor it then took back. */
   if (pid < 0) __atomic_store_n(&p->pidfd, -1, __ATOMIC_RELEASE);
   pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
   errno = saved;
-  if (pid < 0) { int e = errno; *error = (MdkProcessError){e == ENOSYS || e == EPERM ? 10 : 2, e, "clone3"}; goto cleanup; }
+  if (pid < 0) { int e = errno; *error = (MdkProcessError){e == ENOSYS || e == EPERM ? 10 : 2, e, made_by}; goto cleanup; }
 #ifdef MDK_PROCESS_TESTING
   if (p->stop) submission_hold(3);
 #endif
@@ -622,6 +664,10 @@ static void adopt_native(MdkProcess *p, NativeLaunch *n) {
   for (int i = 0; i < 3; ++i) { p->streams[i] = n->streams[i]; n->streams[i] = -1; }
   p->pgid = n->pgid;
   p->pid = n->child_tid;
+  const char *image = n->spec.image ? n->spec.image : n->spec.program;
+  p->image = GC_malloc_atomic(strlen(image) + 1);
+  strcpy(p->image, image);
+  mdk_gc_wb_private(p);
   p->state = LAUNCHING;
 #ifdef MDK_PROCESS_TESTING
   p->test_pid = n->test_pid;
@@ -883,6 +929,16 @@ static MdkLaunchStep process_check_start(MdkProcess *p, MdkProcessError *error) 
       p->failure = pair[0] == 14
         ? (MdkProcessError){4, pair[1], "interpreter missing"}
         : (MdkProcessError){pair[0] == 1 || pair[0] == 3 || pair[0] == 4 || pair[0] == 10 ? pair[0] : 11, pair[1], "child setup"};
+      if (pair[0] == 4 && pair[1] == EACCES) {
+        enum { size = PATH_MAX + 512 };
+        static const char head[] = "permission denied: ";
+        char *why = GC_malloc_atomic(size);
+        memcpy(why, head, sizeof head);
+        if (mdk_start_refused(p->image, NULL, why + sizeof head - 1, size - (sizeof head - 1))) {
+          p->failure.message = why;
+          mdk_gc_wb_private(p);
+        }
+      }
       close_once(&p->error_fd); close_streams(p); p->state = FAILING;
     } else if (!n) {
       close_once(&p->error_fd);
@@ -925,8 +981,8 @@ static MdkLaunchStep process_check_start(MdkProcess *p, MdkProcessError *error) 
 /* Kills the child of a launch that its worker has not published. The worker
    does not run while a borrowed child is on its way to execve, so the owner
    reads what the kernel wrote into the launch. The kernel writes the
-   descriptor's number before it knows the child will exist, and a clone3
-   that then fails leaves a number that names nothing, or whatever this
+   descriptor's number before it knows the child will exist, and a clone3 or
+   clone that then fails leaves a number that names nothing, or whatever this
    process opens next. It writes the child's id last, once the child and its
    descriptor exist and before the child's first instruction. So the id is
    the evidence, and the descriptor is read only after it. With no id there

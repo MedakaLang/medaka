@@ -2,9 +2,11 @@
   Effect Core, the run-time file bound.  Two theorems on it.
 
   `program_sound`: in a program the checker accepts, every request is one the row
-  admits, and its text is one every frame in force admits.  So on a file tree
-  with no links no frame ever refuses a checked program: a refusal at run time
-  means a link led out of a bound, never that a grant was passed short.
+  admits, and its text is one every frame in force admits.  Of a path pattern
+  that says how the path is spelled (`Pat.den`), not where it leads: the end of
+  `"data/" ++ name` is seen by the run alone, and a frame refuses it where a `..`
+  in `name` leads out.  What the run refuses of a checked program, and where what
+  it carries out leads, is in `EffectCore/Frames/Refusal.lean`.
 
   `call_frames_in_force`: while a callee runs, at any depth, the frame of the
   call (and of its owner, where the call carries one) is among the frames of
@@ -14,7 +16,7 @@ import EffectCore.Frames.Lang
 namespace EffectCore.Frames
 open EffectCore
 
-/-- The frames in force are no narrower than the row: none refuses a text the row admits. -/
+/-- The frames in force are no narrower than the row: each admits every text the row admits. -/
 def Wide (fs : List Auth) (c : CRow) : Prop :=
   ∀ F, F ∈ fs → ∀ p, c.admits (.read p) → F.den p
 
@@ -47,8 +49,8 @@ theorem joinR (δ : Nat → Auth) (η : Nat → CRow) (r s : Row) (ev : EffectCo
   (Row.join_admits δ η r s ev).mpr (Or.inr h)
 
 /-- The values of a type.  A function's values are those every call of which, under
-    frames no narrower than its row, asks only for what the row admits, is refused by
-    no frame, and gives a value of the result type.
+    frames no narrower than its row, asks only for what the row admits and for texts
+    every frame admits (`Ev.framesOK`), and gives a value of the result type.
     This language has no use of a function at a type, so a type variable has no
     value here: a caller can pass nothing of a concrete type where one stands, and
     nothing is proved of a generic function used at a concrete type. -/
@@ -315,7 +317,7 @@ theorem eval_app (P : List FunDef) (n : Nat) (dl : List Auth) (el : List CRow) (
   | timeout => rfl
   | stuck => rfl
 
-/-- No frame a site adds refuses a text the site's row admits. -/
+/-- Every frame a site adds admits each text the site's row admits. -/
 theorem push_den {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {own : Option ATm} {r : Row}
     (hown : ownOk B own r = true) (η : Nat → CRow) {F : Auth} {fs : List Auth} {p : Str}
     (hp : (r.eval δ η).admits (.read p)) (hF : F.den p) (hfs : ∀ G, G ∈ fs → G.den p) :

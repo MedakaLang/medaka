@@ -2,6 +2,13 @@
 
 IPv4 and IPv6 addresses.
 
+Import it in either form:
+
+```
+import net.ip_addr                      -- IpAddr.isPrivate
+import net.ip_addr.{IpAddr, isPrivate}  -- isPrivate
+```
+
 An `IpAddr` is an IPv4 address, 32 bits written as four decimal numbers
 (`192.168.0.1`), or an IPv6 address, 128 bits written as up to eight
 groups of hexadecimal digits with one run of zero groups shortened to
@@ -34,6 +41,8 @@ The version of an address.
 
 Instances: `Eq`, `Ord`, `Debug`
 
+[Source of `Family`](../../stdlib/net/ip_addr.mdk#L34)
+
 ## `IpAddr`
 
 ```
@@ -44,6 +53,8 @@ An IPv4 or an IPv6 address. Build one with `parse`, `v4`, `v6` or
 `fromBytes`.
 
 Instances: `Eq`, `Ord`, `Hashable`, `Display`, `Debug`
+
+[Source of `IpAddr`](../../stdlib/net/ip_addr.mdk#L38)
 
 ## Construction
 
@@ -61,6 +72,8 @@ The IPv4 address with these four octets, most significant first.
 "192.168.0.1"
 ```
 
+[Source of `v4`](../../stdlib/net/ip_addr.mdk#L53)
+
 ### `v6`
 
 ```
@@ -75,12 +88,16 @@ The IPv6 address with these eight groups, most significant first.
 "2001:db8::1"
 ```
 
+[Source of `v6`](../../stdlib/net/ip_addr.mdk#L64)
+
 ### `fromBytes`
 
 ```
 fromBytes : Bytes -> Option IpAddr
 fromBytes bs
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1), [`Option`](core.md#option)
 
 The address in `bs`, four bytes for IPv4 or sixteen for IPv6, most
 significant first.
@@ -92,11 +109,15 @@ significant first.
 Some "10.0.0.1"
 ```
 
+[Source of `fromBytes`](../../stdlib/net/ip_addr.mdk#L78)
+
 ### `toBytes`
 
 ```
 toBytes : IpAddr -> Bytes
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 The address as 4 bytes for IPv4 or 16 for IPv6, most significant
 first.
@@ -106,13 +127,24 @@ first.
 16
 ```
 
+[Source of `toBytes`](../../stdlib/net/ip_addr.mdk#L93)
+
 ### `family`
 
 ```
 family : IpAddr -> Family
 ```
 
+Types: [`Family`](#family)
+
 The address's version; an IPv4-mapped address is `V6`.
+
+```medaka
+> map family [v4 10 0 0 1, loopbackV6]
+[V4, V6]
+```
+
+[Source of `family`](../../stdlib/net/ip_addr.mdk#L102)
 
 ### `unmap`
 
@@ -130,6 +162,8 @@ Any other address comes back unchanged.
 "10.0.0.1"
 ```
 
+[Source of `unmap`](../../stdlib/net/ip_addr.mdk#L113)
+
 ### `loopbackV4`
 
 ```
@@ -138,6 +172,8 @@ loopbackV4 : IpAddr
 
 The IPv4 loopback address, `127.0.0.1`.
 
+[Source of `loopbackV4`](../../stdlib/net/ip_addr.mdk#L122)
+
 ### `loopbackV6`
 
 ```
@@ -145,6 +181,8 @@ loopbackV6 : IpAddr
 ```
 
 The IPv6 loopback address, `::1`.
+
+[Source of `loopbackV6`](../../stdlib/net/ip_addr.mdk#L127)
 
 ### `unspecifiedV4`
 
@@ -156,6 +194,20 @@ The IPv4 unspecified address, `0.0.0.0`.
 
 A listener bound to it accepts on every interface.
 
+```medaka
+import net as Net
+import net.ip_addr.{unspecifiedV4}
+
+-- Listens for clients on other machines as well as on this one.
+main =
+  let greet = conn => Net.sendLine conn "hello"
+  Net.withListener (display unspecifiedV4) 7000 (listener =>
+      Net.serve listener greet)
+    |> resultOrPanic "greeter"
+```
+
+[Source of `unspecifiedV4`](../../stdlib/net/ip_addr.mdk#L146)
+
 ### `unspecifiedV6`
 
 ```
@@ -163,6 +215,8 @@ unspecifiedV6 : IpAddr
 ```
 
 The IPv6 unspecified address `::`.
+
+[Source of `unspecifiedV6`](../../stdlib/net/ip_addr.mdk#L151)
 
 ## Parsing
 
@@ -172,6 +226,8 @@ The IPv6 unspecified address `::`.
 parse : String -> Option IpAddr
 parse s
 ```
+
+Types: [`Option`](core.md#option)
 
 The address written in `s`, or `None`.
 
@@ -189,6 +245,8 @@ Some "2001:db8::1"
 None
 ```
 
+[Source of `parse`](../../stdlib/net/ip_addr.mdk#L170)
+
 ## Classification
 
 ### `isUnspecified`
@@ -205,6 +263,8 @@ Whether the address is the unspecified address, `0.0.0.0` or `::`.
 True
 ```
 
+[Source of `isUnspecified`](../../stdlib/net/ip_addr.mdk#L263)
+
 ### `isLoopback`
 
 ```
@@ -218,6 +278,8 @@ Whether the address is a loopback address, in `127.0.0.0/8` or `::1`.
 > isLoopback (v4 127 0 0 53)
 True
 ```
+
+[Source of `isLoopback`](../../stdlib/net/ip_addr.mdk#L273)
 
 ### `isPrivate`
 
@@ -234,6 +296,8 @@ Whether the address is private: in `10.0.0.0/8`, `172.16.0.0/12` or
 Some True
 ```
 
+[Source of `isPrivate`](../../stdlib/net/ip_addr.mdk#L284)
+
 ### `isLinkLocal`
 
 ```
@@ -242,6 +306,13 @@ isLinkLocal ip
 ```
 
 Whether the address is link-local, in `169.254.0.0/16` or `fe80::/10`.
+
+```medaka
+> map isLinkLocal (parse "169.254.10.1")
+Some True
+```
+
+[Source of `isLinkLocal`](../../stdlib/net/ip_addr.mdk#L295)
 
 ### `isMulticast`
 
@@ -252,6 +323,13 @@ isMulticast ip
 
 Whether the address is multicast, in `224.0.0.0/4` or `ff00::/8`.
 
+```medaka
+> map isMulticast (parse "224.0.0.251")
+Some True
+```
+
+[Source of `isMulticast`](../../stdlib/net/ip_addr.mdk#L305)
+
 ### `isBroadcast`
 
 ```
@@ -260,4 +338,6 @@ isBroadcast ip
 ```
 
 Whether the address is the IPv4 broadcast address, `255.255.255.255`.
+
+[Source of `isBroadcast`](../../stdlib/net/ip_addr.mdk#L312)
 

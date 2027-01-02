@@ -1,15 +1,29 @@
 # META
-source_lines=227
+source_lines=243
 stages=DESUGAR,MARK
 # SOURCE
 -- A path's canonical form, and whether a grant's elements admit it.
 
-import eval.file_place.{pathComponents, appendComponent, pathMax}
 import list.{drop, last, take}
 import support.util.{
   contains, listLen, reverseL, anyList, joinWith, splitOnChar, initList,
-  mapOption, startsWith, endsWith
+  mapOption, startsWith, endsWith, filterList
 }
+
+-- The longest path the runtime reads, and `mdk_canon_path` canonicalizes, is
+-- one byte short of PATH_MAX.
+export
+pathMax : Int
+pathMax = 4096
+
+-- Components of a path split on `/`, with the empty and `.` ones dropped.
+export
+pathComponents : String -> List String
+pathComponents p = filterList (c => c /= "" && c /= ".") (splitOnChar '/' p)
+
+export
+appendComponent : String -> String -> String
+appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 
 -- ── Confinement ───────────────────────────────────────────────────────────
 -- `mdk_confine` in runtime/medaka_rt.c states the rules and the reason for
@@ -41,10 +55,7 @@ confineForms shown entry elems forms path =
       Some
         "\{shown} resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority [\{grant}] cannot admit it"
     Some canon if anyList (formAdmits entry canon) forms => None
-    Some _ => Some "\{shown} is outside the granted authority [\{grant}]"
-    None =>
-      Some
-        "\{shown} cannot be resolved to a real path, so the granted authority [\{grant}] cannot admit it"
+    _ => Some "\{shown} is outside the granted authority [\{grant}]"
 
 -- `canonicalizePath` answers each byte of a name that is not UTF-8 as U+FFFD,
 -- so two paths can share one canonical text.  The runtime compares bytes; this
@@ -58,8 +69,8 @@ inexactText canon = isSome (stringIndexOf "\u{FFFD}" canon)
 -- pattern holds the text an admitted path begins with and, when its stem is
 -- empty, its directory, which it also admits.  An exact element holds its
 -- canonical form and that form taken as an entry's, which `resolveElement`
--- takes only when asked, and last the place `readForms` gives it.  A part
--- that does not resolve is absent.
+-- takes only when asked, and last the place a bound gives it (`formOf`,
+-- compiler/eval/confine.mdk).  A part that does not resolve is absent.
 public export data ElementForm =
   | AdmitsAll
   | PatternForm (Option String) (Option String)
@@ -80,11 +91,7 @@ resolveElement entry el =
             let j = joinWith "/" dirParts
             if j == "" then "/" else j
         match canonPath False d
-          Some dir => PatternForm (Some (appendComponent dir stem)) (if stem
-            == "" then
-            Some dir
-          else
-            None)
+          Some dir => patternForm dir stem
           None => PatternForm None None
       [] => AdmitsAll
   else
@@ -92,6 +99,15 @@ resolveElement entry el =
       (canonPath False el)
       (if entry then canonPath True el else None)
       None
+
+-- The form of a pattern in the canonical directory [dir].
+export
+patternForm : String -> String -> ElementForm
+patternForm dir stem = PatternForm (Some (appendComponent dir stem)) (if stem
+  == "" then
+  Some dir
+else
+  None)
 
 -- With `entry`, `canon` was taken as an entry's, and an exact element also
 -- admits the entry it names.
@@ -231,18 +247,25 @@ entryPresent : String -> String -> <FileRead | e> Bool
 entryPresent dir name = pathEntryExists (appendComponent dir name)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("eval" "file_place") ((mem "pathComponents" false) (mem "appendComponent" false) (mem "pathMax" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "startsWith" false) (mem "endsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false))))
+(DTypeSig true "pathMax" (TyCon "Int"))
+(DFunDef false "pathMax" () (ELit (LInt 4096)))
+(DTypeSig true "pathComponents" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "pathComponents" ((PVar "p")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "/=" (EVar "c") (ELit (LString ""))) (EBinOp "/=" (EVar "c") (ELit (LString ".")))))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))))
+(DTypeSig true "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig true "confinePath" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "confinePath" ((PVar "shown") (PVar "entry") (PVar "elems") (PVar "path")) (EApp (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "shown")) (EVar "entry")) (EVar "elems")) (EApp (EApp (EVar "map") (EApp (EVar "resolveElement") (EVar "entry"))) (EVar "elems"))) (EVar "path")))
 (DTypeSig true "confineForms" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ElementForm")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "confineForms" ((PVar "shown") (PVar "entry") (PVar "elems") (PVar "forms") (PVar "path")) (EBlock (DoLet false false (PVar "quoted") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\""))))) (EVar "elems"))) (DoLet false false (PVar "grant") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "quoted"))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "entry")) (EVar "path")) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EVar "inexactText") (EVar "canon")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it"))))) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "formAdmits") (EVar "entry")) (EVar "canon"))) (EVar "forms")))) (EVar "None")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " is outside the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "]"))))) (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " cannot be resolved to a real path, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it")))))))))
+(DFunDef false "confineForms" ((PVar "shown") (PVar "entry") (PVar "elems") (PVar "forms") (PVar "path")) (EBlock (DoLet false false (PVar "quoted") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\""))))) (EVar "elems"))) (DoLet false false (PVar "grant") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "quoted"))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "entry")) (EVar "path")) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EVar "inexactText") (EVar "canon")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it"))))) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "formAdmits") (EVar "entry")) (EVar "canon"))) (EVar "forms")))) (EVar "None")) (arm PWild () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " is outside the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "]")))))))))
 (DTypeSig false "inexactText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inexactText" ((PVar "canon")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "canon"))))
 (DData Public "ElementForm" () ((variant "AdmitsAll" (ConPos)) (variant "PatternForm" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))) (variant "ExactForm" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
 (DTypeSig true "resolveElement" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "ElementForm")))))
-(DFunDef false "resolveElement" ((PVar "entry") (PVar "el")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "AdmitsAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirParts") (EApp (EVar "reverseL") (EVar "revDir"))) (DoLet false false (PVar "d") (EMatch (EVar "dirParts") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "dirParts"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (ELit (LString ""))) (ELit (LString "/")) (EVar "j"))))))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "d")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "PatternForm") (EApp (EVar "Some") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "stem")))) (EIf (EBinOp "==" (EVar "stem") (ELit (LString ""))) (EApp (EVar "Some") (EVar "dir")) (EVar "None")))) (arm (PCon "None") () (EApp (EApp (EVar "PatternForm") (EVar "None")) (EVar "None"))))))) (arm (PList) () (EVar "AdmitsAll"))))) (EApp (EApp (EApp (EVar "ExactForm") (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "el"))) (EIf (EVar "entry") (EApp (EApp (EVar "canonPath") (EVar "True")) (EVar "el")) (EVar "None"))) (EVar "None"))))
+(DFunDef false "resolveElement" ((PVar "entry") (PVar "el")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "AdmitsAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirParts") (EApp (EVar "reverseL") (EVar "revDir"))) (DoLet false false (PVar "d") (EMatch (EVar "dirParts") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "dirParts"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (ELit (LString ""))) (ELit (LString "/")) (EVar "j"))))))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "d")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "patternForm") (EVar "dir")) (EVar "stem"))) (arm (PCon "None") () (EApp (EApp (EVar "PatternForm") (EVar "None")) (EVar "None"))))))) (arm (PList) () (EVar "AdmitsAll"))))) (EApp (EApp (EApp (EVar "ExactForm") (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "el"))) (EIf (EVar "entry") (EApp (EApp (EVar "canonPath") (EVar "True")) (EVar "el")) (EVar "None"))) (EVar "None"))))
+(DTypeSig true "patternForm" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ElementForm"))))
+(DFunDef false "patternForm" ((PVar "dir") (PVar "stem")) (EApp (EApp (EVar "PatternForm") (EApp (EVar "Some") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "stem")))) (EIf (EBinOp "==" (EVar "stem") (ELit (LString ""))) (EApp (EVar "Some") (EVar "dir")) (EVar "None"))))
 (DTypeSig true "formAdmits" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "ElementForm") (TyCon "Bool")))))
 (DFunDef false "formAdmits" (PWild PWild (PCon "AdmitsAll")) (EVar "True"))
 (DFunDef false "formAdmits" (PWild (PVar "canon") (PCon "PatternForm" (PVar "prefix") (PVar "dir"))) (EBinOp "||" (EBinOp "==" (EVar "dir") (EApp (EVar "Some") (EVar "canon"))) (EApp (EApp (EVar "begins") (EVar "prefix")) (EVar "canon"))))
@@ -272,18 +295,25 @@ entryPresent dir name = pathEntryExists (appendComponent dir name)
 (DFunDef false "entryPresent" ((PVar "dir") (PVar "name")) (EApp (EVar "pathEntryExists") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "name"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("eval" "file_place") ((mem "pathComponents" false) (mem "appendComponent" false) (mem "pathMax" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "startsWith" false) (mem "endsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false))))
+(DTypeSig true "pathMax" (TyCon "Int"))
+(DFunDef false "pathMax" () (ELit (LInt 4096)))
+(DTypeSig true "pathComponents" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "pathComponents" ((PVar "p")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "/=" (EVar "c") (ELit (LString ""))) (EBinOp "/=" (EVar "c") (ELit (LString ".")))))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))))
+(DTypeSig true "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig true "confinePath" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "confinePath" ((PVar "shown") (PVar "entry") (PVar "elems") (PVar "path")) (EApp (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "shown")) (EVar "entry")) (EVar "elems")) (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveElement") (EVar "entry"))) (EVar "elems"))) (EVar "path")))
 (DTypeSig true "confineForms" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ElementForm")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "confineForms" ((PVar "shown") (PVar "entry") (PVar "elems") (PVar "forms") (PVar "path")) (EBlock (DoLet false false (PVar "quoted") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\""))))) (EVar "elems"))) (DoLet false false (PVar "grant") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "quoted"))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "entry")) (EVar "path")) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EVar "inexactText") (EVar "canon")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it"))))) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "formAdmits") (EVar "entry")) (EVar "canon"))) (EVar "forms")))) (EVar "None")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " is outside the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "]"))))) (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " cannot be resolved to a real path, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it")))))))))
+(DFunDef false "confineForms" ((PVar "shown") (PVar "entry") (PVar "elems") (PVar "forms") (PVar "path")) (EBlock (DoLet false false (PVar "quoted") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\""))))) (EVar "elems"))) (DoLet false false (PVar "grant") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "quoted"))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "entry")) (EVar "path")) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EVar "inexactText") (EVar "canon")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it"))))) (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "formAdmits") (EVar "entry")) (EVar "canon"))) (EVar "forms")))) (EVar "None")) (arm PWild () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " is outside the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "]")))))))))
 (DTypeSig false "inexactText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inexactText" ((PVar "canon")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "canon"))))
 (DData Public "ElementForm" () ((variant "AdmitsAll" (ConPos)) (variant "PatternForm" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))) (variant "ExactForm" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
 (DTypeSig true "resolveElement" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "ElementForm")))))
-(DFunDef false "resolveElement" ((PVar "entry") (PVar "el")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "AdmitsAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirParts") (EApp (EVar "reverseL") (EVar "revDir"))) (DoLet false false (PVar "d") (EMatch (EVar "dirParts") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "dirParts"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (ELit (LString ""))) (ELit (LString "/")) (EVar "j"))))))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "d")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "PatternForm") (EApp (EVar "Some") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "stem")))) (EIf (EBinOp "==" (EVar "stem") (ELit (LString ""))) (EApp (EVar "Some") (EVar "dir")) (EVar "None")))) (arm (PCon "None") () (EApp (EApp (EVar "PatternForm") (EVar "None")) (EVar "None"))))))) (arm (PList) () (EVar "AdmitsAll"))))) (EApp (EApp (EApp (EVar "ExactForm") (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "el"))) (EIf (EVar "entry") (EApp (EApp (EVar "canonPath") (EVar "True")) (EVar "el")) (EVar "None"))) (EVar "None"))))
+(DFunDef false "resolveElement" ((PVar "entry") (PVar "el")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "AdmitsAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirParts") (EApp (EVar "reverseL") (EVar "revDir"))) (DoLet false false (PVar "d") (EMatch (EVar "dirParts") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "dirParts"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (ELit (LString ""))) (ELit (LString "/")) (EVar "j"))))))) (DoExpr (EMatch (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "d")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "patternForm") (EVar "dir")) (EVar "stem"))) (arm (PCon "None") () (EApp (EApp (EVar "PatternForm") (EVar "None")) (EVar "None"))))))) (arm (PList) () (EVar "AdmitsAll"))))) (EApp (EApp (EApp (EVar "ExactForm") (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "el"))) (EIf (EVar "entry") (EApp (EApp (EVar "canonPath") (EVar "True")) (EVar "el")) (EVar "None"))) (EVar "None"))))
+(DTypeSig true "patternForm" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ElementForm"))))
+(DFunDef false "patternForm" ((PVar "dir") (PVar "stem")) (EApp (EApp (EVar "PatternForm") (EApp (EVar "Some") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "stem")))) (EIf (EBinOp "==" (EVar "stem") (ELit (LString ""))) (EApp (EVar "Some") (EVar "dir")) (EVar "None"))))
 (DTypeSig true "formAdmits" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "ElementForm") (TyCon "Bool")))))
 (DFunDef false "formAdmits" (PWild PWild (PCon "AdmitsAll")) (EVar "True"))
 (DFunDef false "formAdmits" (PWild (PVar "canon") (PCon "PatternForm" (PVar "prefix") (PVar "dir"))) (EBinOp "||" (EBinOp "==" (EVar "dir") (EApp (EVar "Some") (EVar "canon"))) (EApp (EApp (EVar "begins") (EVar "prefix")) (EVar "canon"))))

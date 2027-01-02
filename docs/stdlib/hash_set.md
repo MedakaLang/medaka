@@ -2,6 +2,13 @@
 
 A mutable set of distinct elements, keyed by hash.
 
+Import it in either form:
+
+```
+import hash_set                           -- HashSet.insertInPlace
+import hash_set.{HashSet, insertInPlace}  -- insertInPlace
+```
+
 `HashSet a` gives `O(1)` average membership, insertion, and deletion.
 The writing operations, `insertInPlace` and `deleteInPlace`, change the
 set in place and return `Unit`; every other operation reads it. Iteration
@@ -26,6 +33,8 @@ changed through this module's functions.
 
 Instances: [`Foldable`](#foldable-hashset), [`Eq`](#eq-hashset-a), [`Debug`](#debug-hashset-a), [`Display`](#display-hashset-a)
 
+[Source of `HashSet`](../../stdlib/hash_set.mdk#L39)
+
 ## Construction
 
 ### `new`
@@ -43,12 +52,16 @@ Each call allocates its own set, which is why it takes `Unit`.
 0
 ```
 
+[Source of `new`](../../stdlib/hash_set.mdk#L60)
+
 ### `fromList`
 
 ```
 fromList : (Eq a, Hashable a) => List a -> HashSet a
 fromList xs
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A set holding the elements of a list, without duplicates.
 
@@ -57,6 +70,8 @@ A set holding the elements of a list, without duplicates.
 3
 ```
 
+[Source of `fromList`](../../stdlib/hash_set.mdk#L68)
+
 ### `singleton`
 
 ```
@@ -64,12 +79,16 @@ singleton : (Eq a, Hashable a) => a -> HashSet a
 singleton x
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 A set holding the one element `x`.
 
 ```medaka
 > size (singleton 5)
 1
 ```
+
+[Source of `singleton`](../../stdlib/hash_set.mdk#L90)
 
 ## Query
 
@@ -86,12 +105,16 @@ The number of elements, in `O(1)`.
 3
 ```
 
+[Source of `size`](../../stdlib/hash_set.mdk#L100)
+
 ### `has`
 
 ```
 has : (Eq a, Hashable a) => a -> HashSet a -> Bool
 has x _
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 Whether `x` is a member.
 
@@ -102,6 +125,8 @@ True
 False
 ```
 
+[Source of `has`](../../stdlib/hash_set.mdk#L118)
+
 ## Insertion and deletion
 
 ### `insertInPlace`
@@ -111,9 +136,28 @@ insertInPlace : (Eq a, Hashable a) => a -> HashSet a -> Unit
 insertInPlace x _
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 Adds `x` to the set, in place.
 
 Nothing happens when `x` is already a member. The set grows as needed.
+
+```medaka
+import hash_set as HashSet
+
+-- The first value that occurs twice.
+firstRepeat : List String -> Option String
+firstRepeat words =
+  let seen = HashSet.new ()
+  let isRepeat =
+    word =>
+      let known = HashSet.has word seen
+      HashSet.insertInPlace word seen
+      known
+  find isRepeat words
+```
+
+[Source of `insertInPlace`](../../stdlib/hash_set.mdk#L153)
 
 ### `deleteInPlace`
 
@@ -122,9 +166,13 @@ deleteInPlace : (Eq a, Hashable a) => a -> HashSet a -> Unit
 deleteInPlace x _
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 Removes `x` from the set, in place.
 
 Nothing happens when `x` is not a member.
+
+[Source of `deleteInPlace`](../../stdlib/hash_set.mdk#L199)
 
 ### `clearInPlace`
 
@@ -137,6 +185,8 @@ Removes every element from the set, in place.
 The set keeps working afterwards: a later `insertInPlace` adds to an empty
 set.
 
+[Source of `clearInPlace`](../../stdlib/hash_set.mdk#L214)
+
 ## Combining
 
 ### `union`
@@ -145,6 +195,8 @@ set.
 union : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
 union a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new set holding the elements of both.
 
@@ -155,12 +207,16 @@ The result shares nothing mutable with either argument.
 "HashSet { 1, 2, 3 }"
 ```
 
+[Source of `union`](../../stdlib/hash_set.mdk#L228)
+
 ### `intersection`
 
 ```
 intersection : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
 intersection a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new set holding the elements that are in both.
 
@@ -171,12 +227,16 @@ The result shares nothing mutable with either argument.
 [2]
 ```
 
+[Source of `intersection`](../../stdlib/hash_set.mdk#L241)
+
 ### `difference`
 
 ```
 difference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
 difference a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new set holding the elements of `a` that are not in `b`.
 
@@ -187,12 +247,16 @@ The result shares nothing mutable with either argument.
 [1]
 ```
 
+[Source of `difference`](../../stdlib/hash_set.mdk#L251)
+
 ### `filter`
 
 ```
 filter : (Eq a, Hashable a) => (a -> <e> Bool) -> HashSet a -> <e> HashSet a
 filter p s
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new set holding the elements the predicate accepts.
 
@@ -207,12 +271,16 @@ prelude's.
 [2]
 ```
 
+[Source of `filter`](../../stdlib/hash_set.mdk#L265)
+
 ### `symmetricDifference`
 
 ```
 symmetricDifference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
 symmetricDifference a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new set holding the elements of `a` or `b` that are not in both.
 
@@ -223,12 +291,16 @@ The result shares nothing mutable with either argument.
 "HashSet { 1, 2, 4 }"
 ```
 
+[Source of `symmetricDifference`](../../stdlib/hash_set.mdk#L276)
+
 ### `isDisjoint`
 
 ```
 isDisjoint : (Eq a, Hashable a) => HashSet a -> HashSet a -> Bool
 isDisjoint a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 Whether `a` and `b` have no element in common.
 
@@ -239,12 +311,16 @@ True
 False
 ```
 
+[Source of `isDisjoint`](../../stdlib/hash_set.mdk#L289)
+
 ### `isSubsetOf`
 
 ```
 isSubsetOf : (Eq a, Hashable a) => HashSet a -> HashSet a -> Bool
 isSubsetOf a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 Whether every element of `a` is in `b`.
 
@@ -255,6 +331,8 @@ True
 False
 ```
 
+[Source of `isSubsetOf`](../../stdlib/hash_set.mdk#L300)
+
 ## Instances
 
 ### `Foldable HashSet`
@@ -262,6 +340,8 @@ False
 ```
 impl Foldable HashSet
 ```
+
+Types: [`Foldable`](core.md#foldable)
 
 The `Foldable` methods visit the elements in unspecified order, so
 `toList`, `length`, `elem`, `any`, and `sum` work on a set. A step that
@@ -273,11 +353,15 @@ set as it was when it started.
 3
 ```
 
+[Source of `Foldable HashSet`](../../stdlib/hash_set.mdk#L366)
+
 ### `Eq (HashSet a)`
 
 ```
 impl Eq (HashSet a) requires Eq a, Hashable a
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 Two sets are equal when they hold the same elements, whatever their
 internal layout.
@@ -287,21 +371,29 @@ internal layout.
 True
 ```
 
+[Source of `Eq (HashSet a)`](../../stdlib/hash_set.mdk#L398)
+
 ### `Debug (HashSet a)`
 
 ```
 impl Debug (HashSet a) requires Debug a
 ```
 
+Types: [`Debug`](core.md#debug)
+
 `debug` renders a set as `fromList [x, ...]` in internal order, so the
 text depends on the set's layout. Compare sets with `eq`, not by their
 rendering.
+
+[Source of `Debug (HashSet a)`](../../stdlib/hash_set.mdk#L404)
 
 ### `Display (HashSet a)`
 
 ```
 impl Display (HashSet a) requires Display a, Ord a
 ```
+
+Types: [`Display`](core.md#display), [`Ord`](core.md#ord)
 
 `display` renders a set as `HashSet { x, ... }` with the elements in
 ascending order, so the text depends only on the elements.
@@ -312,4 +404,6 @@ ascending order, so the text depends only on the elements.
 > display (new () : HashSet Int)
 "HashSet {}"
 ```
+
+[Source of `Display (HashSet a)`](../../stdlib/hash_set.mdk#L424)
 

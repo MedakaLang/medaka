@@ -1106,6 +1106,20 @@ test "copyTree copies a nested tree, an empty directory included, byte for byte"
       ])
       outcome)
 
+test "copyTree takes a source root however many slashes end it" = withSourceTree
+  (src dst =>
+    expectEach
+      (map
+        (slashes =>
+          let to = "\{dst}\{intToString (stringLength slashes)}"
+          (
+            "\{debug slashes}",
+            expectEqual
+              (Ok (), contents src)
+              (text (copyTree "\{src}\{slashes}" to), contents to),
+          ))
+        ["", "/", "//", "///"]))
+
 test "copyTree refuses an existing file as dst and writes nothing" = withSourceTree
   (src dst => match writeFile dst "keep"
     Err e => fail "setup failed: \{e}"

@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/parse/ocaml_match_with.mdk:2:10: Medaka has no `match ... with`; write `match e` with indented `pattern => body` arms
+error: test/error_quality_fixtures/parse/ocaml_match_with.mdk:2:10: Medaka has no `match ... with`; write `match e` with indented `pattern => body` arms [P-OCAML-MATCH-WITH]
   |
 2 |   match n with
   |           ^

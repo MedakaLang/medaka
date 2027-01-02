@@ -351,11 +351,16 @@ inlang-backend-llvm-native-tests:
 inlang-tools-target-native-tests:
 	./medaka test --native compiler/tools/engine_table_test.mdk compiler/tools/target_check_test.mdk
 
-## The programs on docs/guide/11-writing-scripts.md live under
-## test/guide_scripts/; no entry imports the test that runs them and checks
-## the page against them. Native: it spawns `medaka` and `sh`.
+## Programs on docs/guide/11-writing-scripts.md, from-python.md, from-rust.md,
+## from-typescript.md, one-page.md and recipes.md live under test/guide_scripts/; no entry imports the test that
+## runs them and checks the pages against them. Native: it spawns `medaka` and `sh`.
 inlang-guide-scripts-test:
 	./medaka test --native test/guide_scripts_test.mdk
+
+## docs/reference/errors.md: every code has an entry and every example gives the
+## diagnostic it is shown for; no entry imports the test. Native: it spawns `medaka`.
+inlang-error-page-test:
+	./medaka test --native test/error_page_test.mdk
 
 ## What a run may start under an `Exec` bound, built and under a policy, and
 ## what it may connect to under a `Net` bound.
@@ -363,8 +368,9 @@ inlang-guide-scripts-test:
 inlang-exec-bound-test:
 	./medaka test --native test/exec_bound_test.mdk test/net_bound_test.mdk
 
-## The hole corpus of the effects formalization: the compiler refuses each
-## historical hole of test/effect_hole_fixtures/ and accepts its control.
+## The hole corpus of the effects formalization: the compiler, or for a `run:`
+## row the run, refuses each historical hole of test/effect_hole_fixtures/, and
+## the control gets through.
 ## Native: it spawns `medaka`.
 inlang-effect-hole-corpus-test:
 	./medaka test --native test/effect_hole_corpus_test.mdk
@@ -430,7 +436,7 @@ inlang-backend-wasm-symbols-test:
 ## The LLVM physical-symbol registry (backend/llvm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-llvm-symbols-test:
-	./medaka test compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
+	./medaka test compiler/backend/llvm_word_places_test.mdk compiler/backend/let_group_uses_test.mdk compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
 
 ## #3908: match-arm self tail calls must lower to musttail. The sibling is
 ## native-only (the claim is about emitted code) and has no other runner.
@@ -459,8 +465,11 @@ inlang-tools-gate-cmd:
 ## ([W-MODULE-BLIND]), and no gate script runs `medaka test` on compiler/tools/*.
 ##
 ## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
+##
+## The sibling of the codemods that take a declaration's name: outside every
+## entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-command-tests:
-	./medaka test compiler/tools/gate_ci_test.mdk compiler/tools/gate_explain_test.mdk compiler/tools/gate_grading_test.mdk compiler/tools/gate_oracles_test.mdk compiler/tools/gate_pack_test.mdk compiler/tools/gate_run_test.mdk compiler/tools/gate_verify_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/regions_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
+	./medaka test compiler/tools/doc_names_test.mdk compiler/tools/gate_ci_test.mdk compiler/tools/gate_explain_test.mdk compiler/tools/gate_grading_test.mdk compiler/tools/gate_oracles_test.mdk compiler/tools/gate_pack_test.mdk compiler/tools/gate_run_test.mdk compiler/tools/gate_verify_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/codemod_decl_test.mdk compiler/tools/regions_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/doc_groups_test.mdk compiler/tools/docs_catalog_test.mdk compiler/tools/docs_cmd_test.mdk compiler/tools/docs_ranking_test.mdk compiler/tools/docs_search_test.mdk compiler/tools/new_cmd_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk
@@ -475,7 +484,7 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/clang_flags_test.mdk compiler/driver/find_libgc_test.mdk compiler/driver/scratch_dir_test.mdk compiler/driver/link_inputs_test.mdk compiler/driver/scratch_project_test.mdk compiler/driver/build_output_test.mdk compiler/driver/builder_probe_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/region_placement_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
+	./medaka test compiler/driver/clang_flags_test.mdk compiler/driver/manifest_keys_test.mdk compiler/frontend/resolved_check_test.mdk compiler/driver/source_read_test.mdk compiler/driver/find_libgc_test.mdk compiler/driver/scratch_dir_test.mdk compiler/driver/link_inputs_test.mdk compiler/driver/scratch_project_test.mdk compiler/driver/build_output_test.mdk compiler/driver/builder_probe_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/region_placement_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
 
 inlang-tools-run-cache-test:
 	./medaka test --native compiler/tools/run_cache_test.mdk
@@ -553,7 +562,7 @@ inlang-compiler-cli-test-support:
 ## directory and the flag combinations do. compiler/tools/lint_cli_test.mdk is
 ## outside every entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-lint-parts-tests:
-	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_pins_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_cli_test.mdk
+	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_pins_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_list_shape_test.mdk compiler/tools/lint_cli_test.mdk
 
 ## #2701 leg 3: compiler/tools/lint_test.mdk is outside every entry's
 ## import closure ([W-MODULE-BLIND]), so its renderer-parity property
@@ -570,7 +579,7 @@ inlang-tools-lint-native-tests:
 ## compiler/tools/lint_fix_test.mdk is a `*_test.mdk` sibling outside every
 ## entry's import closure ([W-MODULE-BLIND]): the span-edit fix driver.
 inlang-tools-lint-fix-test:
-	./medaka test compiler/tools/mcp_telemetry_test.mdk compiler/tools/lint_fix_test.mdk
+	./medaka test compiler/tools/mcp_telemetry_test.mdk compiler/tools/lsp_client_test.mdk compiler/tools/lint_fix_test.mdk
 
 ## The regex conformance table beside stdlib/regex.mdk, whose expected
 ## spans, captures, replacements and split pieces come from the published
@@ -727,6 +736,10 @@ inlang-compiler-module-roster-test:
 ## rules are tested only from here. Nothing in them calls `git` or `gh`.
 inlang-lint-expiry-census-test:
 	./medaka test --native test/lint_expiry_census_test.mdk
+
+## The release-notes assembler is a script no entry imports.
+inlang-release-notes-test:
+	./medaka test scripts/release_notes_test.mdk
 # inlang-steps: end
 
 ## gates   — the FULL differential gate suite (all 82 test/diff_compiler_*.sh, in

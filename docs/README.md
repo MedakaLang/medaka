@@ -38,7 +38,7 @@ What parses, what it means, formal semantics. Read here first for "does X exist 
 | [`MANIFEST.md`](spec/MANIFEST.md) | medaka.toml: the manifest schema | CURRENT |
 | [`SHADOW-SEMANTICS.md`](spec/SHADOW-SEMANTICS.md) | Name Resolution Semantics (the lexical ladder) | specification, ruled by Val 2026-11-04 |
 | [`STYLE.md`](spec/STYLE.md) | Medaka style guide | — |
-| [`SYNTAX.md`](spec/SYNTAX.md) | SYNTAX.md — Medaka construct cheat-sheet | — |
+| [`SYNTAX.md`](spec/SYNTAX.md) | Syntax | — |
 | [`WASM-SEMANTICS.md`](spec/WASM-SEMANTICS.md) | WasmGC Backend Semantics: the physical-encoding + host-boundary supplement | specification |
 | [`language-design.md`](spec/language-design.md) | Medaka Language Design Document | PARTIAL |
 
@@ -61,7 +61,13 @@ Tutorial-style onboarding, not a spec. Not yet cross-linked into this index's st
 | [`10-tooling-and-workflow.md`](guide/10-tooling-and-workflow.md) | Tooling & Workflow | — |
 | [`11-writing-scripts.md`](guide/11-writing-scripts.md) | Writing a script in Medaka | — |
 | [`OUTLINE.md`](guide/OUTLINE.md) | Medaka Guide — Outline | — |
+| [`from-python.md`](guide/from-python.md) | Coming from Python | — |
+| [`from-rust.md`](guide/from-rust.md) | Coming from Rust | — |
+| [`from-typescript.md`](guide/from-typescript.md) | Coming from TypeScript | — |
 | [`haskell-ocaml-delta.md`](guide/haskell-ocaml-delta.md) | For Haskell and OCaml Readers | — |
+| [`install.md`](guide/install.md) | Installing Medaka | — |
+| [`one-page.md`](guide/one-page.md) | Medaka in one page | — |
+| [`recipes.md`](guide/recipes.md) | Recipes | — |
 
 ### advanced — one topic at a time, in depth
 
@@ -192,6 +198,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`FP-STDLIB-DESIGN.md`](stdlib/FP-STDLIB-DESIGN.md) | FP Standard Library — Typeclasses, Combinators & Error Handling | IMPLEMENTED |
 | [`P1-STDLIB-DESIGN.md`](stdlib/P1-STDLIB-DESIGN.md) | P1 Standard Library — Design & Prioritization | PARTIAL |
 | [`STDLIB.md`](stdlib/STDLIB.md) | Medaka Standard Library — Design Notes & Roadmap | — |
+| [`all-names.md`](stdlib/all-names.md) | Names by Module | — |
 | [`args.md`](stdlib/args.md) | args | — |
 | [`array.md`](stdlib/array.md) | array | — |
 | [`async.cancel_token.md`](stdlib/async.cancel_token.md) | async.cancel_token | — |

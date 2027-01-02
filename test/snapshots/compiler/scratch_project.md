@@ -1,5 +1,5 @@
 # META
-source_lines=174
+source_lines=179
 stages=DESUGAR,MARK
 # SOURCE
 -- The scratch project a native test probe is compiled in: its manifest, the target's own
@@ -14,7 +14,7 @@ import support.util.{joinNl}
 import driver.search_roots.{findProjectRootOrSelf}
 import driver.project_manifest.{readDeps}
 import driver.package_graph.{PackageGraph, entryDirOf}
-import driver.link_libraries.{ForeignLib(..)}
+import driver.link_libraries.{ForeignLib(..), shownNote}
 import support.manifest.{keyValueLine}
 import support.path.{joinPath, canonicalOrSelf}
 
@@ -89,11 +89,16 @@ writeProbeShim probe =
         joinPath dir "medaka.toml",
         "[package]\nname = \"\{probe.spRuntimeDep}\"\n",
       ),
-      (joinPath dir "rt.mdk", "export import runtime.*\n"),
+      (joinPath dir "rt.mdk", rtShim),
       (joinPath dir "sys.mdk", "export import env.*\n"),
     ]
       Some e => Err e
       None => Ok (canonicalOrSelf dir)
+
+-- `flushStdout` is written out, as `runtime` does not export it.
+rtShim : String
+rtShim =
+  "export import runtime.*\n\nexport\nflushOut : Unit -> <Stdout> Unit\nflushOut _ = flushStdout ()\n"
 
 -- The libraries a probe's scratch manifest carries as root lines.  A probe that
 -- is linked ([spLinks]) reads the target's plan and prints its notes; any other
@@ -124,7 +129,7 @@ noteOne note =
     ()
   else
     printedNotes := note :: !printedNotes
-    ePutStrLn note
+    ePutStrLn (shownNote note)
 
 -- Why a native probe has no scratch manifest: the target project's packages
 -- are invalid (the fault as `check` words it) or its libraries cannot be
@@ -187,13 +192,15 @@ scratchLibRoot lib =
 (DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "entryDirOf" false))))
-(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
+(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "shownNote" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
 (DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "==" (EVar "name") (EFieldAccess (EVar "probe") "spRuntimeDep")))) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EMatch (EApp (EVar "writeProbeShim") (EVar "probe")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EVar "why")))) (arm (PCon "Ok" (PVar "shimDir")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "shimDir"))))) (EVar "libs")))))))))))))
 (DTypeSig false "writeProbeShim" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "makeDirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import env.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
+(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "makeDirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (EVar "rtShim")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import env.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
+(DTypeSig false "rtShim" (TyCon "String"))
+(DFunDef false "rtShim" () (ELit (LString "export import runtime.*\n\nexport\nflushOut : Unit -> <Stdout> Unit\nflushOut _ = flushStdout ()\n")))
 (DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
@@ -201,7 +208,7 @@ scratchLibRoot lib =
 (DTypeSig false "noteOnce" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "noteOnce" ((PVar "notes")) (EApp (EApp (EVar "each") (EVar "noteOne")) (EVar "notes")))
 (DTypeSig false "noteOne" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "noteOne" ((PVar "note")) (EIf (EApp (EApp (EVar "elem") (EVar "note")) (EUnOp "!" (EVar "printedNotes"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "printedNotes")) (EBinOp "::" (EVar "note") (EUnOp "!" (EVar "printedNotes"))))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "note"))))))
+(DFunDef false "noteOne" ((PVar "note")) (EIf (EApp (EApp (EVar "elem") (EVar "note")) (EUnOp "!" (EVar "printedNotes"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "printedNotes")) (EBinOp "::" (EVar "note") (EUnOp "!" (EVar "printedNotes"))))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "shownNote") (EVar "note")))))))
 (DData Public "ScratchManifestError" () ((variant "TargetPackages" (ConPos (TyCon "String"))) (variant "ScratchFailure" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -226,13 +233,15 @@ scratchLibRoot lib =
 (DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "entryDirOf" false))))
-(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
+(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "shownNote" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
 (DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "==" (EVar "name") (EFieldAccess (EVar "probe") "spRuntimeDep")))) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EMatch (EApp (EVar "writeProbeShim") (EVar "probe")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EVar "why")))) (arm (PCon "Ok" (PVar "shimDir")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "shimDir"))))) (EVar "libs")))))))))))))
 (DTypeSig false "writeProbeShim" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "makeDirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import env.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
+(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "makeDirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (EVar "rtShim")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import env.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
+(DTypeSig false "rtShim" (TyCon "String"))
+(DFunDef false "rtShim" () (ELit (LString "export import runtime.*\n\nexport\nflushOut : Unit -> <Stdout> Unit\nflushOut _ = flushStdout ()\n")))
 (DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
@@ -240,7 +249,7 @@ scratchLibRoot lib =
 (DTypeSig false "noteOnce" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "noteOnce" ((PVar "notes")) (EApp (EApp (EDictApp "each") (EVar "noteOne")) (EVar "notes")))
 (DTypeSig false "noteOne" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "noteOne" ((PVar "note")) (EIf (EApp (EApp (EDictApp "elem") (EVar "note")) (EUnOp "!" (EVar "printedNotes"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "printedNotes")) (EBinOp "::" (EVar "note") (EUnOp "!" (EVar "printedNotes"))))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "note"))))))
+(DFunDef false "noteOne" ((PVar "note")) (EIf (EApp (EApp (EDictApp "elem") (EVar "note")) (EUnOp "!" (EVar "printedNotes"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "printedNotes")) (EBinOp "::" (EVar "note") (EUnOp "!" (EVar "printedNotes"))))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "shownNote") (EVar "note")))))))
 (DData Public "ScratchManifestError" () ((variant "TargetPackages" (ConPos (TyCon "String"))) (variant "ScratchFailure" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))

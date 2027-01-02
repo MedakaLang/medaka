@@ -1,5 +1,5 @@
 # META
-source_lines=40
+source_lines=48
 stages=DESUGAR,MARK
 # SOURCE
 {- | Owner-only file permissions and private file writes. -}
@@ -35,7 +35,15 @@ isPrivateMode mode = bitAnd mode 63 == 0
    `ownerOnlyMode`.
 
    The contents never exist at a wider mode: an existing file at a wider one
-   is narrowed before they are written. Use it for a secret. -}
+   is narrowed before they are written. Use it for a secret.
+
+   ```medaka
+   import file_mode.{writeFilePrivate}
+   import io_error.{IoError}
+
+   saveToken : String -> <FileWrite "token.txt"> Result IoError Unit
+   saveToken token = writeFilePrivate "token.txt" token
+   ``` -}
 export
 writeFilePrivate : (path : String) ->
   String ->

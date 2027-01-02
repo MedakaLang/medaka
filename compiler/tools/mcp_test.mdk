@@ -1,15 +1,16 @@
 -- Sibling test module for `compiler/tools/mcp.mdk` ([P-TEST-SIBLING]): what medaka_check
 -- answers for several files at once.
 
-import fs.{createSymlink, removeFile, withTempDir}
+import driver.interface_files.{PreludeInputs(..)}
+import fs.{makeDirAll, createSymlink, removeFile, withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
-import list.{reverse, sort}
+import list.{last, reverse, sort}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
   expectNotEqual, expectOk, expectSatisfies, expectTextContainsAll, fail,
   expectTrue, expectFalse
 }
-import string.{contains, endsWith, unlines}
+import string.{contains, endsWith, startsWith, unlines}
 import support.path.{baseOf}
 import support.util.{joinWith}
 import tools.agent_symbols.{Session, newSession}
@@ -17,11 +18,14 @@ import tools.change_check_test.{toolchain}
 import tools.mcp_programs.{ProgramChecks(..), checkedPrograms, startsProgram}
 import tools.mcp_check.{runCheckTool}
 import tools.mcp_changed.{
-  Change(..), Changed(..), changeOf, changedFiles, changedSince,
-  checkWithDependents, importersAmong, manifestsByPlace, reachedLines, sourcesIn
+  Budget(..), Change(..), Changed(..), budgetOf, changeOf, changedFiles,
+  changedSince, checkWithDependents, elsewhereLines, importersAmong,
+  manifestsByPlace, nothingChanged, reachedLines, sourcesIn, unlookedLines
 }
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
+import tools.refindex_order.{enumerateWithin}
+import tools.repo_listing.{Base(..)}
 
 -- `util` is the one beside the entry, and `shared` uses it in a way that is wrong for
 -- each, with another message.
@@ -210,6 +214,14 @@ ran args = match runCommand "git" args
   Ok (0, _, _) => True
   _ => False
 
+-- What differs from the last commit under [dir], with no word of that commit, whose
+-- hash is another in each run.
+sinceHead : String -> <IO> Result String Change
+sinceHead dir =
+  map
+    (c => { c | chBase = None })
+    (changedSince (toolchain ()).pnStdlibDir dir None)
+
 change : List String -> List String -> List String -> Change
 change files manifests gone = { changeOf files manifests | chGone = gone }
 
@@ -245,13 +257,13 @@ test "a file that is gone is a change to the files that import it" =
         -- A rename git knows of, and a file removed with its directory.
         let renamed = ran ["-C", dir, "mv", "util.mdk", "tools.mdk"]
         let removed = ran ["-C", dir, "rm", "-q", "deep/part.mdk"]
-        let seen = changedSince dir "HEAD"
+        let seen = sinceHead dir
         let found =
           checkWithDependents
             (newSession ())
             (toolchain ())
             50
-            None
+            (budgetOf None)
             dir
             (resultOrElse (_ => change [] [] []) seen)
         [
@@ -297,9 +309,9 @@ checkOf dir =
     (newSession ())
     (toolchain ())
     50
-    None
+    (budgetOf None)
     dir
-    (resultOrElse (_ => change [] [] []) (changedSince dir "HEAD"))
+    (resultOrElse (_ => change [] [] []) (sinceHead dir))
 
 usesShout : String -> String
 usesShout from = "import \{from}.{shout}\n\nmain = println (shout \"x\")\n"
@@ -325,9 +337,9 @@ test "a repository of its own that differs is a change to every file under it" =
       if all isOk (map (writeIn dir) files)
         && all ran (gitSteps "\{dir}/dep")
         && all ran (gitSteps dir) then
-        let before = changedSince dir "HEAD"
+        let before = sinceHead dir
         let edited = writeIn dir ("dep/util.mdk", shoutOf "Int")
-        let seen = changedSince dir "HEAD"
+        let seen = sinceHead dir
         let found = checkOf dir
         [
           ("setup", expectOk edited),
@@ -386,7 +398,7 @@ test "a new manifest is a change to the project its files left" =
         "sub/medaka.toml",
         "[package]\nname = \"sub\"\nversion = \"0.1.0\"\n",
       )
-      let seen = changedSince dir "HEAD"
+      let seen = sinceHead dir
       let found = checkOf dir
       [
         ("setup", expectOk added),
@@ -427,7 +439,7 @@ test "a change reached through a link is a change to the link" =
     if all isOk (map (writeIn dir) files)
       && isOk (createSymlink "../shared/util.mdk" "\{dir}/app/util.mdk")
       && all ran (gitSteps dir) then
-      let before = changedSince "\{dir}/app" "HEAD"
+      let before = sinceHead "\{dir}/app"
       let edited = writeIn dir ("shared/util.mdk", shoutOf "Int")
       let found = checkOf "\{dir}/app"
       [
@@ -440,8 +452,9 @@ test "a change reached through a link is a change to the link" =
               chLinks = ["\{dir}/app/util.mdk"],
               chNames = ["util"],
               chImporters = ["\{dir}/app/main.mdk"],
+              chElsewhere = ["\{dir}/shared/util.mdk"],
             }))
-            (changedSince "\{dir}/app" "HEAD"),
+            (sinceHead "\{dir}/app"),
         ),
         (
           "and from above, beside the file itself",
@@ -452,7 +465,7 @@ test "a change reached through a link is a change to the link" =
                 chNames = ["util"],
                 chImporters = ["\{dir}/app/main.mdk"],
               }))
-            (changedSince dir "HEAD"),
+            (sinceHead dir),
         ),
         (
           "the file that imports the link is refused",
@@ -630,7 +643,7 @@ test "a link that leads out of the repository is named and not entered" =
           chOutside = ["\{dir}/r"],
           chNames = ["r"],
         }))
-        (changedSince dir "HEAD")
+        (sinceHead dir)
     else
       fail "cannot make the repository")
   resultOrElse (_ => fail "cannot make the directory") result
@@ -747,10 +760,11 @@ test "a repository of its own is listed by git, which follows no link in it" =
       && isOk (createSymlink "/" "\{dir}/nested/r") then
       expectEqual
         (Ok ({ change ["\{dir}/nested/in.mdk"] [] [] |
+          chOutside = ["\{dir}/nested/r"],
           chRepos = ["\{dir}/nested"],
           chNames = ["nested"],
         }))
-        (changedSince dir "HEAD")
+        (sinceHead dir)
     else
       fail "cannot make the repository")
   resultOrElse (_ => fail "cannot make the directory") result
@@ -796,7 +810,12 @@ test "an importer is found however its import is written, and whatever git says 
           "\{dir}/plain.mdk",
           "\{dir}/spaced.mdk",
         ])
-        (map (importersAmong ["util"]) (sourcesIn dir))
+        (map
+          (importersAmong (toolchain ()).pnStdlibDir [
+            "\{dir}/util.mdk",
+            "\{dir}/a/util.mdk",
+          ])
+          (sourcesIn dir))
     else
       fail "cannot make the repository")
   resultOrElse (_ => fail "cannot make the directory") result
@@ -823,7 +842,7 @@ test "a change to a manifest alone is a change to every file of its project" =
       ),
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
-      let before = changedSince dir "HEAD"
+      let before = sinceHead dir
       let rewritten = writeIn dir (
         "medaka.toml",
         "[package]\nname = \"job\"\nversion = \"0.1.0\"\n\n[target]\nprofile = \"wasmgc/node\"\n",
@@ -834,7 +853,7 @@ test "a change to a manifest alone is a change to every file of its project" =
           (newSession ())
           (toolchain ())
           50
-          None
+          (budgetOf None)
           dir
           (change [] [manifest] [])
       [
@@ -842,7 +861,7 @@ test "a change to a manifest alone is a change to every file of its project" =
         ("setup", expectTrue (isOk rewritten)),
         (
           "the manifest is what changed",
-          expectEqual (Ok (change [] [manifest] [])) (changedSince dir "HEAD"),
+          expectEqual (Ok (change [] [manifest] [])) (sinceHead dir),
         ),
         (
           "the project's files are checked under the new target",
@@ -882,7 +901,13 @@ editedRepository files edits probe =
 -- What the check of [change] finds from [dir], with its dependents.
 dependentsOf : String -> Change -> <IO> Changed
 dependentsOf dir change =
-  checkWithDependents (newSession ()) (toolchain ()) 50 None dir change
+  checkWithDependents
+    (newSession ())
+    (toolchain ())
+    50
+    (budgetOf None)
+    dir
+    change
 
 startsTrue : String
 startsTrue =
@@ -928,7 +953,7 @@ test "a change in a project is checked in the projects under the directory that 
       [
         (
           "the file is what changed",
-          expectEqual (Ok edited) (changedSince dir "HEAD"),
+          expectEqual (Ok edited) (sinceHead dir),
         ),
         (
           "the project that reads the package is checked, and no other",
@@ -970,15 +995,13 @@ test "a manifest git ignores is taken as changed, under the directory and above 
       [
         (
           "the manifest is judged as if it differed",
-          expectEqual (Ok taken) (changedSince dir "HEAD"),
+          expectEqual (Ok taken) (sinceHead dir),
         ),
         (
           "from a directory it governs as well",
           expectEqual
             (Ok [why])
-            (map
-              (change => map snd change.chReached)
-              (changedSince "\{dir}/sub" "HEAD")),
+            (map (change => map snd change.chReached) (sinceHead "\{dir}/sub")),
         ),
         (
           "and the project's files are checked under it",
@@ -1075,7 +1098,7 @@ test "a manifest git ignores is a changed one to the manifests that depend on it
       ("app/main.mdk", "main = println 1\n"),
     ]
     [("lib/medaka.toml", "[package]\nname = \"other\"\n")]
-    (dir => match changedSince dir "HEAD"
+    (dir => match sinceHead dir
       Err why => [("the change is read", fail why)]
       Ok taken =>
         let found = dependentsOf dir taken
@@ -1285,10 +1308,8 @@ test "a changed file in a dot directory leads to the dot-directory files that im
       let found = dependentsOf dir (change ["\{dir}/.s/helper.mdk"] [] [])
       [
         (
-          "the walk holds neither, so the importer is found by the name, as is one that imports another file of that name",
-          expectEqual
-            ["\{dir}/.s/t.mdk", "\{dir}/bare/.s/t.mdk"]
-            found.cdReaders,
+          "the walk holds neither, so the importer is found by what it reads, and one that imports another file of that name reads none of it",
+          expectEqual ["\{dir}/.s/t.mdk"] found.cdReaders,
         ),
         (
           "and the changed file is checked alone as before",
@@ -1329,25 +1350,23 @@ test "a path that is gone names the dot-directory files that import through it, 
     []
     (dir =>
       let removed = ran ["-C", dir, "rm", "-q", "proj/vendor/x.mdk"]
-      let seen = resultOrElse (_ => change [] [] []) (changedSince dir "HEAD")
+      let seen = resultOrElse (_ => change [] [] []) (sinceHead dir)
       let found = dependentsOf dir seen
       [
         ("setup", expectTrue removed),
         (
-          "each that writes the name is an importer",
-          expectEqual
-            ["\{dir}/bare/.s/t.mdk", "\{dir}/proj/.s/t.mdk"]
-            seen.chImporters,
+          "the one whose import could have read the path is an importer, and one that imports another module of that name is not",
+          expectEqual ["\{dir}/proj/.s/t.mdk"] seen.chImporters,
         ),
         (
-          "they are checked alone",
-          expectEqual
-            ["\{dir}/bare/.s/t.mdk", "\{dir}/proj/.s/t.mdk"]
-            found.cdAlone,
+          "no changed file is checked alone",
+          expectEqual [] found.cdAlone,
         ),
         (
-          "the file that imports one is found by its name",
-          expectEqual ["\{dir}/proj/.s/via.mdk"] found.cdReaders,
+          "the importer and the file that reads it are checks a bound of time may leave out",
+          expectEqual
+            ["\{dir}/proj/.s/t.mdk", "\{dir}/proj/.s/via.mdk"]
+            found.cdReaders,
         ),
         (
           "and those under a manifest are files their project did not read",
@@ -1383,7 +1402,7 @@ test "two links to one file in two dot directories are two programs that read a 
     linkedPrograms
     linkedTwice
     (dir => isOk (writeIn dir (".b/helper.mdk", shoutOf "Int")))
-    (readersAre [".a/t.mdk", ".b/t.mdk"])
+    (readersAre [".b/t.mdk"])
 
 test "two links to one file in two dot directories are two importers of a path that is gone" =
   afterEdit
@@ -1391,7 +1410,7 @@ test "two links to one file in two dot directories are two importers of a path t
     linkedTwice
     (dir => unlinked dir ".b/helper.mdk")
     (dir found =>
-      expectEqual ["\{dir}/.a/t.mdk", "\{dir}/.b/t.mdk"] (sort found.cdAlone))
+      expectEqual ["\{dir}/.a/t.mdk", "\{dir}/.b/t.mdk"] found.cdReaders)
 
 test "a link the walk met and the changed file it leads to are one checked file" =
   afterEdit
@@ -1462,7 +1481,7 @@ test "the manifest above the working directory counts where it governs it" =
       ("sub/inner.mdk", "main = println 1\n"),
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
-      let before = changedSince "\{dir}/sub" "HEAD"
+      let before = sinceHead "\{dir}/sub"
       let rewritten =
         writeIn dir ("medaka.toml", "\{package "job"}\n[dependencies]\n")
       [
@@ -1472,11 +1491,13 @@ test "the manifest above the working directory counts where it governs it" =
           "from a directory it governs",
           expectEqual
             (Ok (change [] ["\{dir}/medaka.toml"] []))
-            (changedSince "\{dir}/sub" "HEAD"),
+            (sinceHead "\{dir}/sub"),
         ),
         (
-          "and not from a project of its own below it",
-          expectEqual (Ok (change [] [] [])) (changedSince "\{dir}/kept" "HEAD"),
+          "and not from a project of its own below it, where it is said to lie outside",
+          expectEqual
+            (Ok ({ change [] [] [] | chElsewhere = ["\{dir}/medaka.toml"] }))
+            (sinceHead "\{dir}/kept"),
         ),
       ]
     else
@@ -1508,7 +1529,7 @@ test "a manifest that is gone leaves its files programs of their own, and they a
             (newSession ())
             (toolchain ())
             50
-            None
+            (budgetOf None)
             dir
             (change ["\{dir}/./main.mdk"] [manifest] [])
         [
@@ -1518,9 +1539,8 @@ test "a manifest that is gone leaves its files programs of their own, and they a
             expectEqual
               (Ok ({ change [] [manifest] [] |
                 chFreed = ["\{dir}/kept/other.mdk", "\{dir}/main.mdk"],
-                chNames = [baseOf dir],
               }))
-              (changedSince dir "HEAD"),
+              (sinceHead dir),
           ),
           (
             "its file is checked alone and named once, and the project below it is left",
@@ -1554,15 +1574,15 @@ test "the files that changed are those that differ from the commit, and the untr
           "changed",
           expectEqual
             (Ok ["\{dir}/edited.mdk", "\{dir}/new.mdk"])
-            (changedFiles dir "HEAD"),
+            (map snd (changedFiles dir None)),
         ),
         (
           "an option is not a commit",
-          expectTrue (isErr (changedFiles dir "--output=x")),
+          expectTrue (isErr (changedFiles dir (Some "--output=x"))),
         ),
         (
           "an unknown commit is said",
-          expectTrue (isErr (changedFiles dir "no-such-commit")),
+          expectTrue (isErr (changedFiles dir (Some "no-such-commit"))),
         ),
       ]
     else
@@ -2036,7 +2056,7 @@ changedUnder sub files prepare edit expected =
     if all isOk (map (writeIn dir) files)
       && prepare dir
       && all ran (gitSteps dir)
-      && edit dir then match changedSince "\{dir}/\{sub}" "HEAD"
+      && edit dir then match sinceHead "\{dir}/\{sub}"
       Ok found => expected dir found
       Err why => fail why
     else
@@ -2075,7 +2095,7 @@ test "a program that is a link into a directory with a dot is an importer, and s
     (dir => unlinked dir "util.mdk")
     (dir found =>
       expectEqual
-        ["\{dir}/./main.mdk", "\{dir}/./.impl/main.mdk"]
+        ["\{dir}/./.impl/main.mdk", "\{dir}/./main.mdk"]
         found.chImporters)
 
 -- A file a program reads from the program's own directory does not load from
@@ -2619,13 +2639,13 @@ test "a file that is gone is a change to the files of the project above that imp
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
       let removed = ran ["-C", dir, "rm", "-q", "sub/util.mdk"]
-      let seen = changedSince "\{dir}/sub" "HEAD"
+      let seen = sinceHead "\{dir}/sub"
       let found =
         checkWithDependents
           (newSession ())
           (toolchain ())
           50
-          None
+          (budgetOf None)
           "\{dir}/sub"
           (resultOrElse (_ => change [] [] []) seen)
       [
@@ -2678,28 +2698,32 @@ test "with the manifest above gone, the files under the directory are programs o
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
       let manifest = "\{dir}/medaka.toml"
       let removed = ran ["-C", dir, "rm", "-q", "medaka.toml"]
-      let seen = changedSince "\{dir}/sub" "HEAD"
+      let seen = sinceHead "\{dir}/sub"
       let found =
         checkWithDependents
           (newSession ())
           (toolchain ())
           50
-          None
+          (budgetOf None)
           "\{dir}/sub"
           (resultOrElse (_ => change [] [] []) seen)
       [
         ("setup", expectTrue removed),
         (
-          "the files it held under the directory are freed",
+          "the files it held are freed, beside the directory as well",
           expectEqual
             (Ok ({ change [] [manifest] [] |
-              chFreed = ["\{dir}/sub/kept/other.mdk", "\{dir}/sub/main.mdk"],
+              chFreed = [
+                "\{dir}/sub/kept/other.mdk",
+                "\{dir}/sub/main.mdk",
+                "\{dir}/util.mdk",
+              ],
             }))
             seen,
         ),
         (
-          "the one with no manifest of its own is checked alone",
-          expectEqual ["\{dir}/sub/main.mdk"] found.cdAlone,
+          "those with no manifest of their own are checked alone",
+          expectEqual ["\{dir}/sub/main.mdk", "\{dir}/util.mdk"] found.cdAlone,
         ),
       ]
     else
@@ -2738,7 +2762,7 @@ test "a module that is gone from a package is a change to the project that reads
           "the program that imports the module through the package is refused",
           expectTextContainsAll
             [
-              "No file in the project at \{dir}/lib writes an import that names `util`.",
+              "No file in the project at \{dir}/lib writes an import that could have read `util`.",
               "Checked the 1 file that imports a package the change reaches (`lib`)",
               "main.mdk",
               "has no module `sub.util`",
@@ -2895,3 +2919,851 @@ test "the manifests taken as changed are named by reason, twenty of them at most
       "Taken as a changed manifest, since \{why}: a/medaka.toml, b/medaka.toml.",
     ]
     (reachedLines (("b/medaka.toml", why) :: many ++ [("a/medaka.toml", why)]))
+
+-- ── which repositories are asked ────────────────────────────────────────────
+
+depending : String -> String -> String
+depending name on =
+  "\{package name}\n[dependencies]\n\{baseOf on} = \"\{on}\"\n"
+
+-- The files of a project at [at] that depends on the package beside it.
+dependentAt : String -> List (String, String)
+dependentAt at = [
+  ("\{at}/medaka.toml", depending "app" "../lib"),
+  ("\{at}/main.mdk", usesShout "lib.util"),
+]
+
+libraryFiles : List (String, String)
+libraryFiles = [
+  ("lib/medaka.toml", package "lib"),
+  ("lib/util.mdk", shoutOf "String"),
+]
+
+committedAt : String -> String -> <IO> Bool
+committedAt at dir = all ran (gitSteps "\{dir}/\{at}")
+
+test "a project that is a submodule and depends on a changed one is checked" =
+  afterEdit
+    (libraryFiles ++ dependentAt "app")
+    (committedAt "app")
+    (dir => isOk (writeIn dir ("lib/util.mdk", shoutOf "Int")))
+    (refusedIn "app/main.mdk")
+
+test "a project in a repository inside a submodule is checked as one in the submodule is" =
+  afterEdit
+    [
+      ("lib/medaka.toml", package "lib"),
+      ("lib/util.mdk", shoutOf "String"),
+      ("sub/readme", "a submodule\n"),
+      ("sub/app/medaka.toml", depending "app" "../../lib"),
+      ("sub/app/main.mdk", usesShout "lib.util"),
+    ]
+    (dir => committedAt "sub/app" dir && committedAt "sub" dir)
+    (dir => isOk (writeIn dir ("lib/util.mdk", shoutOf "Int")))
+    (refusedIn "sub/app/main.mdk")
+
+test "a manifest git ignores in a submodule is taken as changed" =
+  afterEdit
+    [
+      ("main.mdk", "main = println 1\n"),
+      ("sub/.gitignore", "medaka.toml\n"),
+      ("sub/t.mdk", startsTrue),
+    ]
+    (committedAt "sub")
+    (dir => isOk (writeIn dir ("sub/medaka.toml", nodeManifest)))
+    (refusedIn "sub/t.mdk")
+
+test "a manifest git ignores in a nested repository is taken as changed" =
+  afterEdit
+    [("main.mdk", "main = println 1\n")]
+    nothing
+    (dir =>
+      all
+          isOk
+          (map (writeIn dir) [
+            ("nested/.gitignore", "medaka.toml\n"),
+            ("nested/medaka.toml", nodeManifest),
+            ("nested/t.mdk", startsTrue),
+          ])
+        && committedAt "nested" dir)
+    (refusedIn "nested/t.mdk")
+
+test "a program in a dot directory that is a submodule is a changed file of a project whose manifest changed" =
+  afterEdit
+    [
+      ("medaka.toml", package "job"),
+      ("main.mdk", "main = println 1\n"),
+      (".n/t.mdk", startsTrue),
+    ]
+    (committedAt ".n")
+    (dir => isOk (writeIn dir ("medaka.toml", nodeManifest)))
+    (dir found => expectEqual ["\{dir}/.n/t.mdk"] found.cdAlone)
+
+test "a file of a submodule that imports a module that is gone is checked" =
+  afterEdit
+    [
+      ("medaka.toml", package "job"),
+      ("util.mdk", shoutOf "String"),
+      ("sub/main.mdk", usesShout "util"),
+    ]
+    (committedAt "sub")
+    (dir => unlinked dir "util.mdk")
+    (refusedIn "sub/main.mdk")
+
+-- ── what git does not see, or the commit does not say ───────────────────────
+
+-- A file in a directory git ignores has no earlier state, so a link to it is
+-- taken as changed on every call, and a link no import goes through is nothing
+-- to check.
+test "a link into a directory git ignores is a change to what reads it" =
+  let ignoring = [
+    (".gitignore", "gen/\n"),
+    ("gen/m.mdk", shoutOf "Int"),
+    ("other.mdk", "main = println 1\n"),
+  ]
+  expectEach [
+    (
+      "a link to a file",
+      afterEdit
+        (("u.mdk", usesShout "m") :: ignoring)
+        (dir => isOk (createSymlink "gen/m.mdk" "\{dir}/m.mdk"))
+        nothing
+        (dir found => expectAll [
+          expectEqual ["\{dir}/m.mdk", "\{dir}/u.mdk"] found.cdAlone,
+          expectTextContainsAll
+            [
+              "m.mdk is a link to what git ignores, so whether that differs is not known, and it is taken as changed.",
+            ]
+            (unlines found.cdLines),
+        ]),
+    ),
+    (
+      "a link to the directory",
+      afterEdit
+        (("u.mdk", usesShout "l.m") :: ignoring)
+        (dir => isOk (createSymlink "gen" "\{dir}/l"))
+        nothing
+        (dir found => expectEqual ["\{dir}/u.mdk"] found.cdAlone),
+    ),
+    (
+      "a link no import goes through",
+      changedUnder
+        "."
+        ignoring
+        (dir => isOk (createSymlink "gen" "\{dir}/l"))
+        nothing
+        (_ found => expectTrue (nothingChanged found)),
+    ),
+  ]
+
+-- The path of the dependency is found by way of a directory it does not end
+-- in or under.
+test "a dependency found by way of a path that is gone or stands for another is a change" =
+  let goes way files prepare edit = changedUnder
+    "."
+    (files
+      ++ [
+        ("app/medaka.toml", depending "app" "../\{way}/../dep"),
+        ("app/main.mdk", "main = println 1\n"),
+        ("dep/medaka.toml", package "dep"),
+      ])
+    prepare
+    edit
+    (_ found =>
+      expectSatisfies
+        "takes the manifest of the app as changed"
+        (any (endsWith "app/medaka.toml"))
+        found.chManifests)
+  let far = [
+    ("far/dep/medaka.toml", package "dep"),
+    ("far/in/keep", ""),
+    ("other/in/keep", ""),
+  ]
+  let linked dir = isOk (createSymlink "far/in" "\{dir}/x")
+  expectEach [
+    (
+      "a link removed",
+      goes "x" far linked (dir => isOk (removeFile "\{dir}/x")),
+    ),
+    (
+      "a link to another directory",
+      goes "x" far linked (dir =>
+        isOk (removeFile "\{dir}/x")
+          && isOk (createSymlink "other/in" "\{dir}/x")),
+    ),
+    (
+      "a directory removed, which held no module",
+      goes
+        "mid"
+        [("mid/readme.txt", "x\n")]
+        nothing
+        (dir => runCommand "rm" ["-r", "\{dir}/mid"] == Ok (0, "", "")),
+    ),
+  ]
+
+test "a link the commit holds at a dependency's name is a new entry when what it stands for is" =
+  let held edit =
+    afterEdit
+      [
+        ("medaka.toml", "\{package "app"}\n[dependencies]\nutil = \"u\"\n"),
+        ("main.mdk", "main = println 1\n"),
+        ("u/medaka.toml", package "util"),
+        ("there/keep", ""),
+      ]
+      (dir => isOk (createSymlink "later" "\{dir}/util"))
+      edit
+  expectEach [
+    (
+      "the directory came since",
+      held
+        (dir => isOk (makeDirAll "\{dir}/later"))
+        (_ found => expectAll [
+          expectEqual 1 found.cdErrors,
+          expectTextContainsAll
+            ["dependency `util` has the name of the directory"]
+            (unlines found.cdLines),
+        ]),
+    ),
+    (
+      "nothing came",
+      held nothing (_ found => expectEqual 0 found.cdErrors),
+    ),
+  ]
+
+test "a path that changed outside the directory is named" =
+  let files = [
+    ("docs/a.md", "a\n"),
+    ("lib/util.mdk", shoutOf "String"),
+    ("notes.txt", "n\n"),
+  ]
+  let edit dir =
+    all
+      isOk
+      (map (writeIn dir) [
+        ("lib/util.mdk", shoutOf "Int"),
+        ("notes.txt", "m\n"),
+      ])
+  expectEach [
+    (
+      "from a directory that holds no edit",
+      changedUnder "docs" files nothing edit (dir found => expectAll [
+        expectTrue (nothingChanged found),
+        expectEqual ["\{dir}/lib/util.mdk"] found.chElsewhere,
+        expectTextContainsAll
+          [
+            "INCOMPLETE: these paths outside the working directory changed as well",
+            "lib/util.mdk",
+          ]
+          (unlines (elsewhereLines found.chElsewhere)),
+      ]),
+    ),
+    (
+      "from the top",
+      changedUnder "." files nothing edit (_ found =>
+        expectEqual [] found.chElsewhere),
+    ),
+  ]
+
+-- ── what an import reads ────────────────────────────────────────────────────
+
+test "a file that imports another module of the name of one that is gone is not checked" =
+  afterEdit
+    [
+      ("big/medaka.toml", package "big"),
+      ("big/support/util.mdk", shoutOf "String"),
+      ("big/main.mdk", usesShout "support.util"),
+      ("a/util.mdk", shoutOf "String"),
+      ("a/main.mdk", usesShout "util"),
+      ("b/main.mdk", usesShout "util"),
+    ]
+    nothing
+    (dir => unlinked dir "a/util.mdk")
+    (dir found => expectAll [
+      expectEqual ["\{dir}/a/main.mdk"] found.cdAlone,
+      expectEqual 0 found.cdErrors,
+    ])
+
+test "a program in a dot directory that imports the library's module of a changed file's name is not checked" =
+  afterEdit
+    [
+      ("medaka.toml", package "job"),
+      ("src/map.mdk", shoutOf "String"),
+      (".s/t.mdk", """
+        import map.{empty}
+
+        main = println (1 + "a")
+        """),
+      (".s/own.mdk", usesShout "src.map"),
+    ]
+    nothing
+    (dir => isOk (writeIn dir ("src/map.mdk", shoutOf "Int")))
+    (readersAre [".s/own.mdk"])
+
+test "a program in a dot directory reads a changed file through a link in the project" =
+  afterEdit
+    [
+      ("medaka.toml", package "job"),
+      ("src/util.mdk", shoutOf "String"),
+      (".s/t.mdk", usesShout "near.util"),
+    ]
+    (dir => isOk (createSymlink "src" "\{dir}/near"))
+    (dir => isOk (writeIn dir ("src/util.mdk", shoutOf "Int")))
+    (readersAre [".s/t.mdk"])
+
+-- ── what an answer says it left out ─────────────────────────────────────────
+
+test "a file checked alone is not said to be untyped by a project that does not read it" =
+  afterEdit
+    [
+      ("lib/medaka.toml", package "lib"),
+      ("lib/m.mdk", shoutOf "String"),
+      ("app/medaka.toml", depending "app" "../lib"),
+      ("app/u.mdk", usesShout "viam"),
+    ]
+    (dir => isOk (createSymlink "../lib/m.mdk" "\{dir}/app/viam.mdk"))
+    (dir => isOk (writeIn dir ("lib/m.mdk", shoutOf "Int")))
+    (dir found =>
+      expectSatisfies
+        "names the importer alone"
+        (any (endsWith "does not resolve: \{dir}/app/u.mdk"))
+        found.cdLines)
+
+test "what several projects left out is listed with the project it is about" =
+  afterEdit
+    (("lib/broken.mdk", "f = (\n") :: libraryFiles ++ dependentAt "app")
+    nothing
+    (dir => isOk (writeIn dir ("lib/util.mdk", shoutOf "Int")))
+    (dir found =>
+      expectEqual
+        [
+          "INCOMPLETE: in \{dir}/lib: these files of the project do not parse, so whether they depend on the change is not known, and no check read them: \{dir}/lib/broken.mdk",
+          "INCOMPLETE: in \{dir}/app: these files of the project do not parse, so whether they depend on the change is not known, and no check read them: \{dir}/app/../lib/broken.mdk",
+        ]
+        found.cdIncomplete)
+
+test "the time a call has runs from before the change is looked for" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) (libraryFiles ++ dependentAt "app"))
+      && all ran (gitSteps dir)
+      && isOk (writeIn dir ("lib/util.mdk", shoutOf "Int")) then
+      let found started =
+        checkWithDependents
+          (newSession ())
+          (toolchain ())
+          50
+          Budget { bgStarted = started, bgSeconds = Some 600 }
+          dir
+          (change ["\{dir}/lib/util.mdk"] [] [])
+      let spent = found (monotonicSec () - 1000.0)
+      expectEach [
+        (
+          "a call whose time was spent before the check names the project it did not read",
+          expectTextContainsAll
+            ["INCOMPLETE: these projects", "\{dir}/app"]
+            (unlines spent.cdIncomplete),
+        ),
+        (
+          "and one with time reads it",
+          expectEqual 1 (found (monotonicSec ())).cdErrors,
+        ),
+      ]
+    else
+      fail "cannot make the repository")
+  resultOrElse (_ => fail "cannot make the directory") result
+
+-- ── what git is asked, and what an answer leaves unsaid ─────────────────────
+
+-- [dir] holds a repository `mid` that records `in` as its own, and a repository
+-- `t`, the one asked, that records `mid`.  `in/medaka.toml` names a project.
+-- [settle] runs in `t` before its commit, and [edit] after it.
+nestedCheck : String ->
+  String ->
+  (String -> Changed -> Expectation) ->
+  <IO> Expectation
+nestedCheck settle edit expected =
+  let script =
+    """
+    set -e
+    cd "$1"
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    git() { command git -c protocol.file.allow=always -c user.name=t -c user.email=t@example.invalid "$@"; }
+    mkdir in mid t
+    (cd in && git init -q && printf '[package]\\nname = "in"\\n' > medaka.toml &&
+      printf 'main = println 1\\n' > a.mdk && git add -A && git commit -qm in)
+    (cd mid && git init -q && git submodule -q add ../in in &&
+      git config -f .gitmodules submodule.in.ignore all && git add -A && git commit -qm mid)
+    cd t && git init -q && git submodule -q add ../mid mid
+    git submodule -q update --init --recursive
+    """
+  scripted
+    "\{script}\n\{settle}\ngit add -A && git commit -qm t\n\{edit}\n"
+    "t"
+    expected
+
+-- The check of the directory [sub] of a fresh directory, where the shell
+-- program [script] has run with the directory as its `$1`.
+scripted : String ->
+  String ->
+  (String -> Changed -> Expectation) ->
+  <IO> Expectation
+scripted script sub expected =
+  let result = withTempDir
+    "medaka-changed-"
+    (dir => match runCommand "sh" ["-c", script, "sh", dir]
+      Ok (0, _, _) => expected dir (checkOf "\{dir}/\{sub}")
+      Ok (_, out, err) => fail "cannot make the repositories: \{out}\{err}"
+      Err why => fail why)
+  resultOrElse (_ => fail "cannot make the directory") result
+
+test "an edit in a submodule is seen whatever git is set to ignore of it" =
+  let broken = "printf 'main = println (1 + \"a\")\\n' >"
+  let isSeen = (_ : String) found => expectEqual 1 found.cdErrors
+  expectEach [
+    (
+      "in a submodule that the one around it ignores",
+      nestedCheck ":" "\{broken} mid/in/a.mdk" isSeen,
+    ),
+    (
+      "where the repository is set to ignore all",
+      nestedCheck
+        "git config diff.ignoreSubmodules all"
+        "\{broken} mid/in/a.mdk"
+        isSeen,
+    ),
+    (
+      "a new file, where the submodule shows none",
+      nestedCheck
+        ":"
+        "git -C mid/in config status.showUntrackedFiles no; \{broken} mid/in/b.mdk"
+        isSeen,
+    ),
+    (
+      "another commit checked out in it",
+      nestedCheck
+        ":"
+        "\{broken} mid/in/a.mdk; git -C mid/in commit -qam b"
+        isSeen,
+    ),
+    (
+      "and none is seen where there is none",
+      nestedCheck ":" ":" (_ found => expectEqual [] found.cdFiles),
+    ),
+  ]
+
+test "a submodule that is not checked out and holds files is named" =
+  let edit =
+    "git submodule -q deinit -f mid; printf 'main = 1 + \"a\"\\n' > mid/x.mdk"
+  let result = withTempDir "medaka-changed-" (dir =>
+    let steps =
+      """
+      set -e; cd "$1"
+      git() { command git -c protocol.file.allow=always -c user.name=t -c user.email=t@example.invalid "$@"; }
+      mkdir o t; (cd o && git init -q && echo > k && git add -A && git commit -qm o)
+      cd t && git init -q && git submodule -q add ../o mid && git commit -qm t
+      """
+    match runCommand "sh" ["-c", "\{steps}\n\{edit}", "sh", dir]
+      Ok (0, _, _) => match sinceHead "\{dir}/t"
+        Ok found =>
+          expectTextContainsAll
+            [
+              "INCOMPLETE: these submodules are not checked out and hold files",
+              "/mid"
+            ]
+            (unlines (unlookedLines found))
+        Err why => fail why
+      other => fail (debug other))
+  resultOrElse (_ => fail "cannot make the directory") result
+
+test "with no commit yet, every file is the change, and a commit that is asked for is still missed" =
+  let files = [
+    ("medaka.toml", package "p"),
+    ("main.mdk", usesShout "util"),
+    ("util.mdk", shoutOf "String"),
+    (".gitignore", "util.mdk\n"),
+  ]
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) files)
+      && ran ["-C", dir, "init", "-q"]
+      && ran [
+        "-C", dir, "add", "main.mdk"
+      ] then match changedSince (toolchain ()).pnStdlibDir dir None
+      Err why => fail why
+      Ok found => expectAll [
+        expectEqual ["\{dir}/main.mdk"] found.chFiles,
+        expectEqual ["\{dir}/medaka.toml"] found.chManifests,
+        expectEqual
+          (Some ("the empty tree", True))
+          (map (b => (b.bsName, b.bsUnborn)) found.chBase),
+        expectEqual
+          (Err "`HEAD` names no commit of the repository")
+          (map
+            (_ => ())
+            (changedSince (toolchain ()).pnStdlibDir dir (Some "HEAD"))),
+      ]
+    else
+      fail "cannot make the repository")
+  resultOrElse (_ => fail "cannot make the directory") result
+
+test "a branch whose commit git cannot read is not one with no commit yet" =
+  withRepository
+      [("util.mdk", shoutOf "String")]
+      (dir => do
+        _ <- mapErr debug (writeIn dir (".git/refs/heads/bad", "no commit\n"))
+        _ <- mapErr debug (writeIn dir (".git/HEAD", "ref: refs/heads/bad\n"))
+        Ok (map (_ => ()) (sinceHead dir)))
+    |> expectEqual (Ok (Err "`HEAD` names no commit of the repository"))
+
+-- The errors of an answer end it, so a project with none comes first, and the tests
+-- are few enough not to hide them.
+test "an answer with an error ends with its errors" =
+  let testOf n = (
+    "t\{intToString n}_test.mdk",
+    """
+    import test.{expectEqual}
+    import util.{shout}
+
+    test "shouts" = expectEqual "x" (shout "x")
+    """,
+  )
+  afterEdit
+    ([
+        ("medaka.toml", package "app"),
+        ("util.mdk", shoutOf "String"),
+        ("main.mdk", usesShout "util"),
+        ("z/medaka.toml", package "z"),
+        ("z/fine.mdk", "main = println 1\n"),
+      ]
+      ++ map testOf [1..=5])
+    nothing
+    (dir =>
+      isOk (writeIn dir ("util.mdk", shoutOf "Int"))
+        && isOk (writeIn dir ("z/fine.mdk", "main = println 2\n")))
+    (dir found =>
+      let text = found.cdLines
+      let named = filter (startsWith "Tests that reach these files: ") text
+      expectAll [
+        expectSatisfies
+          "ends with an error or its help"
+          (any (l => startsWith "\{dir}/" l || startsWith "  help: " l))
+          (last text),
+        expectEqual
+          ["In \{dir}/z:", "In \{dir}:"]
+          (filter (startsWith "In \{dir}") text),
+        expectEqual 1 (length named),
+        expectTextContainsAll [" and 2 more"] (unlines named),
+      ])
+
+-- The files of `adata` sort before the dependency's source, and there are as many as
+-- one walk reads, so it does not reach that source.
+test "a check that read a file the walk did not reach is made again" =
+  let edited from to dir =
+    let session = newSession ()
+    let files = [
+      ("dep/medaka.toml", package "dep"),
+      ("dep/util.mdk", shoutOf from),
+      (
+        "app/medaka.toml",
+        package "app" ++ "\n[dependencies]\ndep = \"../dep\"\n",
+      ),
+      ("app/main.mdk", usesShout "dep.util"),
+    ]
+    let fill = "mkdir adata && cd adata && seq 1 100000 | xargs touch"
+    let checkOnce () =
+      checkWithDependents
+        session
+        (toolchain ())
+        50
+        (budgetOf None)
+        dir
+        (change ["\{dir}/app/main.mdk"] [] [])
+    let made =
+      all isOk (map (writeIn dir) files)
+        && isOk (runCommand "sh" ["-c", "cd '\{dir}/dep' && \{fill}"])
+    let first = checkOnce ()
+    let changed = writeIn dir ("dep/util.mdk", shoutOf to)
+    let second = checkOnce ()
+    (made && isOk changed, first.cdErrors, second)
+  let result = withTempDir "medaka-changed-" (edited "String" "Int")
+  match result
+    Err _ => fail "cannot make the directory"
+    Ok (made, before, after) => expectAll [
+      expectEqual (True, 0) (made, before),
+      expectAtLeast 1 after.cdErrors,
+      expectTextContainsAll
+        [
+          "more files and directories than one call reads, its dependencies counted",
+        ]
+        (unlines after.cdLines),
+    ]
+
+test "a file is named by its own path where a link to it sorts first" =
+  afterEdit
+    [
+      ("medaka.toml", package "app"),
+      ("sub/bad.mdk", intOf "x"),
+    ]
+    (dir => isOk (createSymlink "sub/bad.mdk" "\{dir}/l.mdk"))
+    (dir => isOk (writeIn dir ("sub/bad.mdk", """
+    x : Int
+    x = "s"
+    """)))
+    (dir found => expectAll [
+      expectEqual 1 found.cdErrors,
+      expectEqual ["bad.mdk"] (map fileOf found.cdFiles),
+      expectTextContainsAll ["\{dir}/sub/bad.mdk:2:4"] (unlines found.cdLines),
+    ])
+
+-- What `changedSince` says of an edited file when counted from [since].
+sinceIs : String -> <IO> Result String Change
+sinceIs since =
+  withRepository
+    [("util.mdk", shoutOf "String")]
+    (dir =>
+      if isOk (writeIn dir ("util.mdk", shoutOf "Int")) then
+        changedSince (toolchain ()).pnStdlibDir dir (Some since)
+      else
+        Err "cannot edit the file")
+
+withRepository : List (String, String) ->
+  (String -> <IO> Result String a) ->
+  <IO> Result String a
+withRepository files use =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      use dir
+    else
+      Err "cannot make the repository")
+  resultOrElse (_ => Err "cannot make the directory") result
+
+test "`since` is one commit, and a range is refused with what to give instead" =
+  let refusal since = match sinceIs since
+    Err why => why
+    Ok _ => "taken"
+  expectEach [
+    (
+      "a range to the head",
+      expectEqual
+        "`HEAD..` is a range and not one commit: give `HEAD`"
+        (refusal "HEAD.."),
+    ),
+    (
+      "a range from where two commits parted",
+      expectEqual
+        "`main...HEAD` is a range and not one commit: for what differs from where the two parted, give the commit that `git merge-base main HEAD` prints"
+        (refusal "main...HEAD"),
+    ),
+    (
+      "a tree, a file and what is not there are no commit",
+      expectEqual
+        [
+          "`HEAD:` names no commit", "`HEAD:util.mdk` names no commit",
+          "`^HEAD` names no commit of the repository",
+          "`nope` names no commit of the repository"
+        ]
+        (map refusal ["HEAD:", "HEAD:util.mdk", "^HEAD", "nope"]),
+    ),
+    (
+      "a commit named by its message is one",
+      expectEqual
+        1
+        (length
+          (option [] (found => found.chFiles) (toOption (sinceIs ":/first")))),
+    ),
+  ]
+
+test "from below a link's target that changed, the links above are named" =
+  let linked target link dir =
+    isOk (makeDirAll "\{dir}/lib")
+      && isOk (createSymlink target "\{dir}/\{link}")
+  expectEach [
+    (
+      "a source",
+      changedUnder
+        "app"
+        [
+          ("medaka.toml", package "job"),
+          ("data/x.txt", shoutOf "String"),
+          ("app/a.mdk", usesShout "lib.x"),
+        ]
+        (linked "../data/x.txt" "lib/x.mdk")
+        (dir => isOk (writeIn dir ("data/x.txt", shoutOf "Int")))
+        (dir found => expectEqual ["\{dir}/lib/x.mdk"] found.chElsewhere),
+    ),
+    (
+      "the manifest that governs the directory is a changed one",
+      changedUnder
+        "app"
+        [("common.cfg", package "job"), ("app/a.mdk", "main = println 1\n")]
+        (linked "common.cfg" "medaka.toml")
+        (dir => isOk (writeIn dir ("common.cfg", "[package]\nname = 1\n")))
+        (dir found => expectEqual ["\{dir}/medaka.toml"] found.chManifests),
+    ),
+  ]
+
+test "a new manifest between the directory and the project above takes its files from that project" =
+  let files = [
+    ("lib/x/u.mdk", shoutOf "String"),
+    ("a.mdk", usesShout "lib.x.u"),
+  ]
+  let added dir = isOk (writeIn dir ("lib/medaka.toml", package "lib"))
+  expectEach [
+    (
+      "the project above is checked",
+      changedUnder
+        "lib/x"
+        (("medaka.toml", package "top") :: files)
+        nothing
+        added
+        (dir found => expectEqual ["\{dir}/lib/medaka.toml"] found.chAdded),
+    ),
+    (
+      "and with none above, the files that import from it",
+      changedUnder "lib/x" files nothing added (dir found =>
+        expectEqual ["\{dir}/a.mdk"] found.chImporters),
+    ),
+  ]
+
+test "links that lead back to the directory they are in end a walk" =
+  let back dir =
+    isOk (createSymlink ".." "\{dir}/s/up")
+      && isOk (createSymlink ".." "\{dir}/t/up")
+  let files = [
+    ("util.mdk", shoutOf "String"),
+    ("main.mdk", usesShout "util"),
+    ("s/keep", ""),
+    ("t/keep", ""),
+  ]
+  let broken dir = isOk (writeIn dir ("util.mdk", shoutOf "Int"))
+  expectEach [
+    (
+      "in a project",
+      afterEdit
+        (("medaka.toml", package "job") :: files)
+        back
+        broken
+        (_ found => expectAtLeast 1 found.cdErrors),
+    ),
+    (
+      "and with no manifest",
+      afterEdit files back broken (dir found =>
+        expectTrue (any (== "\{dir}/main.mdk") found.cdReaders)),
+    ),
+    (
+      "a file has its path through such a link, once",
+      toExpectation
+        (withRepository files (dir =>
+          if back dir then
+            Ok
+              (expectEqual
+                (["\{dir}/main.mdk"]
+                  ++ flatMap
+                    (way =>
+                      ["\{dir}/\{way}/main.mdk", "\{dir}/\{way}/util.mdk"])
+                    ["s/up", "t/up"]
+                  ++ ["\{dir}/util.mdk"])
+                (fst (enumerateWithin 1000 (_ => False) dir)))
+          else
+            Err "cannot make the links")),
+    ),
+  ]
+
+toExpectation : Result String Expectation -> Expectation
+toExpectation = resultOrElse fail
+
+test "a link that becomes a plain file is a change to what imports through it" =
+  afterEdit
+    [("lib/util.mdk", shoutOf "String"), ("main.mdk", usesShout "near.util")]
+    (dir => isOk (createSymlink "lib" "\{dir}/near"))
+    (dir =>
+      isOk (removeFile "\{dir}/near") && isOk (writeIn dir ("near", "text\n")))
+    (dir found => expectEqual ["\{dir}/main.mdk"] found.cdAlone)
+
+test "a directory named `medaka.toml` is a changed manifest, empty or not" =
+  let files = [
+    ("medaka.toml", package "job"),
+    ("sub/a.mdk", "main = println 1\n"),
+  ]
+  let made more dir =
+    isOk (makeDirAll "\{dir}/sub/medaka.toml")
+      && all isOk (map (writeIn dir) more)
+  let isManifest dir found =
+    expectEqual ["\{dir}/sub/medaka.toml"] found.chManifests
+  expectEach [
+    ("empty", changedUnder "sub" files nothing (made []) isManifest),
+    (
+      "with a file",
+      changedUnder
+        "sub"
+        files
+        nothing
+        (made [("sub/medaka.toml/k", "")])
+        isManifest,
+    ),
+  ]
+
+test "a file git is told not to compare is named" =
+  changedUnder
+    "."
+    [("util.mdk", shoutOf "String")]
+    nothing
+    (dir =>
+      ran ["-C", dir, "update-index", "--assume-unchanged", "util.mdk"]
+        && isOk (writeIn dir ("util.mdk", shoutOf "Int")))
+    (_ found =>
+      expectTextContainsAll
+        ["INCOMPLETE: git is told not to compare these files", "util.mdk"]
+        (unlines (unlookedLines found)))
+
+test "a name that is not UTF-8 is named, and not said to be gone" =
+  let result = withTempDir
+    "medaka-changed-"
+    (dir =>
+      let edit = "printf 'main = 1\\n' > \"$1/$(printf 'a\\377').mdk\""
+      if isOk (writeIn dir ("keep", ""))
+        && all ran (gitSteps dir)
+        && runCommand "sh" ["-c", edit, "sh", dir] == Ok (0, "", "") then
+        let seen = sinceHead dir
+        -- `withTempDir` cannot take away a name that is not UTF-8.
+        let removed = runCommand "sh" ["-c", "rm \"$1\"/a*.mdk", "sh", dir]
+        match seen
+          Ok found => expectAll [
+            expectEqual (Ok (0, "", "")) removed,
+            expectEqual [] found.chGone,
+            expectTextContainsAll
+              [
+                "INCOMPLETE: these paths differ and have a name that is not UTF-8",
+              ]
+              (unlines (unlookedLines found)),
+          ]
+          Err why => fail why
+      else
+        -- a file system that takes UTF-8 names only
+        expectTrue True)
+  resultOrElse (_ => fail "cannot make the directory") result
+
+test "an import that finds no module is counted once, in the project its file is in" =
+  afterEdit
+    ((
+        "lib/b.mdk",
+        """
+      import util.{shout}
+
+      export
+      again : String
+      again = shout "a"
+      """,
+      )
+      :: libraryFiles
+        ++ flatMap
+          (at => [
+            ("\{at}/medaka.toml", depending at "../lib"),
+            ("\{at}/main.mdk", """
+              import lib.b.{again}
+
+              main = println again
+              """),
+          ])
+          ["one", "two"])
+    nothing
+    (dir => unlinked dir "lib/util.mdk")
+    (_ found => expectEqual 1 found.cdErrors)

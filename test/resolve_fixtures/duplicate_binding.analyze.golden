@@ -1,1 +1,1 @@
-error: duplicate definition of `foo`, first defined at line 1; rename or remove this one
+error: duplicate definition of `foo`, first defined at line 1; rename or remove this one [R-DUPLICATE-SIGNATURE]

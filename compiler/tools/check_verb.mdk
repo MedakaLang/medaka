@@ -81,8 +81,9 @@ import tools.mcp_check.{checkChangedText}
 export
 checkHelpText : String
 checkHelpText = stringConcat [
-  "medaka check — Type-check a file without running it\n", "\n", "Usage:\n",
-  "  medaka check [--json] [--types] [--allow-internal] <file.mdk>\n",
+  "medaka check — Type-check files without running them\n", "\n", "Usage:\n",
+  "  medaka check [--types | --quiet] [--allow-internal] <file.mdk | dir>...\n",
+  "  medaka check --json [--allow-internal] <file.mdk>\n",
   "  medaka check --changed [--since <rev>]\n", "\n",
   "  --json            emit the {\"files\":[...]} structured-diagnostics\n",
   "                    envelope instead of human text\n",
@@ -90,6 +91,8 @@ checkHelpText = stringConcat [
   "                    (default: only your own top-level bindings; no effect\n",
   "                    under --json — the envelope carries diagnostics, not\n",
   "                    scheme dumps)\n",
+  "  --quiet           print no scheme: only the diagnostics and the line that\n",
+  "                    says the check passed\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   refuse a program whose `main` performs a label this\n",
   "                    target profile does not grant (default: [target] in\n",
@@ -101,7 +104,11 @@ checkHelpText = stringConcat [
   "                    files that import one that is gone; takes no file\n",
   "                    and no other flag than --since\n",
   "  --since <rev>     with --changed: the commit to compare with (default:\n",
-  "                    HEAD)\n", "\n",
+  "                    HEAD, or the empty tree in a repository that has no\n",
+  "                    commit yet)\n", "\n",
+  "Several files and directories are checked in one process, which is much\n",
+  "faster than a call for each, with a verdict line for each file; the exit is\n",
+  "1 when any has an error.\n", "\n",
   "A check of one file keeps what it found of each module that checked clean,\n",
   "and the next check does not check that module again while its text and what\n",
   "it reads of its imports are unchanged. The store is check/ under\n",
@@ -124,6 +131,7 @@ checkArgSpec =
     (spec "check" [
       switch ["--json"] "emit the structured-diagnostics envelope",
       switch ["--types"] "show the full inferred-scheme dump",
+      switch ["--quiet"] "print the diagnostics and the verdict alone",
       switch
         ["--allow-internal"]
         "permit internal-only externs outside stdlib/",
@@ -135,7 +143,7 @@ checkArgSpec =
     ])
 
 -- `medaka check --changed`: the answer the MCP server's check tool gives with no file.
-runCheckChangedCmd : String -> <IO> Unit
+runCheckChangedCmd : Option String -> <IO> Unit
 runCheckChangedCmd since =
   let stdlibDir = joinPath (installedRoot ()) "stdlib"
   let answer = do
@@ -161,6 +169,9 @@ runCheckCmd argv =
   let jsonMode = flag "--json" a
   let allowInternal = flag "--allow-internal" a
   let typesMode = flag "--types" a
+  let quiet = flag "--quiet" a
+  let schemes =
+    if quiet then NoSchemes else if typesMode then AllSchemes else OwnSchemes
   let manyFlags = CheckFlags {
     cfTypes = typesMode,
     cfArgs =
@@ -175,6 +186,7 @@ runCheckCmd argv =
   let hasOther =
     jsonMode
       || typesMode
+      || quiet
       || allowInternal
       || isSome (lastValue "--target" a)
       || not (isEmpty a.positionals)
@@ -186,7 +198,11 @@ runCheckCmd argv =
       ePutStrLn
         "medaka check: --changed takes no file and no other flag than --since"
       stageExit 1
-    _ if changedMode => runCheckChangedCmd (optionOr "HEAD" since)
+    _ if quiet && (jsonMode || typesMode) =>
+      let other = if jsonMode then "--json" else "--types"
+      ePutStrLn "medaka check: --quiet and \{other} do not combine"
+      stageExit 1
+    _ if changedMode => runCheckChangedCmd since
     [] if not jsonMode => runCheckProjectCmd manyFlags
     [target] if not jsonMode
       && isOk (listDir target) => runCheckManyTargets manyFlags [target]
@@ -373,7 +389,7 @@ runCheckCmd argv =
                     (_ => foreignFiles target roots stdlibDir plan.ckLoaded)
                     plan
                     (frontOf checked)
-                    typesMode
+                    schemes
                     CheckEntry {
                       typed = target,
                       text = tsrc,
@@ -384,7 +400,7 @@ runCheckCmd argv =
                   emitTotal perfOn (perfTCheck - perfT0)
     _ =>
       ePutStrLn
-        "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] [<file.mdk> | <dir> ...]; --json takes one file.mdk"
+        "usage: medaka check [--json | --types | --quiet] [--allow-internal] [--target <profile>] [<file.mdk> | <dir> ...]; --json takes one file.mdk"
       stageExit 1
 
 -- One run of the front end (`checkFrontDrive`), then the report by module count.
@@ -394,7 +410,7 @@ runCheckCmd argv =
 -- A clean program's schemes are printed for the user's own bindings alone
 -- (`userSchemeLines`), and with `--types` for the prelude's too.  The filter is here
 -- and not in `runCheck` or `checkModulesEntryLines`, whose whole dump the probe
--- entries print.
+-- entries print.  With `--quiet` none is, and the last line counts them still.
 --
 -- `trusted` (`projectTrust`) holds for every module count, so a stdlib file checked
 -- on its own may call its internal externs.
@@ -402,15 +418,19 @@ checkRoute : Bool ->
   (Unit -> <IO> OrdMap Unit) ->
   CheckPlan ->
   FrontOutput CheckDump ->
-  Bool ->
+  Schemes ->
   CheckEntry ->
   <IO> Unit
-checkRoute second foreignOf plan front typesMode entry =
+checkRoute second foreignOf plan front schemes entry =
   endEditedFirst second
   match plan.ckProgram
     FrontFile file | FrontNamedFile _ file =>
-      checkFileReport typesMode entry file.path file.decls front
-    FrontGraph mods _ => checkProjectReport foreignOf entry mods front
+      checkFileReport schemes entry file.path file.decls front
+    FrontGraph mods _ => checkProjectReport foreignOf schemes entry mods front
+
+-- The schemes a clean check prints: those of the file's own bindings, the prelude's
+-- too (`--types`), or none (`--quiet`).
+data Schemes = OwnSchemes | AllSchemes | NoSchemes deriving (Eq)
 
 -- The file one check is of: as it was typed, its text, and the prelude it is
 -- checked against.
@@ -422,13 +442,13 @@ data CheckEntry = CheckEntry {
 
 -- `check`'s single-file report over its front-end run.  `file` is the
 -- entry as the loader spells it, which a diagnostic names.
-checkFileReport : Bool ->
+checkFileReport : Schemes ->
   CheckEntry ->
   String ->
   List Decl ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkFileReport typesMode entry file decls front =
+checkFileReport schemes entry file decls front =
   let diags = flatMap snd front.foDiags
   let errs = filter diagIsError diags
   match errs
@@ -447,17 +467,18 @@ checkFileReport typesMode entry file decls front =
         None => []
       let dump = stripWarningLines (joinNl dumpLines)
       let filtered = userSchemeLines decls dump
-      let report = if typesMode then dump else filtered
       -- The target check reads the drive that produced the report, so there
       -- is no later elaboration to order the report ahead of.
       let _ = match front.foDriven
         Some d => checkTargetGate entry d.cdDrive
         None => ()
-      putStrLn (displayText report)
+      match schemes
+        AllSchemes => putStrLn (displayText dump)
+        OwnSchemes => putStrLn (displayText filtered)
+        NoSchemes => ()
       -- A last line that says the check passed, since a file whose bindings the
       -- dump does not name prints nothing else.  `--types` prints the dump alone.
-      let _ =
-        if typesMode then () else putStrLn (checkOkLine entry.typed filtered)
+      if schemes /= AllSchemes then putStrLn (checkOkLine entry.typed filtered)
       -- The main-shape warning reads the raw entry decls alone, so its first
       -- three (ignored) parameters are passed empty.
       let mainWarns = mainShapeWarnings [] [] [] decls
@@ -476,11 +497,12 @@ checkFileReport typesMode entry file decls front =
 -- file, not a single `target` fallback that mislabels every imported-module
 -- error as the entry file.
 checkProjectReport : (Unit -> <IO> OrdMap Unit) ->
+  Schemes ->
   CheckEntry ->
   List LoadedDecls ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkProjectReport foreignOf entry mods front = match front.foDriven
+checkProjectReport foreignOf schemes entry mods front = match front.foDriven
   None => dieMsg (ppDiagBuckets front.foDiags)
   Some dump => match locatedProjectDiags foreignOf front.foDiags
     -- The errors of every module, located as `--json` locates them, on stderr
@@ -494,7 +516,7 @@ checkProjectReport foreignOf entry mods front = match front.foDriven
       -- own module's file, as the single-file arm does.
       let report = stripWarningLines (checkModulesReport front.foReport)
       checkTargetGate entry dump.cdDrive
-      putStrLn (displayText report)
+      if schemes /= NoSchemes then putStrLn (displayText report)
       putStrLn (checkOkLine entry.typed report)
       emitWarningLines (flatMap renderFileWarnings projWarns)
       -- A clean-looking report must not stand for warnings it left out.

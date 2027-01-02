@@ -1,5 +1,5 @@
 # META
-source_lines=498
+source_lines=519
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decl_envs: what the declarations a module sees come to: the tables of its records and
@@ -45,15 +45,17 @@ public export data RecordInfo =
 public export data Kind = KType | KRow | KAuth EffLabel Bool | KArrow Kind Kind
 
 -- The variance of a type's parameter, inferred from how it occurs in the constructors'
--- field types, as `Kind` above is, and never written.  `PCo`: every occurrence is covariant,
--- or there is none.  `PContra`: every occurrence is contravariant.  `PInv`: both, or one
--- reached through a slot that is itself invariant.  `PPhantom` is the bottom the variance
--- fixpoint starts from (`declEnvPolarityEntriesFix`), which publishes a parameter with no
--- occurrence as `PCo`.
+-- field types, as `Kind` above is, and never written; and that of an interface's, from its
+-- methods' types and its superinterfaces'.  `PCo`: every occurrence is covariant.
+-- `PContra`: every occurrence is contravariant.  `PInv`: both, or one reached through a slot
+-- that is itself invariant.  `PPhantom`: there is none, which is also the bottom the variance
+-- fixpoint starts from (`declEnvPolarityEntriesFix`).
 --
--- This is not a subtyping relation.  Its one use is that an effect row inside an argument
--- whose slot is not `PCo` must be equal to the other side's rather than compatible with it
+-- This is not a subtyping relation.  A type's says that an effect row inside an argument
+-- whose slot is `PContra` or `PInv` must be equal to the other side's rather than compatible with it
 -- (`paramVarianceGuard`), so that no effect is dropped through a cell or a function's domain.
+-- An interface's says at which authorities an instance's dictionary may be used beside the
+-- type it was built at (`goalsAsServed`).
 public export data Polarity = PCo | PContra | PInv | PPhantom
 
 -- The declaration environments of the whole graph: one analysis of every declaration of the
@@ -352,7 +354,10 @@ public export data MethodTy = MethodTy {
 -- rows bucketed by bare type name in that order.  The index of a table that
 -- extends another shares the older table's buckets, so a chain of tables costs
 -- its new rows and not a rebuild per table.
-export type PolarityTable = (List (TabKey, List Polarity), OrdMap (List (TabKey, List Polarity)))
+export type PolarityTable = (List (TabKey, List Polarity), PolarityIndex)
+
+-- The rows of a polarity table bucketed by bare name, newest first in a bucket.
+export type PolarityIndex = OrdMap (List (TabKey, List Polarity))
 
 public export data MethodRow = MethodRow {
   mrIdent : Ident,  -- `mkIdent NsMethod ifaceOrigin mname`: the declaration itself
@@ -427,13 +432,29 @@ public export data SigVars = SigVars {
   svAlias : Option AliasUse,
 }
 
--- An alias where it is used: its name, the place, the label of each of its `Authority`
+-- The label of each `Authority` parameter of an alias, and whether the parameter
+-- ranges over patterns alone (`Authority L*`).
+export type AuthorityParams = List (String, (EffLabel, Bool))
+
+-- An alias occurrence that takes arguments and that an impl's head, a `requires` or an
+-- interface method's type writes, as written.  Those are read expanded, so what is
+-- wrong with an argument is judged on this, where it is given
+-- (`checkAliasOccurrences`).
+public export data AliasOccurrence = AliasOccurrence {
+  aoWritten : Ty,
+  -- whether it is a head's or a predicate's whole argument, where a row it leads with is
+  -- refused once its alias is expanded (`refuseHeadRow`)
+  aoWhole : Bool,
+}
+
+-- An alias where it is used: its name and identity, the place, its `Authority`
 -- parameters, the type each parameter is given, and the alias whose right-hand side the
--- use is in.  A report reads it; no judgment does.
+-- use is in.  Reports read it, and whether one is made; no judgment does.
 public export data AliasUse = AliasUse {
   auName : String,
+  auKey : TabKey,
   auLoc : Option Loc,
-  auLabels : List (String, EffLabel),
+  auAuthorities : AuthorityParams,
   auGiven : List (String, Ty),
   auWithin : Option AliasUse,
 }
@@ -531,7 +552,8 @@ public export data ImplUniverse =
 (DData Public "ClassEnv" () ((variant "ClassEnv" (ConNamed (field "ceRows" (TyApp (TyCon "List") (TyCon "CeRow"))) (field "ceByKey" (TyApp (TyCon "Registry") (TyCon "CeRow"))) (field "ceAcyclic" (TyCon "Bool"))))) ())
 (DData Public "MethodEntry" () ((variant "MethodEntry" (ConNamed (field "meIface" (TyCon "IfaceRef")) (field "meTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "meType" (TyCon "Ty")) (field "meScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
 (DData Public "MethodTy" () ((variant "MethodTy" (ConNamed (field "mtTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mtType" (TyCon "Ty")) (field "mtScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
-(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))
+(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "PolarityIndex")))
+(DTypeAlias true "PolarityIndex" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DData Public "MethodRow" () ((variant "MethodRow" (ConNamed (field "mrIdent" (TyCon "Ident")) (field "mrOrd" (TyCon "Int")) (field "mrIface" (TyCon "RegKey")) (field "mrEntry" (TyCon "MethodEntry"))))) ())
 (DData Public "MethodEnv" () ((variant "MethodEnv" (ConNamed (field "meByName" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodRow")))) (field "meExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "meIfaceKeys" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))) (field "meCoreIfaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "meSubjectExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meSubjectIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DData Public "MethodScope" () ((variant "MsAbsent" (ConPos)) (variant "MsOne" (ConPos (TyCon "MethodRow"))) (variant "MsMany" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
@@ -539,7 +561,9 @@ public export data ImplUniverse =
 (DData Public "InvocationView" () ((variant "InvocationView" (ConPos (TyApp (TyCon "List") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "InvocationBasis" () ((variant "CheckedBasis" (ConPos (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (variant "RecordedBasis" (ConPos (TyCon "InvocationView")))) ())
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "svKinds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))) (field "svAlias" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
-(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auLabels" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
+(DTypeAlias true "AuthorityParams" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))))
+(DData Public "AliasOccurrence" () ((variant "AliasOccurrence" (ConNamed (field "aoWritten" (TyCon "Ty")) (field "aoWhole" (TyCon "Bool"))))) ())
+(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auKey" (TyCon "TabKey")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auAuthorities" (TyCon "AuthorityParams")) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "CtorFieldConflict" () ((variant "CtorWithholds" (ConPos (TyCon "String"))) (variant "CtorSlotsDiffer" (ConPos (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "CtorTypesDiffer" (ConPos (TyCon "String") (TyCon "Mono") (TyCon "String") (TyCon "Mono")))) ())
 (DData Public "BuiltinClass" () ((variant "BNum" (ConPos)) (variant "BEq" (ConPos)) (variant "BOrd" (ConPos)) (variant "BSemigroup" (ConPos))) ())
 (DData Public "BuiltinClasses" () ((variant "BuiltinClasses" (ConNamed (field "bcNum" (TyCon "TyConOrigin")) (field "bcEq" (TyCon "TyConOrigin")) (field "bcOrd" (TyCon "TyConOrigin")) (field "bcSemigroup" (TyCon "TyConOrigin")) (field "bcNumPresent" (TyCon "Bool")) (field "bcEqPresent" (TyCon "Bool")) (field "bcOrdPresent" (TyCon "Bool")) (field "bcSemigroupPresent" (TyCon "Bool")) (field "bcPreludeSeeded" (TyCon "Bool"))))) ())
@@ -576,7 +600,8 @@ public export data ImplUniverse =
 (DData Public "ClassEnv" () ((variant "ClassEnv" (ConNamed (field "ceRows" (TyApp (TyCon "List") (TyCon "CeRow"))) (field "ceByKey" (TyApp (TyCon "Registry") (TyCon "CeRow"))) (field "ceAcyclic" (TyCon "Bool"))))) ())
 (DData Public "MethodEntry" () ((variant "MethodEntry" (ConNamed (field "meIface" (TyCon "IfaceRef")) (field "meTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "meType" (TyCon "Ty")) (field "meScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
 (DData Public "MethodTy" () ((variant "MethodTy" (ConNamed (field "mtTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mtType" (TyCon "Ty")) (field "mtScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
-(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))
+(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "PolarityIndex")))
+(DTypeAlias true "PolarityIndex" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DData Public "MethodRow" () ((variant "MethodRow" (ConNamed (field "mrIdent" (TyCon "Ident")) (field "mrOrd" (TyCon "Int")) (field "mrIface" (TyCon "RegKey")) (field "mrEntry" (TyCon "MethodEntry"))))) ())
 (DData Public "MethodEnv" () ((variant "MethodEnv" (ConNamed (field "meByName" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodRow")))) (field "meExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "meIfaceKeys" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))) (field "meCoreIfaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "meSubjectExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meSubjectIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DData Public "MethodScope" () ((variant "MsAbsent" (ConPos)) (variant "MsOne" (ConPos (TyCon "MethodRow"))) (variant "MsMany" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
@@ -584,7 +609,9 @@ public export data ImplUniverse =
 (DData Public "InvocationView" () ((variant "InvocationView" (ConPos (TyApp (TyCon "List") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "InvocationBasis" () ((variant "CheckedBasis" (ConPos (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (variant "RecordedBasis" (ConPos (TyCon "InvocationView")))) ())
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "svKinds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))) (field "svAlias" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
-(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auLabels" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
+(DTypeAlias true "AuthorityParams" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))))
+(DData Public "AliasOccurrence" () ((variant "AliasOccurrence" (ConNamed (field "aoWritten" (TyCon "Ty")) (field "aoWhole" (TyCon "Bool"))))) ())
+(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auKey" (TyCon "TabKey")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auAuthorities" (TyCon "AuthorityParams")) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "CtorFieldConflict" () ((variant "CtorWithholds" (ConPos (TyCon "String"))) (variant "CtorSlotsDiffer" (ConPos (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "CtorTypesDiffer" (ConPos (TyCon "String") (TyCon "Mono") (TyCon "String") (TyCon "Mono")))) ())
 (DData Public "BuiltinClass" () ((variant "BNum" (ConPos)) (variant "BEq" (ConPos)) (variant "BOrd" (ConPos)) (variant "BSemigroup" (ConPos))) ())
 (DData Public "BuiltinClasses" () ((variant "BuiltinClasses" (ConNamed (field "bcNum" (TyCon "TyConOrigin")) (field "bcEq" (TyCon "TyConOrigin")) (field "bcOrd" (TyCon "TyConOrigin")) (field "bcSemigroup" (TyCon "TyConOrigin")) (field "bcNumPresent" (TyCon "Bool")) (field "bcEqPresent" (TyCon "Bool")) (field "bcOrdPresent" (TyCon "Bool")) (field "bcSemigroupPresent" (TyCon "Bool")) (field "bcPreludeSeeded" (TyCon "Bool"))))) ())

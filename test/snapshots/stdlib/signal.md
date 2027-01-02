@@ -1,8 +1,11 @@
 # META
-source_lines=193
+source_lines=235
 stages=DESUGAR,MARK
 # SOURCE
-{- | Signals: the short messages by which the operating system, or another
+{- | Handling signals, such as the one Ctrl-C sends, so that a program can
+   clean up before it ends.
+
+   A signal is a short message by which the operating system, or another
    program, asks this one to do something, most often to end.
 
    `withCancel` runs a task with a `CancelToken` of the `async.cancel_token`
@@ -92,7 +95,24 @@ export data Watch = Watch {
    than that ends the program at once, so a user who presses Ctrl-C again is
    not kept waiting by a `body` that is slow to stop. When `body` has
    finished, the signals have their earlier effect again. The result is that
-   of `body`, or the error that kept the signals from being watched. -}
+   of `body`, or the error that kept the signals from being watched.
+
+   ```medaka
+   import async.{Async, awaitAny, liftIO}
+   import async.cancel_token as CancelToken
+   import io_error.{IoError}
+   import signal.{Signal(..), withCancel}
+
+   -- Runs until Ctrl-C, and then says goodbye.
+   untilStopped : Async <Clock, Signal, Stdout> (Result IoError Unit)
+   untilStopped =
+     withCancel
+       [Interrupt, Terminate]
+       (token => defer
+         awaitAny [CancelToken.wait token]
+         liftIO (_ => putStrLn "stopping")
+         deferPure (Ok ()))
+   ``` -}
 export
 withCancel : List Signal ->
   (CancelToken -> Async <Clock, Signal | e> (Result IoError a)) ->
@@ -132,7 +152,29 @@ withWatch signals body = defer
 {- | The next signal `watch` was asked for, or `None` once the watch is over.
 
    The task parks until one arrives. When two tasks ask, each signal goes to
-   one of them. -}
+   one of them.
+
+   ```medaka
+   import async.{Async}
+   import io_error.{IoError}
+   import signal.{Signal(..), Watch, next, withWatch}
+
+   -- Runs an action each time the program is sent a hangup signal.
+   reloadOnHangup : Async <Clock, Signal | e> Unit ->
+     Async <Clock, Signal | e> (Result IoError Unit)
+   reloadOnHangup reload = withWatch [Hangup] (go reload)
+
+   go : Async <Clock, Signal | e> Unit ->
+     Watch ->
+     Async <Clock, Signal | e> (Result IoError Unit)
+   go reload watch = defer
+     got <- next watch
+     match got
+       None => deferPure (Ok ())
+       Some _ => defer
+         reload
+         go reload watch
+   ``` -}
 export
 next : Watch -> Async <Clock, Signal | e> (Option Signal)
 next watch = defer

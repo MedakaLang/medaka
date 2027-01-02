@@ -1,5 +1,5 @@
 # META
-source_lines=287
+source_lines=286
 stages=DESUGAR,MARK
 # SOURCE
 -- Impls whose head is not well formed: an argument count its interface does not have, or an
@@ -189,8 +189,7 @@ kindMisfits want (Some params) nArgs =
 -- [tys] at positions of kinds [wants], each refused occurrence, its arguments
 -- included, replaced by a variable of its own, and whether there was one.  The
 -- variable is named by its place, [at] and the argument positions below it: a digit
--- starts no name a program writes, and a dot would make it an alias's parameter
--- (`unplacedParam` in types/tc_diag_text).
+-- starts no name a program writes.
 openHeadTys : HeadJudge ->
   List (Option Kind) ->
   String ->

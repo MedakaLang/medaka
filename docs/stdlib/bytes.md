@@ -2,6 +2,13 @@
 
 An immutable string of bytes.
 
+Import it in either form:
+
+```
+import bytes                      -- Bytes.encodeUtf8
+import bytes.{Bytes, encodeUtf8}  -- encodeUtf8
+```
+
 `Bytes` holds a sequence of bytes that cannot be changed once built. A
 byte is a `U8`, from `0` to `255`: `get`, `b[i]`, `fold` and the other
 element-wise functions hand one out, and `map` and `elemIndex` take one.
@@ -56,6 +63,8 @@ interop cross to and from the runtime's `ByteBlock` without a conversion.
 
 Instances: [`Index`](#index-bytes-int-u8), [`Slice`](#slice-bytes), [`Semigroup`](#semigroup-bytes), [`Monoid`](#monoid-bytes), [`Eq`](#eq-bytes), [`Ord`](#ord-bytes), [`Hashable`](#hashable-bytes), [`Debug`](#debug-bytes)
 
+[Source of `Bytes`](../../stdlib/bytes.mdk#L95)
+
 ## Conversion
 
 ### `fromArray`
@@ -64,6 +73,8 @@ Instances: [`Index`](#index-bytes-int-u8), [`Slice`](#slice-bytes), [`Semigroup`
 fromArray : Array Int -> Option Bytes
 fromArray arr
 ```
+
+Types: [`Option`](core.md#option)
 
 The byte string holding the elements of `arr`, or `None` when any element
 falls outside `0` to `255`.
@@ -79,6 +90,8 @@ None
 > fromArray [|-1|]
 None
 ```
+
+[Source of `fromArray`](../../stdlib/bytes.mdk#L116)
 
 ### `fromArrayAssumeByteDomain`
 
@@ -102,6 +115,8 @@ guarantees the range.
 [|44, 255|]
 ```
 
+[Source of `fromArrayAssumeByteDomain`](../../stdlib/bytes.mdk#L134)
+
 ### `toArray`
 
 ```
@@ -114,6 +129,8 @@ The bytes of `b` as an array, in order.
 > toArray (encodeUtf8 "hi")
 [|104, 105|]
 ```
+
+[Source of `toArray`](../../stdlib/bytes.mdk#L142)
 
 ### `fromU8Array`
 
@@ -134,6 +151,8 @@ literal element outside `0` to `255` is a compile-time error.
 0
 ```
 
+[Source of `fromU8Array`](../../stdlib/bytes.mdk#L163)
+
 ### `toU8Array`
 
 ```
@@ -148,6 +167,8 @@ The bytes of `b` as an array of `U8`, in order.
 > toU8Array (fromU8Array [|7, 255|])
 [|7, 255|]
 ```
+
+[Source of `toU8Array`](../../stdlib/bytes.mdk#L176)
 
 ## Reading
 
@@ -167,6 +188,8 @@ list it shadows the prelude's `length` for the whole importing module.
 6
 ```
 
+[Source of `length`](../../stdlib/bytes.mdk#L189)
+
 ### `isEmpty`
 
 ```
@@ -182,12 +205,16 @@ True
 False
 ```
 
+[Source of `isEmpty`](../../stdlib/bytes.mdk#L199)
+
 ### `get`
 
 ```
 get : Int -> Bytes -> Option U8
 get i _
 ```
+
+Types: [`Option`](core.md#option)
 
 The byte at index `i`, or `None` when `i` is out of range.
 
@@ -202,6 +229,8 @@ None
 > get (-1) (fromArrayAssumeByteDomain [|7, 8, 9|])
 None
 ```
+
+[Source of `get`](../../stdlib/bytes.mdk#L214)
 
 ### `sliceClamped`
 
@@ -226,6 +255,8 @@ error.
 [||]
 ```
 
+[Source of `sliceClamped`](../../stdlib/bytes.mdk#L265)
+
 ### `take`
 
 ```
@@ -244,6 +275,8 @@ The result is a copy, as `slice`'s is.
 > toArray (take 9 (fromArrayAssumeByteDomain [|10, 20|]))
 [|10, 20|]
 ```
+
+[Source of `take`](../../stdlib/bytes.mdk#L284)
 
 ### `drop`
 
@@ -264,6 +297,8 @@ The result is a copy, as `slice`'s is.
 [||]
 ```
 
+[Source of `drop`](../../stdlib/bytes.mdk#L300)
+
 ### `splitAt`
 
 ```
@@ -281,12 +316,16 @@ split clamp into `b`.
 ([|10, 20|], [|30|])
 ```
 
+[Source of `splitAt`](../../stdlib/bytes.mdk#L314)
+
 ### `elemIndex`
 
 ```
 elemIndex : U8 -> Bytes -> Option Int
 elemIndex v _
 ```
+
+Types: [`Option`](core.md#option)
 
 The index of the first byte equal to `v`, or `None` when no byte is.
 
@@ -299,12 +338,16 @@ Some 1
 None
 ```
 
+[Source of `elemIndex`](../../stdlib/bytes.mdk#L336)
+
 ### `elemIndexWithin`
 
 ```
 elemIndexWithin : Int -> Int -> U8 -> Bytes -> Option Int
 elemIndexWithin lo hi v _
 ```
+
+Types: [`Option`](core.md#option)
 
 The index of the first byte equal to `v` within `[lo, hi)`, or `None`
 when no byte in that range is.
@@ -319,12 +362,16 @@ Some 3
 None
 ```
 
+[Source of `elemIndexWithin`](../../stdlib/bytes.mdk#L350)
+
 ### `indexOfWithin`
 
 ```
 indexOfWithin : Int -> Int -> Bytes -> Bytes -> Option Int
 indexOfWithin lo hi _ _
 ```
+
+Types: [`Option`](core.md#option)
 
 The index of the first occurrence of `needle` within `[lo, hi)`, or
 `None`.
@@ -342,12 +389,16 @@ None
 Some 2
 ```
 
+[Source of `indexOfWithin`](../../stdlib/bytes.mdk#L465)
+
 ### `indexOf`
 
 ```
 indexOf : Bytes -> Bytes -> Option Int
 indexOf needle bytes
 ```
+
+Types: [`Option`](core.md#option)
 
 The index of the first occurrence of `needle` in `bytes`, or `None`.
 
@@ -363,12 +414,16 @@ None
 Some 0
 ```
 
+[Source of `indexOf`](../../stdlib/bytes.mdk#L485)
+
 ### `lastIndexOf`
 
 ```
 lastIndexOf : Bytes -> Bytes -> Option Int
 lastIndexOf needle haystack
 ```
+
+Types: [`Option`](core.md#option)
 
 The index of the last occurrence of `needle` in `haystack`, or `None`.
 
@@ -381,6 +436,8 @@ Some 3
 > lastIndexOf (fromArrayAssumeByteDomain [|9, 7|]) (fromArrayAssumeByteDomain [|9, 8, 7|])
 None
 ```
+
+[Source of `lastIndexOf`](../../stdlib/bytes.mdk#L498)
 
 ### `contains`
 
@@ -399,6 +456,8 @@ True
 False
 ```
 
+[Source of `contains`](../../stdlib/bytes.mdk#L511)
+
 ### `startsWith`
 
 ```
@@ -415,6 +474,8 @@ True
 False
 ```
 
+[Source of `startsWith`](../../stdlib/bytes.mdk#L522)
+
 ### `endsWith`
 
 ```
@@ -430,6 +491,8 @@ True
 > endsWith (encodeUtf8 "he") (encodeUtf8 "hello")
 False
 ```
+
+[Source of `endsWith`](../../stdlib/bytes.mdk#L540)
 
 ## Iteration
 
@@ -455,6 +518,8 @@ each one with `u8.toInt` first. This is a plain function, not
 0
 ```
 
+[Source of `fold`](../../stdlib/bytes.mdk#L574)
+
 ### `each`
 
 ```
@@ -468,6 +533,8 @@ Runs `f` on each byte of `b` in order, for its effect.
 > let acc = Ref [] in let _ = each (x => acc := U8.toInt x :: !acc) (fromArrayAssumeByteDomain [|7, 8, 9|]) in !acc
 [9, 8, 7]
 ```
+
+[Source of `each`](../../stdlib/bytes.mdk#L590)
 
 ### `any`
 
@@ -486,6 +553,8 @@ True
 False
 ```
 
+[Source of `any`](../../stdlib/bytes.mdk#L614)
+
 ### `all`
 
 ```
@@ -502,6 +571,8 @@ True
 > all (x => x < 200) (fromArrayAssumeByteDomain [|1, 250, 3|])
 False
 ```
+
+[Source of `all`](../../stdlib/bytes.mdk#L637)
 
 ### `map`
 
@@ -521,6 +592,8 @@ as `U8`'s does.
 [|8, 9, 0|]
 ```
 
+[Source of `map`](../../stdlib/bytes.mdk#L660)
+
 ## Combining
 
 ### `concat`
@@ -538,6 +611,8 @@ The byte strings joined end to end, in one new byte string.
 > decodeUtf8 (concat [encodeUtf8 "hé", encodeUtf8 "llo"])
 Some "héllo"
 ```
+
+[Source of `concat`](../../stdlib/bytes.mdk#L721)
 
 ### `split`
 
@@ -563,6 +638,8 @@ the whole byte string as the only piece. Each piece is a copy.
 [Bytes "6162"]
 ```
 
+[Source of `split`](../../stdlib/bytes.mdk#L745)
+
 ### `equalsIgnoreCaseAscii`
 
 ```
@@ -581,6 +658,8 @@ True
 > equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")
 False
 ```
+
+[Source of `equalsIgnoreCaseAscii`](../../stdlib/bytes.mdk#L822)
 
 ## Text
 
@@ -601,11 +680,15 @@ at least the codepoint count.
 6
 ```
 
+[Source of `encodeUtf8`](../../stdlib/bytes.mdk#L902)
+
 ### `decodeUtf8`
 
 ```
 decodeUtf8 : Bytes -> Option String
 ```
+
+Types: [`Option`](core.md#option)
 
 The string `b` encodes, read as UTF-8, or `None` when `b` is not valid
 UTF-8.
@@ -624,6 +707,8 @@ None
 > decodeUtf8 (fromArrayAssumeByteDomain [|0xe2, 0x82|])
 None
 ```
+
+[Source of `decodeUtf8`](../../stdlib/bytes.mdk#L1014)
 
 ### `decodeUtf8Lossy`
 
@@ -646,6 +731,8 @@ bytes become three. The result is valid UTF-8 whatever `b` holds.
 "��hi"
 ```
 
+[Source of `decodeUtf8Lossy`](../../stdlib/bytes.mdk#L1031)
+
 ## Output
 
 ### `writeStdout`
@@ -661,6 +748,16 @@ a sequence that a `String` path would reject or alter is written exactly
 as it is. The exception is `medaka test`'s interpreter, which captures a
 program's output as a string, so there bytes that are not UTF-8 are
 captured as U+FFFD.
+
+```medaka
+import bytes.{writeStdout}
+import fs.{readFileBytes}
+
+-- Copies an image to standard output, as it is.
+main = writeStdout (resultOrPanic "image" (readFileBytes "logo.png"))
+```
+
+[Source of `writeStdout`](../../stdlib/bytes.mdk#L1076)
 
 ### `writeStderr`
 
@@ -678,6 +775,8 @@ reaches a reader of both streams first. An empty `b` writes nothing. A
 write that fails is not reported, as for `ePutStr`. The tree evaluator
 (`medaka run --engine eval`) holds the text a program printed until it
 ends, so there the bytes come first, as `ePutStr`'s do.
+
+[Source of `writeStderr`](../../stdlib/bytes.mdk#L1090)
 
 ## Runtime interop
 
@@ -701,6 +800,8 @@ Panics when `n` is negative or greater than the block's length.
 [|104, 105|]
 ```
 
+[Source of `fromByteBlockPrefix`](../../stdlib/bytes.mdk#L1118)
+
 ### `adoptByteBlockUnsafe`
 
 ```
@@ -720,6 +821,8 @@ larger buffer use `fromByteBlockPrefix`.
 [|104, 105|]
 ```
 
+[Source of `adoptByteBlockUnsafe`](../../stdlib/bytes.mdk#L1135)
+
 ### `lendByteBlockUnsafe`
 
 ```
@@ -738,6 +841,8 @@ to be immutable. Read it; do not write it.
 6
 ```
 
+[Source of `lendByteBlockUnsafe`](../../stdlib/bytes.mdk#L1148)
+
 ## Instances
 
 ### `Index Bytes Int U8`
@@ -745,6 +850,8 @@ to be immutable. Read it; do not write it.
 ```
 impl Index Bytes Int U8
 ```
+
+Types: [`Index`](core.md#index)
 
 `b[i]` reads the byte at `i` in `O(1)`.
 
@@ -756,11 +863,15 @@ Panics with an index error when `i` is out of range; `get` is the
 8
 ```
 
+[Source of `Index Bytes Int U8`](../../stdlib/bytes.mdk#L226)
+
 ### `Slice Bytes`
 
 ```
 impl Slice Bytes
 ```
+
+Types: [`Slice`](core.md#slice)
 
 The bytes over `[lo, hi)`, copied into a new byte string. The
 `b.[lo..hi]` and `b.[lo..=hi]` syntax dispatches here.
@@ -775,11 +886,15 @@ the range runs outside the byte string, as `Slice (Array a)` does.
 [||]
 ```
 
+[Source of `Slice Bytes`](../../stdlib/bytes.mdk#L240)
+
 ### `Semigroup Bytes`
 
 ```
 impl Semigroup Bytes
 ```
+
+Types: [`Semigroup`](core.md#semigroup)
 
 The bytes of the left operand followed by the bytes of the right, in a
 new byte string.
@@ -797,11 +912,15 @@ body, it is rejected.
 Some "héllo"
 ```
 
+[Source of `Semigroup Bytes`](../../stdlib/bytes.mdk#L683)
+
 ### `Monoid Bytes`
 
 ```
 impl Monoid Bytes
 ```
+
+Types: [`Monoid`](core.md#monoid)
 
 The byte string of no bytes, the identity for `append` and `++`.
 
@@ -812,11 +931,15 @@ The byte string of no bytes, the identity for `append` and `++`.
 2
 ```
 
+[Source of `Monoid Bytes`](../../stdlib/bytes.mdk#L698)
+
 ### `Eq Bytes`
 
 ```
 impl Eq Bytes
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Two byte strings are equal when they hold the same bytes in the same
 order.
@@ -828,11 +951,15 @@ True
 False
 ```
 
+[Source of `Eq Bytes`](../../stdlib/bytes.mdk#L784)
+
 ### `Ord Bytes`
 
 ```
 impl Ord Bytes
 ```
+
+Types: [`Ord`](core.md#ord)
 
 Byte strings compare lexicographically, as the arrays of their bytes
 do: byte by byte from the front, with a prefix sorting before what
@@ -845,11 +972,15 @@ Lt
 Lt
 ```
 
+[Source of `Ord Bytes`](../../stdlib/bytes.mdk#L808)
+
 ### `Hashable Bytes`
 
 ```
 impl Hashable Bytes
 ```
+
+Types: [`Hashable`](core.md#hashable)
 
 Byte strings hash by their bytes, so `Bytes` can key a
 `hash_map.HashMap` or a `hash_set.HashSet`. Two byte strings that are
@@ -860,11 +991,15 @@ equal under `Eq Bytes` hash alike.
 True
 ```
 
+[Source of `Hashable Bytes`](../../stdlib/bytes.mdk#L856)
+
 ### `Debug Bytes`
 
 ```
 impl Debug Bytes
 ```
+
+Types: [`Debug`](core.md#debug)
 
 Renders as `Bytes "<hex>"`: lowercase, two digits per byte, with no
 separator between bytes. The rendering differs from that of the
@@ -876,4 +1011,6 @@ equivalent `Array Int`, so a `debug` dump tells the two apart.
 > debug (fromArrayAssumeByteDomain [||])
 "Bytes \"\""
 ```
+
+[Source of `Debug Bytes`](../../stdlib/bytes.mdk#L885)
 

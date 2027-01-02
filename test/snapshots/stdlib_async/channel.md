@@ -1,5 +1,5 @@
 # META
-source_lines=287
+source_lines=302
 stages=DESUGAR,MARK
 # SOURCE
 {- | Channels between tasks: a `Channel` is a bounded first-in first-out
@@ -110,7 +110,22 @@ freshLine _ = Line (Ref (D.fromList [])) (Ref 0)
 
    A send that is cancelled while it is parked, with its task or by an
    `async.timeout` around it, leaves nothing in the channel and does not
-   hold up the tasks that wait after it. -}
+   hold up the tasks that wait after it.
+
+   ```medaka
+   import async.{Async}
+   import async.channel as Channel
+   import async.channel.{Channel}
+
+   -- Sends every value, and closes the channel to say that there are no more.
+   produce : Channel a -> List a -> Async e Unit
+   produce ch [] = Channel.close ch
+   produce ch (x :: rest) = defer
+     sent <- Channel.send ch x
+     match sent
+       Ok () => produce ch rest
+       Err _ => deferPure ()
+   ``` -}
 export
 send : Channel a -> a -> Async e (Result ChannelClosed Unit)
 send ch x = deferThen (attempt (_ => sendNow ch x)) identity

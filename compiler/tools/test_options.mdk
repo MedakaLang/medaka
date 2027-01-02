@@ -5,6 +5,8 @@
 -- The verb itself, which reads argv into these, is `tools/test_verb.mdk`.
 
 import tools.doctest.{Engine(..), engineName}
+import driver.install_root.{installedRoot, libraryFiles, rootFault}
+import driver.native_abi.{nativeRootFault}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.probe_transcript.{PolicySource(..), testPolicyRef}
 import tools.run_policy.{absoluteIn, machineRemarks, readPolicy, testRemarks}
@@ -16,7 +18,7 @@ import args.{
   withStrictDash
 }
 import string.{trimAscii, split}
-import list.{unique}
+import list.{findMap, unique}
 import int as Int
 
 -- Which rows of the human report print: every row, or (`--quiet`) every row but
@@ -44,7 +46,8 @@ testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
   "  medaka test [--native | --engines eval,native,wasm,vm] [--json | --quiet]\n",
   "              [--filter <substring>] [--seed <n>] [--cases <n>]\n",
-  "              [--policy <file>] [file.mdk | dir]\n", "\n",
+  "              [--timeout <seconds>] [--policy <file>] [file.mdk | dir]\n",
+  "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
   "                      compiled native binary (the default; shorthand\n",
   "                      for --engines native)\n",
@@ -73,6 +76,10 @@ testHelpText = stringConcat [
   "                      affects a program under test's own random draws\n",
   "  --cases <n>           run each property with <n> generated cases\n",
   "                      instead of the default 100\n",
+  "  --timeout <seconds>  stop a test, a doctest or a property that runs longer,\n",
+  "                      report it as timed out, and go on with the next one;\n",
+  "                      without it nothing is stopped. Building the file is not\n",
+  "                      counted\n",
   "  --policy <file>      hold the run to the policy in <file>, the file\n",
   "                      `medaka run --policy` reads. Needs `--engines vm`: only\n",
   "                      the VM starts a program under a policy. Without one, a\n",
@@ -135,6 +142,7 @@ testArgSpec =
       value ["--filter"] "SUBSTRING" "run only matching examples",
       value ["--seed"] "N" "seed the property RNG",
       value ["--cases"] "N" "property cases per test",
+      value ["--timeout"] "SECONDS" "the longest one test may run",
       value ["--policy"] "FILE" "policy the vm engine's run is held to",
       internal
         (switch
@@ -167,6 +175,14 @@ parseTestCasesFlag a = match parseTestIntFlag "--cases" a
       Err "--cases requires a positive integer, got \{intToString n}"
     else
       Ok (Some n)
+
+-- `--timeout <seconds>`, a whole number of them from 1 up.
+export
+parseTestTimeoutFlag : Args -> Result String (Option Int)
+parseTestTimeoutFlag a = match parseTestIntFlag "--timeout" a
+  Ok (Some n) if n <= 0 =>
+    Err "--timeout requires a positive number of seconds, got \{intToString n}"
+  other => other
 
 -- `--engines <list>` and `--native` are MUTUALLY EXCLUSIVE — not "--engines
 -- silently wins". Letting one silently override the other reproduces, in
@@ -300,6 +316,22 @@ enginesReady (engine :: rest) = match probeBackendOf engine
     _ <- probeBackendReady backend
     enginesReady rest
   None => enginesReady rest
+
+-- Why no test can run from the install's root under [engines]: what one of them
+-- reads is not there.  The root is every file's, so this is asked once.
+export
+enginesRootFault : List Engine -> <IO> Option String
+enginesRootFault engines =
+  let root = installedRoot ()
+  findMap (engine => engineRootFault engine root) engines
+
+engineRootFault : Engine -> String -> <IO> Option String
+engineRootFault engine root =
+  let user = "`medaka test --engines \{engineName engine}`"
+  match engine
+    EngNative => nativeRootFault user root
+    EngWasm => rootFault user root (libraryFiles ++ ["test/wasm/run.js"])
+    _ => rootFault user root libraryFiles
 
 export
 engineNotReady : String -> String -> String

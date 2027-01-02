@@ -405,7 +405,7 @@ semantic versions, zip and tar, locale and translation, OS threads.
 what they would be used for, and no reference library outside Haskell carries them.
 The monoid newtypes from the same list wait on a call site that wants `foldMap`.
 
-**Names that should leave the published surface.** The reference at `docs/stdlib/index.md` is
+**Names that should leave the published surface.** The reference at `docs/stdlib/all-names.md` is
 the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 
 | Name | Where | Proposal |

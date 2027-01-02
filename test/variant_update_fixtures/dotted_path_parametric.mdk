@@ -1,0 +1,15 @@
+-- Two constructors give the field different instances of one type.
+data Box a = Box { it : a, n : Int }
+data T a b = A { l : Box a, k : b } | B { l : Box b }
+
+f : T a b -> T a b
+f (t@(A { ... })) = A { t | l.n = 9 }
+f (t@(B { ... })) = B { t | l.n = 8 }
+
+pr : T Int String -> String
+pr (A { l, k }) = "\{l.it} \{l.n} \{k}"
+pr (B { l }) = "\{l.it} \{l.n}"
+
+main =
+  println (pr (f A { l = Box { it = 5, n = 1 }, k = "k" }))
+  println (pr (f B { l = Box { it = "s", n = 1 } }))

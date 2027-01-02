@@ -1,7 +1,10 @@
 -- Sibling test for `compiler/driver/cli_diagnostics.mdk`: what `check`, `run` and
 -- `build` print about a program of several modules.  Each case writes a project,
 -- runs a verb on its `main.mdk` and grades the whole of standard error, so an
--- added, missing or repeated diagnostic fails it.
+-- added, missing or repeated diagnostic fails it.  The cases state the wording, so the
+-- code at the end of each message is left out (`medakaSays`); that the code is printed
+-- is a case of `diagnostics_test.mdk`, and which one is pinned by
+-- `test/error_quality_fixtures/`.
 
 import test.{
   Expectation(..), expectAll, expectEach, expectEqual, expectTextContainsAll,
@@ -9,8 +12,12 @@ import test.{
 }
 import test_process.{boundedVerb, medakaBin, underRoot, withScratchDir}
 import fs.{makeDirAll}
-import list.{drop, head, mapWithIndex, scan, sort, take, zip}
-import string.{contains, join, repeat, replaceAll, split, startsWith, toChars}
+import list.{drop, findMap, head, mapWithIndex, scan, sort, take, zip}
+import string.{
+  contains, join, repeat, replaceAll, split, splitLines, splitOnce, startsWith,
+  stripSuffix, toChars, unlines
+}
+import support.diag_codes.{allDiagCodes, codeText}
 import support.path.{dirOf}
 
 -- A project's files, by path under its directory.
@@ -34,6 +41,23 @@ isLocated : String -> String -> Bool
 isLocated dir line =
   length (split "\{dir}/" line) > 1 && length (split "|" line) == 1
 
+-- `medaka` run with [args]: its exit code and output, without the codes of its messages.
+medakaSays : List String -> <Exec, IO> Result String (Int, String, String)
+medakaSays args =
+  map
+    ((code, out, err) => (code, out, uncoded err))
+    (boundedVerb (medakaBin ()) args)
+
+-- [text] without the diagnostic codes its lines end with.
+uncoded : String -> String
+uncoded text = join "\n" (map uncodedLine (split "\n" text))
+
+uncodedLine : String -> String
+uncodedLine line =
+  optionOr
+    line
+    (findMap (c => stripSuffix " [\{codeText c}]" line) allDiagCodes)
+
 -- The exit code and standard output of [verb] on [entry] of the project [files],
 -- and the diagnostics on its standard error.
 runVerb : String ->
@@ -44,7 +68,7 @@ runVerb : String ->
 runVerb dir files entry verb = do
   _ <- writeFiles dir files
   let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
-  (code, out, err) <- boundedVerb (medakaBin ()) (words ++ ["\{dir}/\{entry}"])
+  (code, out, err) <- medakaSays (words ++ ["\{dir}/\{entry}"])
   pure (code, out, located dir err)
 
 -- Whether [verb] on [files] exits [code] with exactly the diagnostics [expected].
@@ -700,7 +724,7 @@ lines : List String ->
 lines marks files expected = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir files
-    boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+    medakaSays ["check", "\{dir}/main.mdk"]
   match ran
     Err e => fail e
     Ok (_, _, err) =>
@@ -993,7 +1017,7 @@ main = println "x"
   withScratchDir (dir =>
     let ran = do
       _ <- writeFiles dir files
-      boundedVerb (medakaBin ()) ["check", "--json", "\{dir}/main.mdk"]
+      medakaSays ["check", "--json", "\{dir}/main.mdk"]
     match ran
       Err e => fail e
       Ok (_, out, _) =>
@@ -1016,7 +1040,7 @@ advises : Files ->
 advises files expected helps followed = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir files
-    boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+    medakaSays ["check", "\{dir}/main.mdk"]
   match ran
     Err e => fail e
     Ok (_, _, err) =>
@@ -2580,7 +2604,7 @@ test "the prelude as the entry is refused for its missing main by every verb tha
   let refused =
     verb => withScratchDir (dir =>
       let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
-      match boundedVerb (medakaBin ()) (words ++ [entry])
+      match medakaSays (words ++ [entry])
         Err e => fail e
         Ok (code, _, err) =>
           expectEqual
@@ -2856,7 +2880,7 @@ test "`check --types` prints a type the module shadows with its module" = withSc
       """
     let ran = do
       _ <- writeFiles dir (only source)
-      boundedVerb (medakaBin ()) ["check", "--types", "\{dir}/main.mdk"]
+      medakaSays ["check", "--types", "\{dir}/main.mdk"]
     match ran
       Err e => fail e
       Ok (code, out, _) =>
@@ -2869,6 +2893,91 @@ test "`check --types` prints a type the module shadows with its module" = withSc
               |> filter (l => startsWith "own" l || startsWith "found" l)
               |> sort,
           ))
+
+test "`check --quiet` prints the verdict and the diagnostics, and no type" = withScratchDir
+  (dir =>
+    let whole = "\{dir}/main.mdk"
+    let wrong = "\{dir}/wrong.mdk"
+    let several = "\{dir}/several.mdk"
+    let ran args = do
+      _ <- writeFiles dir [
+        ("lib.mdk", unlines ["export", "size = 2"]),
+        ("main.mdk", unlines ["a = 1", "main = println a"]),
+        ("several.mdk", unlines ["import lib.{size}", "main = println size"]),
+        ("wrong.mdk", "a = 1 + True\n"),
+      ]
+      medakaSays ("check" :: args)
+    expectEach [
+      (
+        "one file",
+        expectEqual
+          (Ok (0, "-- \{whole}: ok (2 declaration(s) checked, 0 errors)\n", ""))
+          (ran ["--quiet", whole]),
+      ),
+      (
+        "a file with an import",
+        expectEqual
+          (Ok (0, ["-- \{several}: ok"], ""))
+          (map
+            ((code, out, err) => (
+              code,
+              map
+                (l => optionOr l (map fst (splitOnce " (" l)))
+                (splitLines out),
+              err,
+            ))
+            (ran ["--quiet", several])),
+      ),
+      (
+        "an error is as without it",
+        expectEqual (ran [wrong]) (ran ["--quiet", wrong]),
+      ),
+      (
+        "beside a flag that asks for another output",
+        expectEqual
+          [
+            Ok (1, "", "medaka check: --quiet and --json do not combine\n"),
+            Ok (1, "", "medaka check: --quiet and --types do not combine\n"),
+          ]
+          [ran ["--quiet", "--json", whole], ran ["--types", "--quiet", whole]],
+      ),
+    ])
+
+test "an update that assigns a field its record lacks names the record and its fields" =
+  let fields = join ", " (map (n => "f\{intToString n} : Int") [1..=20])
+  let shown = join ", " (map (n => "`f\{intToString n}`") [1..=16])
+  let updated =
+    declared name => unlines [
+      "data O = { \{declared} }",
+      "",
+      "f : O -> O",
+      "f o = { o | \{name} = 2 }",
+      "",
+      "main = println 1",
+    ]
+  expectEach [
+    (
+      "a field nothing declares",
+      saysWithHelp (updated "size : Int, name : String" "args") [
+        "error: main.mdk:4:6: no field `args` in `O`",
+        "  help: `O` has the fields `size`, `name`",
+      ],
+    ),
+    (
+      "a field near one of them",
+      saysWithHelp (updated "size : Int, name : String" "sizf") [
+        "error: main.mdk:4:6: no field `sizf` in `O`",
+        "  help: did you mean `size`?",
+      ],
+    ),
+    (
+      "a record of many fields",
+      saysWithHelp (updated fields "args") [
+        "error: main.mdk:4:6: no field `args` in `O`",
+        "  help: `O` has the fields \{shown}, and 4 more",
+      ],
+    ),
+  ]
 
 test "a second interface of one name is one error, whichever of the two an impl fits" =
   let twice first second =
@@ -3035,7 +3144,7 @@ test "a long source line is shown around its error, with the caret under it" = w
       _ <- writeFiles
         dir
         (only "main = println (length [\{filler}\"x\", 1, \{filler}\"y\"])\n")
-      boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+      medakaSays ["check", "\{dir}/main.mdk"]
     match ran
       Err e => fail e
       Ok (_, _, err) => match filter isExcerpt (split "\n" err)
@@ -3073,7 +3182,7 @@ held : String ->
 held source policy args judge = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir [("main.mdk", source), ("p.toml", policy)]
-    boundedVerb (medakaBin ()) (args dir)
+    medakaSays (args dir)
   judge ran)
 
 test "a direction override in a path is escaped in every report" =
@@ -3658,7 +3767,7 @@ says : Files ->
 says files args code shown = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir files
-    boundedVerb (medakaBin ()) (args dir)
+    medakaSays (args dir)
   match ran
     Err e => fail e
     Ok (got, out, err) => expectAll [
@@ -3913,8 +4022,10 @@ test "an error in an impl's head or `requires` is reported at the impl, once" =
 -- ── a row an alias brings ─────────────────────────────────────────────────
 
 test "a row an alias brings is printed as its use gives it, with the alias" =
+  let own at row =
+    "error: main.mdk:\{at}: the row <\{row}> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <\{row}> B`"
   let under row alias =
-    "error: main.mdk:3:11: the row <\{row}>, which the alias `\{alias}` brings, is written under the row <>, and a result carries one row; write the atoms in one row, <\{row}>"
+    "error: main.mdk:3:14: the row <\{row}>, which the alias `\{alias}` brings, is written under the row <>, and a result carries one row; write the atoms in one row, <\{row}>"
   let stray at row alias =
     "error: main.mdk:\{at}: the row <\{row}>, which the alias `\{alias}` brings, is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <\{row}> B`"
   let using alias result value =
@@ -3925,16 +4036,30 @@ test "a row an alias brings is printed as its use gives it, with the alias" =
       "two rows of a result",
       checks
         (using
-          "type NN (e : Effect) a = <> (<e> a)"
-          "NN <Stdout, Env \"HOME\"> Int"
+          "type E (e : Effect) a = <e> a"
+          "<> E <Stdout, Env \"HOME\"> Int"
           "1")
-        [under "Stdout, Env \"HOME\"" "NN"],
+        [under "Stdout, Env \"HOME\"" "E"],
+    ),
+    (
+      "two rows of a result in the alias itself",
+      checks
+        (using "type NN (e : Effect) a = <> (<e> a)" "NN <Stdout> Int" "1")
+        [
+          "error: main.mdk:1:5: the row <e> is written under the row <>, and a result carries one row; write the atoms in one row, <e>",
+        ],
     ),
     (
       "a row on no arrow",
       checks
+        (using "type E (e : Effect) a = <e> a" "List (E <Stdout> Int)" "[1]")
+        [stray "3:17" "Stdout" "E"],
+    ),
+    (
+      "a row on no arrow in the alias itself",
+      checks
         (using "type MM (e : Effect) a = List (<e> a)" "MM <Stdout> Int" "[1]")
-        [stray "3:11" "Stdout" "MM"],
+        [own "1:25" "e"],
     ),
     (
       "an authority the use gives",
@@ -3943,9 +4068,7 @@ test "a row an alias brings is printed as its use gives it, with the alias" =
           "type RD (p : Authority FileRead) a = List (<FileRead p> a)"
           "RD \"a/*\" Int"
           "[1]")
-        [
-          "error: main.mdk:1:44: the row <FileRead p> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <FileRead p> B`",
-        ],
+        [own "1:44" "FileRead p"],
     ),
     (
       "an alias of an alias",
@@ -4126,9 +4249,15 @@ test "a file with a syntax error is not kept as clean, and `fmt` leaves it" = wi
       _ <- writeFiles dir [("main.mdk", brokenProgram)]
       (_, _, first) <- checked ()
       (code, _, again) <- checked ()
-      (fmtCode, _, _) <- boundedVerb (medakaBin ()) ["fmt", "--write", path]
+      (fmtCode, _, _) <- medakaSays ["fmt", "--write", path]
       after <- mapErr display (readFile path)
-      pure (code, located dir first, located dir again, fmtCode, after)
+      pure (
+        code,
+        located dir (uncoded first),
+        located dir (uncoded again),
+        fmtCode,
+        after,
+      )
     expectEqual (Ok (1, brokenErrors, brokenErrors, 1, brokenProgram)) ran)
 
 test "`lint` lists each syntax error" = withScratchDir (dir =>
@@ -4284,7 +4413,7 @@ test "what this language writes in another way is named, and writing it so is ac
       f : P -> P
       f p = { p | nam = "x" }
       """
-      "4:6: unknown field `nam`"
+      "4:6: no field `nam` in `P`"
       ["did you mean `name`?"]
       """
       data P = { name : String, age : Int }
@@ -4493,3 +4622,732 @@ test "an argument in the place of another is one mismatch, not one for each read
         """,
       ),
     ]
+
+-- ── a hint that is followed ───────────────────────────────────────────────
+
+-- The headlines and helps of `check` on [src], without the file's name.
+saysWithHelp : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+saysWithHelp src expected =
+  lines ["error: ", "  help: "] [("main.mdk", src)] expected
+
+-- [src] is a program some hint tells its reader to write.
+followed : String -> <Exec, IO, FileRead, FileWrite> Expectation
+followed src = headlines [("main.mdk", src)] []
+
+test "a module written as a value is answered with the member's spelling" = expectEach
+  [
+    (
+      "imported",
+      saysWithHelp
+        """
+        import list
+        import string as S
+
+        a = list.length [1]
+        b = list.sort [2, 1]
+        c = string.toUpper "x"
+        d = list.nosuch 1
+        """
+        [
+          "error: main.mdk:4:4: unbound variable `list`: `list` is an imported module, not a value; write `length`",
+          "error: main.mdk:5:4: unbound variable `list`: `list` is an imported module, not a value; write `List.sort`",
+          "error: main.mdk:6:4: unbound variable `string`: `string` is an imported module, not a value; write `S.toUpper`",
+          "error: main.mdk:7:4: unbound variable `list`: `list` is an imported module, not a value; a name of it is written `List.name`, or bound by `import list.{name}`",
+        ],
+    ),
+    (
+      "not imported",
+      saysWithHelp """
+        a = list.length [1]
+        b = list.sort [2, 1]
+        """ [
+        "error: main.mdk:1:4: unbound variable `list`: `list` is a module, not a value, and does not define `length`; write `length` alone",
+        "error: main.mdk:2:4: unbound variable `list`: `list` is a module this file does not import; write `import list` and `List.sort`, or `import list.{sort}` to bind the name alone",
+      ],
+    ),
+    (
+      "the file's own `length` is not offered for the module's",
+      saysWithHelp
+        """
+        import list
+
+        length : Int -> Int
+        length n = n
+
+        a = list.length [1]
+        """
+        [
+          "error: main.mdk:6:4: unbound variable `list`: `list` is an imported module, not a value; a name of it is written `List.name`, or bound by `import list.{name}`",
+        ],
+    ),
+    (
+      "followed",
+      followed
+        """
+        import list
+        import string as S
+
+        main = println (debug (length [1], List.sort [2, 1], S.toUpper "x"))
+        """,
+    ),
+  ]
+
+test "a type written as a value is said to be a type" = expectEach [
+  (
+    "in an expression and in a pattern",
+    saysWithHelp
+      """
+      data Colour = Red | Blue
+
+      a n = Unit
+      b = Colour
+      c x = match x
+        Unit => 1
+      """
+      [
+        "error: main.mdk:3:6: unbound variable `Unit`: `Unit` is a type, not a value; its value is written `()`",
+        "error: main.mdk:4:4: unbound variable `Colour`: `Colour` is a type, not a value",
+        "error: main.mdk:6:2: unknown constructor `Unit`: `Unit` is a type, not a value; its value is written `()`",
+      ],
+  ),
+  (
+    "before a member it is a qualifier",
+    saysWithHelp "a = Int.parse \"3\"\n" [
+      "error: main.mdk:1:4: unbound variable `Int`",
+      "  help: add `import int`, which binds the qualifier `Int`",
+    ],
+  ),
+  (
+    "a constructor of `Rep` and an internal primitive are no candidates",
+    saysWithHelp "a = RUni\n" ["error: main.mdk:1:4: unbound variable `RUni`"],
+  ),
+]
+
+test "a module's name joined to its member is answered with the qualified name" = expectEach
+  [
+    (
+      "no import",
+      saysWithHelp
+        """
+        a = arrayGet 0 [|1|]
+        b = listReverse [1]
+        c = listLength [1]
+        """
+        [
+          "error: main.mdk:1:4: unbound variable `arrayGet`",
+          "  help: did you mean `Array.get`? add `import array`",
+          "error: main.mdk:2:4: unbound variable `listReverse`",
+          "  help: did you mean `List.reverse`? add `import list`",
+          "error: main.mdk:3:4: unbound variable `listLength`",
+          "  help: did you mean `length`?",
+        ],
+    ),
+    (
+      "under an alias",
+      saysWithHelp """
+import array as A
+
+a = arrayGet 0 [|1|]
+""" [
+        "error: main.mdk:3:4: unbound variable `arrayGet`",
+        "  help: did you mean `A.get`?",
+      ],
+    ),
+    (
+      "a near name of the file's own comes first",
+      saysWithHelp
+        """
+        arrayGett : Int -> Int
+        arrayGett n = n
+
+        a = arrayGet 1
+        """
+        [
+          "error: main.mdk:4:4: unbound variable `arrayGet`",
+          "  help: did you mean `arrayGett`?",
+        ],
+    ),
+    (
+      "followed",
+      followed
+        """
+        import array as A
+        import list
+
+        main = println (debug (A.get 0 [|1|], List.reverse [1], length [1]))
+        """,
+    ),
+  ]
+
+test "a member that another module holds is answered with a call" = expectEach [
+  (
+    "imported by name",
+    saysWithHelp
+      """
+      import async.{spawn}
+      import fs.{readDir}
+      import json.{getField}
+      import process.{options}
+      import string.{joinWith, parseFloat, replace, toInt}
+      """
+      [
+        "error: main.mdk:1:14: module `async` has no export `spawn`",
+        "  help: `Scope.spawn owner task` of `import async.scope` starts a task in the scope `owner`, which `scope (owner => …)` opens",
+        "error: main.mdk:2:11: module `fs` has no export `readDir`",
+        "  help: did you mean `listDir`?",
+        "error: main.mdk:3:13: module `json` has no export `getField`",
+        "  help: did you mean `get`?",
+        "error: main.mdk:4:16: module `process` has no export `options`",
+        "  help: did you mean `spawnOptions`?",
+        "error: main.mdk:5:15: module `string` has no export `joinWith`",
+        "  help: did you mean `join`?",
+        "error: main.mdk:5:25: module `string` has no export `parseFloat`",
+        "  help: `Float.parse s` of `import float` reads a `Float` from a `String`",
+        "error: main.mdk:5:37: module `string` has no export `replace`",
+        "  help: did you mean `replaceAll`? `replaceFirst` replaces the first occurrence alone",
+        "error: main.mdk:5:46: module `string` has no export `toInt`",
+        "  help: `Int.parse s` of `import int` reads an `Int` from a `String`",
+      ],
+  ),
+  (
+    "under a qualifier, and unqualified",
+    saysWithHelp
+      """
+      import string
+
+      a = String.toInt "1"
+      b = String.replace "a" "b" "c"
+      c = optionToList (Some 1)
+      d = maybeToList (Some 1)
+      """
+      [
+        "error: main.mdk:3:4: unbound variable `String.toInt`: module `string` has no export `toInt`",
+        "  help: `Int.parse s` of `import int` reads an `Int` from a `String`",
+        "error: main.mdk:4:4: unbound variable `String.replace`: module `string` has no export `replace`",
+        "  help: did you mean `String.replaceAll`? `replaceFirst` replaces the first occurrence alone",
+        "error: main.mdk:5:4: unbound variable `optionToList`",
+        "  help: did you mean `toList`?",
+        "error: main.mdk:6:4: unbound variable `maybeToList`",
+        "  help: did you mean `toList`? (Haskell's `maybeToList` is `toList` in Medaka)",
+      ],
+  ),
+  (
+    "another language's name for the module",
+    saysWithHelp "a = Str.replace \"a\" \"b\" \"c\"\n" [
+      "error: main.mdk:1:4: unbound variable `Str.replace`",
+      "  help: did you mean `String.replaceAll`? add `import string`; `replaceFirst` replaces the first occurrence alone",
+    ],
+  ),
+  (
+    "followed",
+    followed
+      """
+      import float
+      import fs.{listDir}
+      import int
+      import json.{get}
+      import process.{spawnOptions}
+      import string.{join}
+      import string
+
+      parsed = (Int.parse "1", Float.parse "1.5", toList (Some 1))
+
+      replaced =
+        String.replaceAll "a" "b" "c" ++ String.replaceFirst "a" "b" "c"
+
+      field = get "a"
+
+      options = spawnOptions
+
+      main =
+        println (debug parsed ++ replaced ++ join "," ["a"])
+        println (isOk (listDir "."))
+      """,
+  ),
+]
+
+test "`Scope.spawn` without its module is answered with the import" =
+  let program imports =
+    """
+    import async.{Async, liftIO, scope\{imports}
+
+    say : String -> Async <Stdout | e> Unit
+    say s = liftIO (_ => putStrLn s)
+
+    main : Async <Stdout> Unit
+    main = scope (owner => defer
+      Scope.spawn owner (say "a")
+      say "b")
+    """
+  let missing = [
+    "error: main.mdk:8:2: unbound variable `Scope`",
+    "  help: add `import async.scope`, which binds the qualifier `Scope`",
+  ]
+  expectEach [
+    ("the type not imported", saysWithHelp (program "}") missing),
+    ("the type imported", saysWithHelp (program ", Scope}") missing),
+    ("followed", followed (program "}\nimport async.scope")),
+    (
+      "a constructor of the library's type",
+      saysWithHelp """
+import async.{Scope(..)}
+
+a = 1
+""" [
+        "error: main.mdk:1:14: `Scope` exports no constructors from module `async`, which exports it abstractly; remove `(..)`",
+      ],
+    ),
+  ]
+
+test "a `do` block of plain statements is told to be a plain block" = expectEach
+  [
+    (
+      "every statement is plain",
+      saysWithHelp """
+main = do
+  println 1
+  println 2
+""" [
+        "error: main.mdk:2:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+        "  help: no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`",
+      ],
+    ),
+    (
+      "a later statement is an `Option`",
+      saysWithHelp """
+main () = do
+  println 1
+  Some 2
+""" [
+        "error: main.mdk:2:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+        "  help: a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+      ],
+    ),
+    ("followed", followed """
+main =
+  println 1
+  println 2
+"""),
+  ]
+
+test "`forEach` of a function that returns `Unit` is answered with `each`" = expectEach
+  [
+    (
+      "the prelude's",
+      saysWithHelp "main = forEach println [1, 2]\n" [
+        "error: main.mdk:1:15: type mismatch: a Unit vs Unit",
+        "  help: `forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`",
+      ],
+    ),
+    ("followed", followed "main = each println [1, 2]\n"),
+  ]
+
+test "a statement read as an argument inside brackets is told so" =
+  let statements body =
+    """
+    say : String -> Int -> <Stdout> Unit
+    say s n = println (s ++ debug n)
+
+    twice : (Int -> <Stdout> Unit) -> <Stdout> Unit
+    twice f =
+      f 1
+      f 2
+
+    main = twice (n =>\{body}
+    """
+  expectEach [
+    (
+      "on the line of the `=>`",
+      saysWithHelp (statements " say \"a\" n\n  say \"b\" n)") [
+        "error: main.mdk:9:19: `say` takes 2 arguments but is applied to 3",
+        "  help: `say` on line 10 is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own",
+      ],
+    ),
+    (
+      "one argument too many on a single line",
+      saysWithHelp (statements " say \"a\" n n)") [
+        "error: main.mdk:9:19: `say` takes 2 arguments but is applied to 3",
+      ],
+    ),
+    ("followed", followed (statements "\n  say \"a\" n\n  say \"b\" n)")),
+  ]
+
+-- ── calls and names written as another language writes them ───────────────
+
+test "a tuple with more arguments after it is no call written f(a, b)" = checks
+  (only
+    """
+      holds : String -> String -> Bool
+      holds a b = a == b
+
+      h : List (String, Int) -> Bool
+      h pairs = holds ("a", 1) pairs
+
+      main = println (h [])
+      """)
+  [
+    "error: main.mdk:5:16: type mismatch: String vs (String, a)",
+    "error: main.mdk:5:25: type mismatch: String vs List (String, Int)",
+  ]
+
+test "a tuple apart from a function that takes more is no call written f(a, b)" =
+  advises
+    (only
+      """
+      f : String -> Int -> Int -> Int
+      f _ b c = b + c
+
+      main = println (f ("a", 1) 2 3)
+      """)
+    ["error: main.mdk:4:18: type mismatch: String vs (String, a)"]
+    []
+    (only
+      """
+      f : (String, Int) -> Int -> Int -> Int
+      f _ b c = b + c
+
+      main = println (f ("a", 1) 2 3)
+      """)
+
+test "a macro call is told to drop the `!`, and a `Ref` read by mistake is not" =
+  let isMacro = "Medaka has no macros, and a `!` reads a `Ref`; write "
+  let isRef =
+    "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"
+  expectEach [
+    (
+      "a string",
+      advises
+        (only "main = println!(\"hi\")\n")
+        ["error: main.mdk:1:14: type mismatch: String vs Ref a"]
+        ["\{isMacro}`println \"hi\"`"]
+        (only "main = println \"hi\"\n"),
+    ),
+    (
+      "a format string and its values",
+      advises
+        (only """
+          x = 3
+          main = println!("x is {}", x)
+          """)
+        ["error: main.mdk:2:14: type mismatch: (String, Int) vs Ref a"]
+        [
+          "\{isMacro}one string with the values inside it, as in `println \"x is \\{x}\"`",
+        ]
+        (only """
+          x = 3
+          main = println "x is \\{x}"
+          """),
+    ),
+    (
+      "a `!` apart from the function",
+      advises
+        (only """
+          s = "a"
+          main = println !s
+          """)
+        ["error: main.mdk:2:15: type mismatch: String vs Ref a"]
+        [isRef]
+        (only """
+          s = Ref "a"
+          main = println !s
+          """),
+    ),
+    ("a `Ref` read", checks (only """
+      r = Ref 1
+      main = println(!r)
+      """) []),
+  ]
+
+test "a type's constructor written `T::C` is told to drop the type" = expectEach
+  [
+    (
+      "in a pattern and in a value",
+      advises
+        (only
+          """
+        data Shape = Circle Float | Square Float
+
+        area : Shape -> Float
+        area s = match s
+          Shape::Circle r => r
+          Shape::Square r => r
+
+        main = println (area (Shape::Circle 1.0))
+        """)
+        [
+          "error: main.mdk:5:2: unknown constructor `Shape::Circle`: `Shape` is a type, not a module; write `Circle` alone",
+          "error: main.mdk:6:2: unknown constructor `Shape::Square`: `Shape` is a type, not a module; write `Square` alone",
+          "error: main.mdk:8:22: unbound variable `Shape::Circle`: `Shape` is a type, not a module; write `Circle` alone",
+        ]
+        []
+        (only
+          """
+        data Shape = Circle Float | Square Float
+
+        area : Shape -> Float
+        area s = match s
+          Circle r => r
+          Square r => r
+
+        main = println (area (Circle 1.0))
+        """),
+    ),
+    (
+      "at the head of a list",
+      checks
+        (only """
+          data C = Red | Blue
+
+          cs = C::Red :: []
+
+          main = println 1
+          """)
+        [
+          "error: main.mdk:3:5: unbound variable `C::Red`: `C` is a type, not a module; write `Red` alone",
+        ],
+    ),
+    (
+      "a cons of two constructors",
+      checks
+        (only """
+          data C = Red | Blue
+
+          cs = Red::Blue::[]
+
+          main = println 1
+          """)
+        [],
+    ),
+  ]
+
+test "`await` is told that a call answers where it stands" = expectEach [
+  (
+    "with no import",
+    advises
+      (only
+        """
+        main = match await readFile "a"
+          Ok t => println t
+          Err _ => println "none"
+        """)
+      [
+        "error: main.mdk:1:13: unbound variable `await`: a call does its I/O where it stands and returns its result, so drop `await`; `import async.{await}` is for a started `Task`",
+      ]
+      []
+      (only
+        """
+        main = match readFile "a"
+          Ok t => println t
+          Err _ => println "none"
+        """),
+  ),
+  (
+    "where the module is imported",
+    checks (only """
+      import async
+
+      main = println (await 1)
+      """) [
+      "error: main.mdk:3:16: unbound variable `await`",
+    ],
+  ),
+]
+
+test "a name in snake case is found in camel case" = expectEach [
+  (
+    "a module's export",
+    advises
+      (only "main = println (to_upper \"a\")\n")
+      ["error: main.mdk:1:16: unbound variable `to_upper`"]
+      ["did you mean `toUpper`? add `import string.{toUpper}`"]
+      (only """
+        import string.{toUpper}
+
+        main = println (toUpper "a")
+        """),
+  ),
+  (
+    "under a qualifier",
+    advises
+      (only """
+        import string as S
+
+        main = println (S.to_upper "a")
+        """)
+      [
+        "error: main.mdk:3:16: unbound variable `S.to_upper`: module `string` has no export `to_upper`",
+      ]
+      ["did you mean `S.toUpper`?"]
+      (only """
+        import string as S
+
+        main = println (S.toUpper "a")
+        """),
+  ),
+  (
+    "the file's own",
+    advises
+      (only """
+        countAll xs = length xs
+
+        main = println (count_all [1])
+        """)
+      ["error: main.mdk:3:16: unbound variable `count_all`"]
+      ["did you mean `countAll`?"]
+      (only """
+        countAll xs = length xs
+
+        main = println (countAll [1])
+        """),
+  ),
+]
+
+test "a name for what the library does another way is told the call" = expectEach
+  [
+    (
+      "every pair",
+      advises
+        (only "main = println (length (cartesianProduct [1, 2] [3]))\n")
+        ["error: main.mdk:1:24: unbound variable `cartesianProduct`"]
+        ["`map2 (x y => (x, y)) xs ys` pairs each `x` with each `y`"]
+        (only "main = println (length (map2 (x y => (x, y)) [1, 2] [3]))\n"),
+    ),
+    (
+      "a field of a JSON value",
+      advises
+        (only
+          """
+          import json as Json
+
+          name j = Json.getString "name" j
+
+          main = println 1
+          """)
+        [
+          "error: main.mdk:3:9: unbound variable `Json.getString`: module `json` has no export `getString`",
+        ]
+        [
+          "`andThen (Json.get \"name\" j) Json.asString` of `import json` reads a `String` from a field",
+        ]
+        (only
+          """
+          import json
+
+          name j = andThen (Json.get "name" j) Json.asString
+
+          main = println 1
+          """),
+    ),
+  ]
+
+test "a number type of another language in a signature is told the type" =
+  advises
+    (only """
+      f : i32 -> i32
+      f x = x + 1
+
+      main = println (f 1)
+      """)
+    [
+      "error: main.mdk:2:6: the body of `f` requires `Num i32`, which its signature does not declare; a lowercase name in a type is a type variable, and the type is `Int`, or `I32` for exactly 32 bits",
+    ]
+    []
+    (only """
+      f : Int -> Int
+      f x = x + 1
+
+      main = println (f 1)
+      """)
+
+-- ── aliases in their own arguments ────────────────────────────────────────
+
+test "an alias in an argument of itself selects the instance of what it stands for" =
+  let program =
+    head arg =>
+      only
+        "type L a = List a\ntype Arrow a b = a -> b\n\ninterface K a where\n  size : a -> Int\n\nimpl K (\{head}) where\n  size _ = 7\n\nmain = println (size \{arg})\n"
+  expectEach [
+    ("a list of lists", prints (program "L (L Int)" "[[1]]") "7\n"),
+    ("through a pair", prints (program "L (Int, L Int)" "[(1, [2])]") "7\n"),
+    (
+      "an arrow",
+      prints
+        (program
+          "Arrow Int (Arrow Int Int)"
+          "((a b => a + b) : Int -> Int -> Int)")
+        "7\n",
+    ),
+  ]
+
+test "a cyclic alias in an instance's head is reported as one" = checks
+  (only
+    """
+    type C a = List (C a)
+
+    interface K a where
+      size : a -> Int
+
+    impl K (C Int) where
+      size _ = 7
+
+    main = println 1
+    """)
+  [
+    "error: main.mdk:1:11: type alias `C` is recursive; a type alias cannot refer to itself, so declare a `data` type instead",
+  ]
+
+-- ── authorities of two orders ─────────────────────────────────────────────
+
+test "a bound on a function with no signature says which value compares another way" =
+  let program =
+    bound =>
+      only
+        "sinkT : String @\{bound} -> String\nsinkT s = s\n\ng v = sinkT v\n\nt : String @FileRead \"a/x\"\nt = \"a/x\"\n\nmain = println (g t)\n"
+  advises
+    (program "\"a/*\"")
+    [
+      "error: main.mdk:9:16: `g` needs \"a/x\", which compares paths, to lie within \"a/*\", which compares text; one pattern admits different strings in each, so name the label in the bound, as in `@FileRead \"a/*\"`",
+    ]
+    []
+    (program "FileRead \"a/*\"")
+
+test "the label to name in a bound is one the program has" =
+  let program =
+    bound =>
+      only
+        "effect FileRead Prefix\n\nt : String @FileWrite \"a/x\"\nt = \"a/x\"\n\nu : String @\{bound}\nu = t\n\nmain = println u\n"
+  advises
+    (program "\"a/*\"")
+    [
+      "error: main.mdk:7:4: `u` reaches \"a/x\", which compares paths, where its declared bound \"a/*\" compares text; one pattern admits different strings in each, so name the label in the bound, as in `@FileWrite \"a/*\"`",
+    ]
+    []
+    (program "FileWrite \"a/*\"")
+
+test "`check --types` prints a text read under a label as a signature may write it" =
+  let web = "effect Web Product (Host : Prefix, Method : Set)\n"
+  let typed text = withScratchDir
+    (dir => match runVerb dir (only text) "main.mdk" ["check", "--types"]
+      Err e => fail (debug e)
+      Ok (_, out, diags) =>
+        expectEqual
+          ([], True)
+          (
+            diags,
+            all
+              (line => elem line (split "\n" out))
+              (split "\n" text |> filter (startsWith "k : ")),
+          ))
+  let signed ty = "\{web}k : \{ty}\nk = \"a/x\"\n\nmain = println 1\n"
+  expectEach [
+    ("one host", typed (signed "String @Web \"a/*\"")),
+    ("several", typed (signed "String @(Web \"a/*\" | Web \"b/*\")")),
+    ("the built-in label", typed (signed "String @FileRead \"a/*\"")),
+    (
+      "a label of the program's own in place of it",
+      typed ("effect FileRead Prefix\n" ++ signed "String @FileWrite \"a/*\""),
+    ),
+    ("text", typed (signed "String @\"a/*\"")),
+  ]

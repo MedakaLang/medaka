@@ -34,7 +34,7 @@ rule =
       summary =
         "two-clause `[]`/`(x :: xs)` recursion that conses a per-element transform onto the recursive call — a hand-written `map` (suggest-only)",
       doc =
-        "A two-clause `[]` / `(x :: xs)` recursion that conses a per-element transform onto the recursive call is a hand-written `map`. Suggest-only.\n\nBefore:\n  go [] = []\n  go (x :: xs) = f x :: go xs\nAfter:\n  map f",
+        "A function with a clause for `[]` and a clause for `x :: xs` that applies one function to each element and calls itself on the rest. That is `map`.\n\nBefore:\n  double : Int -> Int\n  double n = n * 2\n\n  doubleAll : List Int -> List Int\n  doubleAll [] = []\n  doubleAll (x :: xs) = double x :: doubleAll xs\n\n  main = println (doubleAll [1, 2, 3])\nAfter:\n  double : Int -> Int\n  double n = n * 2\n\n  doubleAll : List Int -> List Int\n  doubleAll xs = map double xs\n\n  main = println (doubleAll [1, 2, 3])",
       category = Style,
       scope = Universal,
       ratchet = Baselined,

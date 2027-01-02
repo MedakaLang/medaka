@@ -3,7 +3,10 @@
 -- earns.  Nothing here builds or runs a probe, so no emitter, wasm-tools or
 -- node is needed.
 
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{
+  expectAll, expectEqual, expectFalse, expectTextContainsAll, expectTrue
+}
+import driver.wasm_build.{otherEmitterNote}
 import tools.doctest.{Engine(..), engineName}
 import driver.build_report.{BuildReport(..)}
 import driver.build_request.{BuildPaths(..)}
@@ -231,7 +234,15 @@ test "an unset emitter is named with the variable and the build command" =
   expectEqual
     (wasmReadiness { everyPiece | wpEmitter = None, wpEmitterFound = False })
     (Err
-      "--engines wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path")
+      "--engines wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to the path of test/bin/wasm_emit_modules_main")
+
+test "a failed wasm emitter of another name is told which one a build needs" = expectAll
+  [
+    expectEqual "" (otherEmitterNote "/r/test/bin/wasm_emit_modules_main"),
+    expectTextContainsAll
+      ["`/r/test/bin/wasm_emit_typed_main`", "needs `wasm_emit_modules_main`"]
+      (otherEmitterNote "/r/test/bin/wasm_emit_typed_main"),
+  ]
 
 test "an emitter path with no binary behind it is named" =
   expectEqual

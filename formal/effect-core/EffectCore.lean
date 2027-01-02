@@ -1,3 +1,4 @@
+import EffectCore.Path
 import EffectCore.Basic
 import EffectCore.Syntax
 import EffectCore.Typing
@@ -5,9 +6,11 @@ import EffectCore.Sem
 import EffectCore.Soundness
 import EffectCore.Interfaces
 import EffectCore.Data
+import EffectCore.Variance
 import EffectCore.Examples
 import EffectCore.Frames.Lang
 import EffectCore.Frames.Sound
+import EffectCore.Frames.Refusal
 import EffectCore.Frames.Examples
 import EffectCore.Refuted
 import EffectCore.Corpus

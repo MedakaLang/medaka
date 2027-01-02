@@ -4,8 +4,9 @@
 import driver.cli_diagnostics.{dieMsg}
 import tools.run_args.{runFlagGiven}
 import driver.install_root.{installedRoot}
+import driver.interface_files.{otherCompilerReported}
 import support.util.{envOr}
-import support.path.{joinPath}
+import support.path.{dirOf, joinPath}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import string.{trimAscii}
 import args.{parse, flag}
@@ -92,8 +93,8 @@ checkSourceStaleness _ ("test" :: "--group-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
-    "warning: this ./medaka was built from compiler source that differs from "
-      ++ compilerDir
+    "warning: this ./medaka was built from compiler or stdlib source that differs from "
+      ++ dirOf compilerDir
       ++ "; rebuild with `make medaka`"
   if envOr "MEDAKA_STRICT" "" /= "" then
     dieMsg msg
@@ -102,6 +103,7 @@ checkSourceStaleness (StaleSources compilerDir) argv =
     registerEarlyNotice argv msg
   else
     ePutStrLn msg
+    otherCompilerReported := True
 checkSourceStaleness _ _ = ()
 
 -- Is this argv one whose aborted run writes its envelope to stderr: `medaka run

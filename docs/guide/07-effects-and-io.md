@@ -63,11 +63,11 @@ effects, and the compiler holds it to that. Add a `println` to its body and chec
 fails:
 
 ```
-error: probe.mdk:3:10: performs <Stdout> where only <> is allowed
+error: probe.mdk:3:10: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 3 |   println "doubling"
   |           ^
-  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off
+  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off; `Stdout` comes from `println`
 ```
 
 So a signature tells you whether a function can touch the outside world, and the
@@ -132,9 +132,8 @@ has to permit would hide an effect, and the compiler refuses it.
 You can declare your own labels with `effect`, and rows can contain variables
 (`<e>`) and open tails (`<IO | e>`) so that a higher-order function can pass its
 argument's effects through. Those are out of scope for this guide. The
-[effects topic](../advanced/effects-1-rows.md) in Advanced Topics picks up
-exactly here and goes all the way to labels that name which file or host a
-function may touch; the [syntax reference](../spec/SYNTAX.md) has the spellings.
+[effects topic](../advanced/effects-1-rows.md) in Advanced Topics covers them,
+and the [syntax reference](../spec/SYNTAX.md) has the spellings.
 If you mean to rely on a row when deciding whether to run someone else's code,
 read [What the Check Guarantees](../advanced/effects-8-threat-model.md) first.
 
@@ -147,11 +146,11 @@ a `do` block is an error:
 
 ```
 error: probe.mdk:3:4: this `do` block needs a `Thenable` value here, such as `Option` or
-`Result`, but got `Unit`
+`Result`, but got `Unit` [T-TYPE-MISMATCH]
   |
 3 |     println "step one"
   |     ^
-  help: a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`
+  help: no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`
 ```
 
 > ⚠️ **`<-` only works inside `do`.** It is the piece of `do` syntax that most often
@@ -197,10 +196,46 @@ network, not every assignment.
 > function with no row, and the caller sees the write. Read the parameter types, not
 > only the row.
 
+## Printing while you debug
+
+A `println` in a function whose signature has no row is an error, as shown above. While
+you debug, add `<Stdout>` to that signature and to those of the functions that call it,
+or take the signatures off and let the compiler infer it. When that is too many
+signatures, collect the values in a `Ref`, which needs no row, and print them from
+`main`:
+
+```medaka
+import list.{reverse}
+
+seen : Ref (List String)
+seen = Ref []
+
+note : String -> Unit
+note s = seen := s :: !seen
+
+total : List Float -> Float
+total xs =
+  note (debug xs)
+  fold (+) 0.0 xs
+
+main =
+  println (total [4.5, 1200.0])
+  each println (reverse !seen)
+```
+
+```medaka-expect
+1204.5
+[4.5, 1200.0]
+```
+
+Nothing is printed if the program stops before `main` reaches that last line. To look at
+a single expression, [`medaka repl`](10-tooling-and-workflow.md#repl) is quicker.
+
 ## The expense log, from a file
 
-The ledger has been a literal list so far. Real ledgers live on disk. File access is
-`<IO>` like everything else, and the read returns a `Result` because it can fail.
+The ledger has been a literal list so far. Real ledgers live on disk. Reading a file is
+an effect with a label of its own, `FileRead`, and the read returns a `Result` because
+it can fail.
 
 ```medaka
 import fs.{readLines}
@@ -208,11 +243,13 @@ import fs.{readLines}
 logPath : String
 logPath = "expenses.log"
 
-writeLog : Unit -> <IO> Result String Unit
+writeLog : Unit -> <FileWrite> Result String Unit
 writeLog () =
-  writeFile logPath "2026-08-01,Cafe Fish,4.50\n2026-08-02,Landlord,1200.0\n"
+  writeFile
+    logPath
+    "2026-08-01,Cafe Fish,4.50,food\n2026-08-02,Landlord,1200.0,housing\n"
 
-countEntries : String -> <IO> Int
+countEntries : String -> <FileRead> Int
 countEntries path = match readLines path
   Ok ls => length ls
   Err _ => 0
@@ -231,8 +268,8 @@ wrote expenses.log
 
 The failure is a value. `readLines` returns `Result IoError (List String)`, so there
 is nothing to catch and nothing to forget, only a `match` you cannot skip. Notice
-also that the effect and the failure are tracked separately. `<IO>` in the row says
-the function touches the disk. `Result` in the return type says the touch might not
+also that the effect and the failure are tracked separately. `<FileRead>` in the row
+says the function reads the disk. `Result` in the return type says the read might not
 work. Neither implies the other.
 
 > **Coming from Haskell?** `readLines path` is not an action you build and later
@@ -240,5 +277,55 @@ work. Neither implies the other.
 > produced. The effect row replaces the `IO` wrapper, so there is no `IO` in a type
 > constructor position anywhere.
 
-Turning those lines into `Expense` values is a chain of steps that can each fail,
+## Which files
+
+`<FileRead>` lets `countEntries` read any file. A row can also say which one. Take the
+signature off `countEntries`, and `medaka check` prints the one it inferred:
+
+```
+countEntries : (a : String) -> <FileRead a> Int
+```
+
+The argument now has a name, `a`, and the row uses it: the function reads the file it
+is given and no other. When a function builds the path itself, the row can hold the part
+that is fixed, followed by a `*`:
+
+```medaka
+import fs.{readLines}
+import io_error.{IoError}
+
+monthLog : String -> <FileRead "logs/*"> Result IoError (List String)
+monthLog month = readLines "logs/\{month}.log"
+
+main = match monthLog "../secret"
+  Ok ls => println "\{length ls} entries"
+  Err e => println "no log: \{e}"
+```
+
+```medaka-expect
+no log: logs/../secret.log is outside the granted authority ["logs/*"]
+```
+
+The compiler checks that the paths in the body start with `logs/`. Replace the string
+with `"/etc/passwd"` and the program is refused:
+
+```
+error: probe.mdk:5:27: performs <FileRead "/etc/passwd"> where only <FileRead "logs/*"> is allowed [T-EFFECT-LEAK]
+  |
+5 | monthLog month = readLines "/etc/passwd"
+  |                            ^
+  help: `monthLog`'s signature declares <FileRead "logs/*">, and a signature names every effect its body performs
+```
+
+What `month` holds is only known when the program runs, so the path is checked again
+before the file is opened. Here `"../secret"` leads out of `logs/`, so `monthLog`
+returns an `Err`.
+
+A row can name network hosts in the same way, as in `<Net "api.example.com">`. It can
+name environment variables too, as in `<Env "HOME">`, but only by their whole names.
+[Effects IV](../advanced/effects-4-authority.md) has the rules, and
+[`medaka manifest`](../advanced/effects-3-labels.md#the-manifest) prints what a program
+may touch without running it.
+
+Turning the lines of the log into `Expense` values is a chain of steps that can each fail,
 which is the job of `do`. [Chapter 8](08-do-and-thenables.md) picks up there.

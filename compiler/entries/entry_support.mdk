@@ -119,7 +119,7 @@ import driver.diagnostics.{
   rawPassRows, FrontInput(..), FrontDriveIn(..), servingTreeKeys,
   FrontOutput(..), FrontPolicy(..), ChainSteps(..), FrontProgram(..),
   GraphId(..), graphIdOf, frontNamedProgram, chainKeyOf, frontEnd,
-  internalFrontWalk, siblingPairsOf
+  internalFrontWalk, siblingPairsOf, desugaredModPairs
 }
 import driver.stdlib_exports.{stdlibExportsReader, noStdlibExports}
 import driver.diag_report.{emitGateDiags, residualOrGeneric}
@@ -129,10 +129,19 @@ import driver.emit_child.{
 }
 import driver.check_json.{CheckJson}
 import types.target_profile.{
-  TargetProfile, selectProfile, selectedProfile, targetProfileEnv
+  TargetProfile, lookupProfile, selectProfile, selectedProfile, targetProfileEnv
 }
-import tools.check_policy.{EntryAnalysis(..), analyzeKeyedReport}
-import tools.target_check.{targetRefusal, ppTargetDiag}
+import tools.check_policy.{
+  EntryAnalysis(..), TargetInputs(..), analyzeKeyedReport
+}
+import tools.target_check.{
+  RunAsker(..),
+  ppTargetDiag,
+  probeRefusals,
+  profileAlone,
+  runRefusal,
+  unsuppliedBindings,
+}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts}
 import eval.top_groups.{funNamesOf, dropShadowed}
@@ -306,8 +315,8 @@ askResolved ask modsD = match (ask.askFront, ask.askPreludeSrcs)
 -- What an emit is handed beside its graph: the prelude sources the graph's
 -- prelude decls were desugared from, how its front end is reached, the graph's
 -- stdlib ownership (`stdlibOwnership`: the flat entry's, then the owned module
--- ids), and the files of its modules whose warnings are not the build's to report
--- (`projectWarnings`).
+-- ids), the files of its modules whose warnings are not the build's to report
+-- (`projectWarnings`), and whose program it is.
 public export data EmitAsk = EmitAsk {
   askPreludeSrcs : (String, String),
   askShipped : Option PreludeInputs,
@@ -316,6 +325,7 @@ public export data EmitAsk = EmitAsk {
   askSibling : List SiblingPair,
   askStore : Option EmitStore,
   askForeign : Unit -> <IO> OrdMap Unit,
+  askAsker : RunAsker,
 }
 
 -- The module store of an emit, with the parses its loader made that the store did
@@ -649,8 +659,7 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
         -- the gate refuses it before any drive; an oracle probe drives it anyway.
         -- Either way the drive is handed resolve's value.
         (None, _) =>
-          -- The test supervisor owns file notices. Its probe forces strict
-          -- emitter provenance even when the user allows source fallback.
+          -- The test supervisor owns file notices.
           let parser = parserFor (_ => ())
           -- The program of [from] with the entry text of [ask], to [run], the
           -- modules [ask] names read as their heads as a drive of the whole
@@ -837,6 +846,7 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
         (stdlibOwnership entry roots (dirOf coreP) loaded))
   let sibling = siblingPairsFor standsFor standIns roots mods
   let front = frontOf sibling
+  let isProbe = isSome standsFor || omSize standIns /= 0
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
     askShipped = shipped,
@@ -848,10 +858,11 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
       -- A `medaka test` probe is the runner's program, not the user's: the
       -- target's own warnings are `check`'s to report.
       _ =>
-        if isSome standsFor || omSize standIns /= 0 then
+        if isProbe then
           omFromNames (map (m => m.path) mods) omEmpty
         else
           foreignFiles entry roots (dirOf coreP) mods,
+    askAsker = if isProbe then TestVerb else RunVerb,
   }
   runEmit ask mods runtimeD coreD modsD
 
@@ -1091,7 +1102,8 @@ refuseBuild msg =
 -- and the drive whose trees are emitted, so it returns that print's evidence
 -- and judges an `Async` main's application to `asyncDriver`.  `paths` spells
 -- each module's file as the refusal is reported.  The drive's `made` is the refusal.
-elaborateForTarget : Option StepKeys ->
+elaborateForTarget : RunAsker ->
+  Option StepKeys ->
   ManifestRequirement ->
   DriveInputs ->
   EntryKey ->
@@ -1100,7 +1112,7 @@ elaborateForTarget : Option StepKeys ->
   List (String, String) ->
   ResolvedProgram ->
   Driven (List Diag)
-elaborateForTarget keys requirement inputs asyncDriver None _ _ resolved =
+elaborateForTarget _ keys requirement inputs asyncDriver None _ _ resolved =
   let request = match requirement
     RawUnchecked => inputs
     CheckedEntry key protocol => { inputs |
@@ -1115,7 +1127,7 @@ elaborateForTarget keys requirement inputs asyncDriver None _ _ resolved =
     Some steps =>
       fst (elaborateModulesKeyed request valueMain executes "" steps resolved)
   Driven { made = [], report = report, outputs = outputs }
-elaborateForTarget keys _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
+elaborateForTarget asker keys _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
   let Driven { made = analysis, report, outputs } =
     analyzeKeyedReport
       keys
@@ -1124,7 +1136,12 @@ elaborateForTarget keys _requirement inputs asyncDriver (Some p) modsWithPath pa
       (Some asyncDriver.binding)
       resolved
   Driven {
-    made = targetRefusal p (entryPathOf modsWithPath) paths analysis.eaTarget,
+    made =
+      runRefusal
+        (profileAlone asker p)
+        (entryPathOf modsWithPath)
+        paths
+        analysis.eaTarget,
     report = report,
     outputs = outputs,
   }
@@ -1140,11 +1157,62 @@ emitTargetGate : List LoadedDecls ->
 emitTargetGate _ _ None _ = ()
 emitTargetGate _ runtimeDecls (Some p) [] =
   checkedTarget := Some (checkedTargetOf p runtimeDecls)
-emitTargetGate modsWithPath _ (Some _) ds =
+emitTargetGate modsWithPath _ (Some _) ds = refuseTarget modsWithPath ds
+
+-- Stop the build at the refusals [ds] of the program [modsWithPath], printed as
+-- `check --target` prints them.
+refuseTarget : List LoadedDecls -> List Diag -> <IO> Unit
+refuseTarget modsWithPath ds =
   let file = entryPathOf modsWithPath
   let src = resultOr "" (readFile file)
   ePutStrLn (joinNl (map (ppTargetDiag file src) ds))
   stageExit emitDiagExitCode
+
+-- The refusal of a probe of `medaka test` built for the host of the profile [host]
+-- under no profile, as the wasm one is: [lowered] is the program about to be emitted,
+-- from the modules [mods] and the drive [outputs].  Any other program passes.
+export
+refuseUnservedProbe : String ->
+  List LoadedDecls ->
+  DriveOutputs ->
+  List Decl ->
+  CProgram ->
+  <IO> Unit
+refuseUnservedProbe host mods outputs runtimeDecls lowered = match (
+  stoodFor (entryPathOf mods),
+  lookupProfile host,
+  !emitPreludeRef,
+)
+  (Some _, Ok profile, Some (_, coreSrc)) =>
+    let modules = desugaredModPairs mods
+    let analysis = TargetInputs {
+      tiSchemes = [],
+      tiEntryDecls = optionOr [] (map (snd << snd) (splitLast modules)),
+      tiAutoPrintCall = None,
+      tiCore = desugaredPrelude coreSrc,
+      tiModules = modules,
+      tiRuntime = runtimeDecls,
+      tiOutputs = outputs,
+      tiEffectModules = omEmpty,
+      tiStdlibOwned = probeStdlibOwned modules,
+      tiModuleSchemes = [],
+    }
+    match probeRefusals profile (map idAndPath mods) analysis lowered
+      [] => ()
+      ds => refuseTarget mods ds
+  _ => ()
+
+-- The [modules] the stdlib beside the argv's `core.mdk` owns.
+probeStdlibOwned : List (String, List Decl) -> <IO> List String
+probeStdlibOwned modules = match args ()
+  _ :: coreP :: entry :: roots =>
+    snd
+      (scratchOwnership
+        (dirOf coreP)
+        (stoodFor entry)
+        modules
+        (stdlibOwnership entry roots (dirOf coreP) modules))
+  _ => []
 
 -- `emitFullGate` and `emitTargetGate` for the `--json` route: the drive's
 -- verdict is written as `check --json`'s envelope instead of rendered, with
@@ -1241,6 +1309,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       let (keys, pending) = emitTreeKeys ask d
       let Driven { made = refusal, report, outputs } =
         elaborateForTarget
+          ask.askAsker
           keys
           requirement
           (emitDriveInputs profile ask)
@@ -1308,7 +1377,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       emitFullGate
         ask.askForeign
         modsWithPath
-        (withRegionSiteWarnings coreDecls modsWithPath out.foDiags)
+        (buildWarned kept.ekProfile coreDecls modsWithPath modules out.foDiags)
         out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
       -- Every gate above exits on a failure, so only a clean drive reaches the
@@ -1330,7 +1399,12 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           front
           modsWithPath
           runtimeDecls
-          (withRegionSiteWarnings coreDecls modsWithPath out.foDiags)
+          (buildWarned
+            kept.ekProfile
+            coreDecls
+            modsWithPath
+            modules
+            out.foDiags)
           out.foReport
           kept.ekProfile
           kept.ekRefusal
@@ -1344,38 +1418,21 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       failWith
         "error: the build's front end did not drive a graph its gate admitted"
 
--- [buckets] with a warning, in the entry's own, for each function
--- `MEDAKA_REGION_FUNCTIONS` names that the program does not have
--- (`driver.region_placement.unknownSites`): a placement older than the
--- program.  The prelude [coreDecls] is a module of the program here, since a
--- census names its functions as it names any other.  The warnings are the
+-- [buckets] with the build's own warnings in the entry's: the region sites the
+-- program does not have, and the foreign functions its loader does not supply
+-- (`unsuppliedBindings`, over [modules], the program desugared).  They are the
 -- build's and not the modules', so they join the buckets the gate prints and
 -- never the ones the check store keeps.
-withRegionSiteWarnings : List Decl ->
+buildWarned : Option TargetProfile ->
+  List Decl ->
   List LoadedDecls ->
+  List (String, List Decl) ->
   List (String, List Diag) ->
   <IO> List (String, List Diag)
-withRegionSiteWarnings coreDecls modsWithPath buckets =
-  let asked = regionFunctionsSwitch (getEnv regionFunctionsEnv)
-  let unknown =
-    if isEmpty asked then
-      []
-    else
-      unknownSites
-        asked
-        ((preludeModuleId, coreDecls) :: map idAndDecls modsWithPath)
+buildWarned profile coreDecls modsWithPath modules buckets =
   let warnings =
-    map
-      (name =>
-        Diag
-          SevWarning
-          (Coded WRegionSiteUnknown)
-          "region site `\{name}` names no function of this program, and no region is placed there"
-          None
-          (Some (unknownSiteHelp name))
-          None
-          Alone)
-      unknown
+    regionSiteWarnings coreDecls modsWithPath
+      ++ flatMap (p => unsuppliedBindings p coreDecls modules) (toList profile)
   if isEmpty warnings then
     buckets
   else
@@ -1387,6 +1444,32 @@ withRegionSiteWarnings coreDecls modsWithPath buckets =
         buckets
     else
       buckets ++ [(entry, warnings)]
+
+-- A warning for each function `MEDAKA_REGION_FUNCTIONS` names that the program
+-- does not have (`driver.region_placement.unknownSites`): a placement older than
+-- the program.  The prelude [coreDecls] is a module of the program here, since a
+-- census names its functions as it names any other.
+regionSiteWarnings : List Decl -> List LoadedDecls -> <IO> List Diag
+regionSiteWarnings coreDecls modsWithPath =
+  let asked = regionFunctionsSwitch (getEnv regionFunctionsEnv)
+  let unknown =
+    if isEmpty asked then
+      []
+    else
+      unknownSites
+        asked
+        ((preludeModuleId, coreDecls) :: map idAndDecls modsWithPath)
+  map
+    (name =>
+      Diag
+        SevWarning
+        (Coded WRegionSiteUnknown)
+        "region site `\{name}` names no function of this program, and no region is placed there"
+        None
+        (Some (unknownSiteHelp name))
+        None
+        Alone)
+    unknown
 
 -- The emit of a program the gate admitted, from the elaboration that judged it
 -- (`report`, whose checked trees are run): the driver's wrap is applied to
@@ -1671,7 +1754,7 @@ sitePath (Some base) path =
 -- names of the functions to make region sites: `m.f` as if its source held the
 -- region, `*m.f` as the optimiser left it, `*` for all it left:
 -- `ir.core_region_sites`).  A name that no function has makes no site; a
--- gated build warns of each (`withRegionSiteWarnings`).
+-- gated build warns of each (`regionSiteWarnings`).
 export
 passConfigOfEnv : Unit -> <IO> PassConfig
 passConfigOfEnv () = passConfigFor []

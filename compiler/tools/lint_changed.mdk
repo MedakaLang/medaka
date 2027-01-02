@@ -18,10 +18,10 @@ import driver.parse_failures.{parseFailureDiags}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{ParseError}
 import hash_map.{HashMap, get, insertInPlace, new}
-import list.{partition, sortOn, take, unique}
+import list.{partition, sortOn, unique}
 import string.{split, trim}
 import support.path.{canonicalOrSelf, dirOf}
-import support.util.{contains, gitAsksOnly, joinWith, listLen, splitNl}
+import support.util.{contains, gitAsksOnly, listLen, splitNl}
 import tools.lint.{
   Finding(..), ProjectRule(..), allProjectRules, isFindingError,
   projectRuleSelected
@@ -30,29 +30,32 @@ import tools.lint_baseline.{Overrun(..), baselineKeyOf}
 import tools.lint_cache.{LintEntry(..), storeEntries}
 import tools.lint_cmd.{
   LintRun(..), Overruns(..), entryOfFile, fileDisabledFor, holdsGated,
-  locFileOf, printFindings, projectFindings, ratcheted,
+  locFileOf, namedPaths, printFindings, projectFindings, ratcheted,
   reportBaselineViolations, reportProjectFindings, reportedFindings
 }
 import tools.lint_settings.{
   LintSettings(..), settingsFile, settingsLeavingOut, settingsOf
 }
 import tools.mcp_changed.{changedFiles, sourcesUnder}
+import tools.repo_listing.{Base(..), changeUnknown}
 
--- The `.mdk` files under the working directory that differ from the commit
--- [ctSince] or that git does not track: those to lint, and those a settings file
+-- The `.mdk` files under the working directory that differ from [ctBase] or that
+-- git does not track: those to lint, and those a settings file
 -- leaves outside.
 public export data ChangedTargets = ChangedTargets {
-  ctSince : String,
+  ctBase : Base,
   ctLinted : List String,
   ctOutside : List String,
 }
 
 export
-changedTargets : String -> <IO> Result String ChangedTargets
+changedTargets : Option String -> <IO> Result String ChangedTargets
 changedTargets since = do
-  files <- changedFiles "." since
+  (base, files) <- mapErr
+    (changeUnknown since "medaka lint <path>...")
+    (changedFiles "." since)
   let (outside, linted) = partition isLeftOut files
-  Ok ChangedTargets { ctSince = since, ctLinted = linted, ctOutside = outside }
+  Ok ChangedTargets { ctBase = base, ctLinted = linted, ctOutside = outside }
 
 isLeftOut : String -> <IO> Bool
 isLeftOut path = isSome (settingsLeavingOut path)
@@ -71,7 +74,8 @@ data Compared = Compared {
 export
 lintChanged : LintRun -> Option (String, String) -> ChangedTargets -> <IO> Bool
 lintChanged run cacheCtx targets =
-  let compared = map (compareFile run cacheCtx targets.ctSince) targets.ctLinted
+  let compared =
+    map (compareFile run cacheCtx targets.ctBase.bsTree) targets.ctLinted
   let (around, crossing) =
     if projectRuleSelected run.lrOnly run.lrDisable then
       addedBetweenFiles run cacheCtx targets.ctLinted compared
@@ -89,18 +93,18 @@ lintChanged run cacheCtx targets =
 summaryLine : ChangedTargets -> Int -> String
 summaryLine targets added =
   let files = listLen targets.ctLinted
+  let base = targets.ctBase
+  let against =
+    if base.bsUnborn then
+      "\{base.bsName}, the repository having no commit yet"
+    else
+      base.bsName
   let linted =
-    "\{intToString files} changed file(s) linted against \{targets.ctSince}: \{intToString added} finding(s) added"
+    "\{intToString files} changed file(s) linted against \{against}: \{intToString added} finding(s) added"
   match targets.ctOutside
     [] => linted
     outside =>
-      let more = listLen outside - mostNamed
-      let named = joinWith ", " (take mostNamed outside)
-      let rest = if more > 0 then " and \{intToString more} more" else ""
-      "\{linted}\nnot linted, since \{settingsFile} leaves them outside: \{named}\{rest}"
-
-mostNamed : Int
-mostNamed = 5
+      "\{linted}\nnot linted, since \{settingsFile} leaves them outside: \{namedPaths outside}"
 
 -- ── one file ────────────────────────────────────────────────────────────────
 
@@ -164,7 +168,7 @@ entryAsAsked run cacheCtx path src =
     path
     src
 
--- The text of [path] in the commit [since], or `None` for a file it does not have.
+-- The text of [path] in the commit or tree [since], or `None` for a file it does not have.
 textAt : String -> String -> <IO> Option String
 textAt since path =
   let asked = gitAsksOnly ++ ["cat-file", "blob", "\{since}:./\{path}"]

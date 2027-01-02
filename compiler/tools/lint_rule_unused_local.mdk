@@ -29,7 +29,7 @@ rule =
       name = ruleNameUnusedLocal,
       summary = "a `let` or `<-` binder that nothing reads",
       doc =
-        "A `let` or `<-` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` or `_ <-` in `do` code and a bare statement elsewhere. Only `let` binders and the `<-` binders of a `do` block are checked; parameter, lambda, match-arm and guard binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.\n\nBefore:\n  let total = sum xs\n  count xs\nAfter:\n  count xs",
+        "A name bound with `let` or `<-` that nothing uses afterwards. Either the line can go, or some later line was meant to use the name and uses another. There is no automatic fix, because the right-hand side may print or write something. To run it for that effect alone, write it on a line of its own, or as `_ <- step` in a `do` block. To keep the name, put an underscore in front of it.\n\nBefore:\n  average : List Int -> Int\n  average xs =\n    let total = sum xs\n    let size = length xs\n    sum xs / size\n\n  main = println (average [1, 2, 3])\nAfter:\n  average : List Int -> Int\n  average xs =\n    let total = sum xs\n    let size = length xs\n    total / size\n\n  main = println (average [1, 2, 3])",
       category = Style,
       scope = Universal,
       ratchet = Gated,

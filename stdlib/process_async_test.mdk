@@ -24,6 +24,7 @@ import string.{repeat, startsWith, trim}
 import fs.{listDir, withTempDir}
 import time.instant.{Instant}
 import time.duration.{micros, millis, toMillis}
+import async.testkit_test.{idle, cancelledBefore}
 import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
@@ -57,26 +58,6 @@ launch program opts = match bounded (start program opts)
   Some (Ok p) => Ok p
   Some (Err e) => Err (display e)
   None => Err "the start passed its bound"
-
--- `n` steps that do nothing, none of them a place where a task is cancelled.
--- A test file is self-contained, so this is `async_cancel_test`'s helper again.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
--- `operation` begun by a task that is already cancelled: the task cancels its
--- own region and takes steps enough for that to arrive, none of them a wait.
--- `None` when the operation did not complete.
--- A test file is self-contained, so this is `async_cancel_test`'s helper again.
--- lint-disable-next-line rule-duplicate-body
-cancelledBefore : Async e a -> Async e (Option a)
-cancelledBefore operation = defer
-  stop <- liftIO (_ => newEvent ())
-  until (waitEvent stop) (defer
-    liftIO (_ => setEventInPlace stop)
-    idle 6
-    operation)
 
 test "how a drain and a stop ended can be compared and printed" =
   expectEqual

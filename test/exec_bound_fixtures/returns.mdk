@@ -1,0 +1,51 @@
+import fs.{createSymlink}
+import string.{trim}
+
+-- Starts programs through links of the tree `test/exec_bound_test.mdk` lays
+-- out.  Some links lead out of `bin` and back into it: where one link's own
+-- text does both, whether the place outside is there is not to be told.
+
+said : Result String (Int, String, String) -> String
+said (Err e) = "Err \{e}"
+said (Ok (0, out, _)) = trim out
+said (Ok (code, out, _)) = "exit \{intToString code}: \{debug out}"
+
+inDirectory : String -> <Exec "./bin/*"> String
+inDirectory name = said (runCommand ("./bin/" ++ name) [])
+
+-- An element fixed inside the bound of `bin`, through each link.
+presentElement : Unit -> <Exec "./bin/back"> String
+presentElement () = said (runCommand "./bin/back" [])
+
+absentElement : Unit -> <Exec "./bin/backabsent"> String
+absentElement () = said (runCommand "./bin/backabsent" [])
+
+within : Bool -> <Exec "./bin/*"> String
+within present = if present then presentElement () else absentElement ()
+
+viaLinkedDirectory : String -> <Exec "./usrbin/*"> String
+viaLinkedDirectory name = said (runCommand ("./usrbin/" ++ name) [])
+
+alternative : Unit -> <Exec "basealt"> String
+alternative () = said (runCommand "basealt" [])
+
+-- A program that may make links in `bin` asks about a place by making one.
+asks : String -> <Exec "./bin/*", FileLink, FileWrite "bin/*"> String
+asks place = match createSymlink "../\{place}/../bin/tool" ("bin/ask" ++ place)
+  Err e => "no link: \{debug e.kind}"
+  Ok _ => said (runCommand ("./bin/ask" ++ place) [])
+
+main =
+  println "out and back, present: \{inDirectory "back"}"
+  println "out and back, absent: \{inDirectory "backabsent"}"
+  println "an element through it, present: \{within True}"
+  println "an element through it, absent: \{within False}"
+  println "a link the program makes, present: \{asks "other"}"
+  println "a link the program makes, absent: \{asks "nowhere"}"
+  println "inside, past a directory of bin: \{inDirectory "within"}"
+  println "a link outside that leads back: \{inDirectory "alternative"}"
+  println "the same by name: \{alternative ()}"
+  println "a directory that is a link: \{viaLinkedDirectory "tool"}"
+  println "through both: \{viaLinkedDirectory "alternative"}"
+  println "a link beside the program: \{inDirectory "beside"}"
+  println "a .. the link begins with: \{inDirectory "up"}"

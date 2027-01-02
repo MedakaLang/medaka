@@ -2,10 +2,9 @@
 
 A script here is a program you write once, run, and throw away: edit a file, count
 what is in a directory, run a command and compare what it printed, turn a log into
-a report. This chapter shows the four jobs scripts are mostly made of, each as a
-complete program, then lists the things that cost most people a failed run the first
-time, what `medaka run` cannot do, and a sheet of Python and shell idioms with their
-Medaka spelling.
+a report. This chapter shows such jobs as complete programs, then lists the mistakes
+that are easy to make the first time and what `medaka run` cannot do. The Python and
+shell idioms with their Medaka spelling are in [Coming from Python](from-python.md).
 
 Every program in this chapter is a real file, run by the test suite, and the text
 on this page is checked against those files. Where a program needs a policy file
@@ -174,7 +173,9 @@ Err "app.toml: expected 1 occurrence of `line`, found 2, on lines 4 and 5"
 A script usually makes several edits, often to several files. `replaceEach pairs
 text` makes each pair's replacement in turn, every `old` exactly once, and says
 which pair failed. `replaceExactly n old new text` is the asserted edit for a text
-that is there `n` times. `insertAfter anchor new text` and `insertBefore` put text
+that is there `n` times, and `replaceWordExactly n` counts whole words only.
+`replaceLines first last expected new text` takes lines by number, and is refused when
+line `first` is not `expected`. `insertAfter anchor new text` and `insertBefore` put text
 beside an anchor that is there once. `editFiles` takes a list of paths, each with
 its function, and writes no file unless every function succeeded, so a script
 that fails halfway leaves nothing half-edited. The old and new texts for the `host`
@@ -338,7 +339,7 @@ anything:
 
 ```
 $ medaka run run_compare.mdk
-error: run_compare.mdk:…: the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+error: run_compare.mdk:…: the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`) [T-TARGET-NOT-PROVIDED]
   …
   help: run it under a policy that grants it, `medaka run --policy <file> run_compare.mdk`, or build it with `medaka build run_compare.mdk -o <bin>`, then run `<bin>`
 ```
@@ -377,6 +378,12 @@ that it did not read them. A script you
 kernel what its own `main` performs.
 [The Kernel Backstop on Linux](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)
 says exactly what the kernel admits.
+
+A manifest lists only what the script itself performs, and a command such as `git status`
+or `make` also reads files. Add `FileRead`, `FileWrite` or `Net` to the policy by hand for
+what the commands need, and for a built script write them in the signature of `main`:
+`main : <Exec "git", FileRead, Stdout> Unit`. Without `FileRead`, git answers "not a git
+repository".
 
 
 ```medaka
@@ -729,7 +736,7 @@ most of them; the aim here is to save the round trip.
 Statements in `main` are lines of an indented block. `do` is for chaining `Option`
 and `Result` values, not for sequencing output; used for output it gives
 `` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit` ``,
-with the help `` a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
+with the help `` no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do` ``.
 
 ```medaka
 main =
@@ -859,11 +866,12 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `` unbound variable `concatMap` ``, with the help
   `` did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
 
-The [library index](../stdlib/index.md) lists every name of every module with its
+[Names by module](../stdlib/all-names.md) lists every name of every module with its
 type, one to a line, so a search of that one file for a name or for part of a type
 (`zip`, `-> Array Char`) says where the function lives and how it is called. Search
-it before writing a helper. Every name the prelude gives with no import is on the
-[`core` page](../stdlib/core.md), and in the index under `core`.
+it before writing a helper. The names you can use with no import are on the
+[`core`](../stdlib/core.md) and [`runtime`](../stdlib/runtime.md) pages, and in that list
+under those two names.
 
 `string.chars` gives a string's characters as a `List Char`, for a function that
 walks them with pattern matching (`string.toChars` gives an `Array Char`). A question
@@ -1196,7 +1204,10 @@ progress with none of those in between can call `flushStdout ()` to show a line 
 once. When standard output cannot be written, as on a full disk, the script says so
 on standard error and exits with status 1. When its reader has gone away, as in
 `script | head -1`, the script stops at its next write without a message, and the
-shell sees status 141, as from any other tool. A program started with `runCommand`
+shell sees status 141, as from any other tool. A script stopped by SIGTERM or
+Ctrl-C writes what waits in the buffer first, for at most a second, and the shell
+sees status 143 or 130; a built binary that calls C code of its own, or was
+built with `--no-confine`, loses that text. A program started with `runCommand`
 or `process` is stopped the same way when the reader of its own output leaves.
 
 A script that does not start has no status of its own: `medaka run` exits with
@@ -1567,98 +1578,5 @@ GNU `diff -U3 --label A --label B` prints:
 
 ## Python and shell idioms in Medaka
 
-The thirty idioms below are the ones Python and shell scripts reach for most. The
-table is sorted by the middle column, which counts the scripts each idiom appeared in.
-The last two rows, for links and file times, were added after the count and show a
-dash. A file's modification time, as `fs.stat` and `statFile` answer it, is in seconds
-since the Unix epoch with the fraction the file system keeps, and `setModifiedTime`
-takes the same.
-Where Python and shell spell the same thing differently, both are given. Each cell on
-the right is a line from a program that runs in the test suite, with the first set of
-definitions below in force. The cells that use `sh` or `runCommand` come from a second
-program, whose definitions follow the first and which runs under this policy:
-
-```toml
-[agent.capabilities]
-Stdout = true
-Exec = ["echo", "sh"]
-FileRead = true
-FileWrite = true
-```
-
-```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
-import diff.{unified}
-import fs.{copyFile, makeDirAll, readLines}
-import env
-import json.{atPath, parse}
-import list.{last, reverse, sort, sortOn, take}
-import map.{countOn, entries}
-import path.{basename}
-import regex as R
-import string.{contains, lines, replaceAll, split, trim}
-import float.{toFixed, toSignificant}
-
-matchText : R.Match -> String
-matchText m = m.text
-
-main =
-  let digits = R.compileOrPanic r"\d+"
-  let doc = resultOrPanic "json" (parse "{\"a\": {\"b\": 1}}")
-  let text = "alpha beta\nbeta gamma\ngamma\n"
-  let s = "  banana split  "
-  resultOrPanic "setup" (writeFile "notes.txt" text)
-  -- cells
-```
-
-```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
-import fs.{makeDirAll}
-import string.{trim}
-
-main =
-  let sh script = runCommand "sh" ["-c", script]
-  let stdout (_, out, _) = out
-  let merged (_, out, err) = out ++ err
-  resultOrPanic "setup" (makeDirAll "src")
-  resultOrPanic "setup" (writeFile "src/a.mdk" "")
-  resultOrPanic "setup" (writeFile "src/b.mdk" "")
-  -- cells
-```
-
-| Python or shell | scripts | Medaka |
-|---|---:|---|
-| `os.environ.get("K", "d")`, `${K:-d}` | 7,176 | `println (Env.getOr "NO_SUCH_VARIABLE" "default")` |
-| `print(f"total: {1 + 2}")`, `echo "total: $((1 + 2))"` | 6,557 | `println "total: \{1 + 2}"` |
-| `open(p, "w").write(t)`, `echo t > p` | 6,176 | `resultOrPanic "write" (writeFile "out.txt" "hello\n")` |
-| `s.replace("a", "o")` | 6,165 | `println (replaceAll "a" "o" s)` |
-| `s.strip()` | 6,165 | `println (debug (trim s))` |
-| `s.split(",")` | 6,165 | `println (debug (split "," "a,b,c"))` |
-| `open(p).read()`, `cat p` | 6,105 | `println (debug (readFile "out.txt"))` |
-| `a \| b` | 5,872 | `println (debug ([3, 1, 2] \|> sort \|> reverse))` |
-| `cmd 2>&1`, `subprocess.run(..., stderr=STDOUT)` | 4,974 | `println (debug (map merged (sh "echo out; echo err >&2")))` |
-| `cd d && cmd` | 4,315 | `println (debug (map stdout (sh "cd src && ls")))` |
-| `$?`, `proc.returncode` | 4,292 | `println (debug (sh "echo out; echo err >&2; exit 2"))` |
-| `for x in xs:` | 3,749 | `each println ["a", "b"]` |
-| `$(cmd)`, `subprocess.check_output` | 3,079 | `println (debug (map (trim << stdout) (runCommand "echo" ["hi"])))` |
-| `grep beta file` | 2,651 | `each println (filter (contains "beta") (lines text))` |
-| `tail -n 1 file` | 2,179 | `println (debug (map last (readLines "notes.txt")))` |
-| `head -n 2 file` | 1,807 | `println (debug (take 2 (lines text)))` |
-| `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` | 1,555 | `resultOrPanic "mkdir" (makeDirAll "a/b/c")` |
-| `sys.argv[1:]`, `"$@"` | 1,328 | `println (debug (args ()))` |
-| `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")` |
-| `[x * x for x in xs if x % 2 == 0]` | 1,253 | `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))` |
-| `rm f`, `os.remove(f)` | 1,249 | `resultOrPanic "rm" (removeFile "out.txt")` |
-| `re.findall(r"\d+", s)` | 1,051 | `println (debug (map matchText (R.findAll digits "a1b22")))` |
-| `printf "%.2f"`, `f"{x:.2f}"` | 882 | `println (toFixed 2 3.14159)` |
-| `'%.6g' % x`, `f"{x:.6g}"` | – | `println (toSignificant 6 3.14159265)` |
-| `sorted(xs, key=len)` | 789 | `println (debug (sortOn stringLength ["ccc", "a", "bb"]))` |
-| `wc -l file` | 777 | `println (debug (map length (readLines "notes.txt")))` |
-| `cp a b`, `shutil.copy(a, b)` | 712 | `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")` |
-| `json.loads(s)["a"]["b"]` | 679 | `println (debug (atPath ["a", "b"] doc))` |
-| `basename p`, `os.path.basename(p)` | 552 | `println (basename "src/lib/main.mdk")` |
-| `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countOn (x => x) ["a", "b", "a"])))` |
-| `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))` |
-| `os.symlink(t, p)`, `ln -s t p` | – | `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")` |
-| `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |
-
-Where a count is shared (the three string idioms), the three were counted together.
-A cell that prints nothing, such as the `makeDirAll` one, is a statement whose effect is the point.
+The table that puts each idiom beside its Medaka form is on a page of its own,
+[Coming from Python](from-python.md#python-and-shell-idioms-in-medaka).

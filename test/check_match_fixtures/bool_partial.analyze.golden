@@ -1,1 +1,1 @@
-warning: non-exhaustive match on `Bool`: missing `False`
+warning: non-exhaustive match on `Bool`: missing `False` [W-NONEXHAUSTIVE]

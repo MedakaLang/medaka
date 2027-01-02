@@ -1,12 +1,14 @@
 # META
-source_lines=155
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc}
+import string.{lines, splitOnce}
 import support.display_text.{displayText}
 import support.diag_codes.{
   DiagCode(..), DiagKind(..), codeKind, codeText, kindText
 }
+import support.util.{joinNl}
 
 public export data Severity = SevError | SevWarning deriving (Eq)
 
@@ -18,13 +20,11 @@ public export data Severity = SevError | SevWarning deriving (Eq)
 -- `DiagId`, authored at its producing site: a `DiagCode` constructor for every compiler
 -- diagnostic, or the lint rule's name (`LintRule`), whose set is open.
 -- The JSON `kind` is DERIVED from the id (`diagIdKind`), never stored — so
--- authors supply exactly one token.  The CLI text renderers (`ppDiag`/
--- `ppDiagCliSrc`) deliberately ignore the code (JSON-only for Stage 1), keeping the
--- human-facing CLI output byte-identical.
+-- authors supply exactly one token.  Text output ends the message line with the code
+-- (`headText`).
 -- Stage 2 (DIAGNOSTIC-CODES-DESIGN §6): a Diag optionally carries a human "help"
--- hint (Option String) and a machine-applicable `fix` (Option Fix).  Both are
--- surfaced JSON-only (CLI text is unchanged) and are `None` for most diagnostics;
--- parse and resolve diagnostics may populate them. A `Fix` replaces its
+-- hint (Option String) and a machine-applicable `fix` (Option Fix), `None` for most
+-- diagnostics; text output shows the help alone. A `Fix` replaces its
 -- `Loc` span with the replacement string.
 -- `FixEdits` is a lint fix: an applicability name ("safe", "unsafe",
 -- "suggest") and several span edits that apply together.
@@ -85,6 +85,24 @@ export
 messageText : Diag -> String
 messageText (Diag _ _ msg _ _ _ (AlsoAt clause _)) = "\{msg}\{clause}"
 messageText (Diag _ _ msg _ _ _ _) = msg
+
+-- [text] with the code of [id] in brackets at the end of its first line, which is the
+-- line a reader greps for; a message of several lines keeps the rest as they are.  Each
+-- line of a manifest's message is a fault of its own, so each gets the code.  The
+-- message of a lint finding opens with its rule, so it gets nothing more.
+export
+withCode : DiagId -> String -> String
+withCode (LintRule _) text = text
+withCode (Coded RPackageManifest) text =
+  joinNl (map (fault => "\{fault} [\{codeText RPackageManifest}]") (lines text))
+withCode (Coded c) text = match splitOnce "\n" text
+  Some (first, rest) => "\{first} [\{codeText c}]\n\{rest}"
+  None => "\{text} [\{codeText c}]"
+
+-- The message of [d] as every line of text output prints it, its code at the end.
+export
+headText : Diag -> String
+headText (d@(Diag _ id _ _ _ _ _)) = withCode id (messageText d)
 
 -- The text of [i] as `--json`, the LSP and the baselines carry it.
 export
@@ -160,8 +178,10 @@ anyErrorIn buckets = any ((_, diags) => any diagIsError diags) buckets
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false) (mem "splitOnce" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Fix" () ((variant "Fix" (ConPos (TyCon "Loc") (TyCon "String"))) (variant "FixEdits" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String")))))) ())
@@ -184,6 +204,12 @@ anyErrorIn buckets = any ((_, diags) => any diagIsError diags) buckets
 (DTypeSig true "messageText" (TyFun (TyCon "Diag") (TyCon "String")))
 (DFunDef false "messageText" ((PCon "Diag" PWild PWild (PVar "msg") PWild PWild PWild (PCon "AlsoAt" (PVar "clause") PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "clause"))) (ELit (LString ""))))
 (DFunDef false "messageText" ((PCon "Diag" PWild PWild (PVar "msg") PWild PWild PWild PWild)) (EVar "msg"))
+(DTypeSig true "withCode" (TyFun (TyCon "DiagId") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "withCode" ((PCon "LintRule" PWild) (PVar "text")) (EVar "text"))
+(DFunDef false "withCode" ((PCon "Coded" (PCon "RPackageManifest")) (PVar "text")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "codeText") (EVar "RPackageManifest")))) (ELit (LString "]"))))) (EApp (EVar "lines") (EVar "text")))))
+(DFunDef false "withCode" ((PCon "Coded" (PVar "c")) (PVar "text")) (EMatch (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "Some" (PTuple (PVar "first") (PVar "rest"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "codeText") (EVar "c")))) (ELit (LString "]\n"))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "codeText") (EVar "c")))) (ELit (LString "]"))))))
+(DTypeSig true "headText" (TyFun (TyCon "Diag") (TyCon "String")))
+(DFunDef false "headText" ((PAs "d" (PCon "Diag" PWild (PVar "id") PWild PWild PWild PWild PWild))) (EApp (EApp (EVar "withCode") (EVar "id")) (EApp (EVar "messageText") (EVar "d"))))
 (DTypeSig true "diagIdText" (TyFun (TyCon "DiagId") (TyCon "String")))
 (DFunDef false "diagIdText" ((PCon "Coded" (PVar "c"))) (EApp (EVar "codeText") (EVar "c")))
 (DFunDef false "diagIdText" ((PCon "LintRule" (PVar "r"))) (EVar "r"))
@@ -211,8 +237,10 @@ anyErrorIn buckets = any ((_, diags) => any diagIsError diags) buckets
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false) (mem "splitOnce" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Fix" () ((variant "Fix" (ConPos (TyCon "Loc") (TyCon "String"))) (variant "FixEdits" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String")))))) ())
@@ -235,6 +263,12 @@ anyErrorIn buckets = any ((_, diags) => any diagIsError diags) buckets
 (DTypeSig true "messageText" (TyFun (TyCon "Diag") (TyCon "String")))
 (DFunDef false "messageText" ((PCon "Diag" PWild PWild (PVar "msg") PWild PWild PWild (PCon "AlsoAt" (PVar "clause") PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "clause"))) (ELit (LString ""))))
 (DFunDef false "messageText" ((PCon "Diag" PWild PWild (PVar "msg") PWild PWild PWild PWild)) (EVar "msg"))
+(DTypeSig true "withCode" (TyFun (TyCon "DiagId") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "withCode" ((PCon "LintRule" PWild) (PVar "text")) (EVar "text"))
+(DFunDef false "withCode" ((PCon "Coded" (PCon "RPackageManifest")) (PVar "text")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "codeText") (EVar "RPackageManifest")))) (ELit (LString "]"))))) (EApp (EVar "lines") (EVar "text")))))
+(DFunDef false "withCode" ((PCon "Coded" (PVar "c")) (PVar "text")) (EMatch (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "Some" (PTuple (PVar "first") (PVar "rest"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "codeText") (EVar "c")))) (ELit (LString "]\n"))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "codeText") (EVar "c")))) (ELit (LString "]"))))))
+(DTypeSig true "headText" (TyFun (TyCon "Diag") (TyCon "String")))
+(DFunDef false "headText" ((PAs "d" (PCon "Diag" PWild (PVar "id") PWild PWild PWild PWild PWild))) (EApp (EApp (EVar "withCode") (EVar "id")) (EApp (EVar "messageText") (EVar "d"))))
 (DTypeSig true "diagIdText" (TyFun (TyCon "DiagId") (TyCon "String")))
 (DFunDef false "diagIdText" ((PCon "Coded" (PVar "c"))) (EApp (EVar "codeText") (EVar "c")))
 (DFunDef false "diagIdText" ((PCon "LintRule" (PVar "r"))) (EVar "r"))

@@ -1,1 +1,1 @@
-error: duplicate definition of `int`; rename or remove this one
+error: duplicate definition of `int`; rename or remove this one [R-DUP-BINDING]

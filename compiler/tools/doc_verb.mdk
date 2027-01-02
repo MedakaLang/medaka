@@ -3,23 +3,26 @@
 
 import driver.cli_args.{requireArgs}
 import driver.cli_diagnostics.{dieMsg, orExit, seedCheckPrelude}
-import fs.{errCode, isDir}
+import fs.{errCode, isDir, walkFiles}
+import map as M
+import string as Str
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import support.util.{testFileSuffix, endsWith, contains}
 import support.stage_count.{stageExit}
-import support.path.{joinPath, pathFailure}
+import support.path.{joinPath, pathFailure, stripMdk}
 import support.replace_file.{placePages}
-import list.{sortOn}
+import list.{findIndex, findMap, sortOn, unique, zipWith}
 import driver.profile_select.{carryVerbProfile}
-import args.{Args(..), flagValue}
+import args.{Args(..), flag, flagValue}
 import frontend.parser.{parseResult}
 import driver.source_read.{readKeptTarget}
 import driver.search_roots.{targetSearchRoots}
 import driver.front_gate.{entryParseErrorText}
+import tools.doc_names.{NameFault(..), faultText, namesEverywhere, pageFaults}
 import tools.doc.{
   runDoc, docArgSpec, ModuleDoc, computeModuleDoc, docParseError, mdName,
-  renderModulePage, renderIndex, renderInventory, rebucketLibraryImpls
+  renderLibrary, implPageNames
 }
 
 -- ── doc ───────────────────────────────────────────────────────────────────
@@ -41,9 +44,12 @@ runDocCmd argv =
   -- `--json`/`--types`/`--release` (§5c: "accepted and silently ignored") are
   -- unknown to `doc` and rejected as such.
   let a = requireArgs docArgSpec argv
-  match flagValue "--out" a
-    Some dir => runDocLibraryTargets dir a.positionals
-    None => runDocTargets a.positionals
+  match (flagValue "--out" a, flag "--check" a, flagValue "--except" a)
+    (Some _, True, _) => dieMsg "medaka doc: --check writes nothing; drop --out"
+    (_, False, Some _) => dieMsg "medaka doc: --except is for --check"
+    (_, True, except) => runDocCheck except a.positionals
+    (Some dir, _, _) => runDocLibraryTargets dir a.positionals
+    _ => runDocTargets a.positionals
 
 -- §5f: `medaka doc <a> <b>` would otherwise render <a> and silently ignore every
 -- later positional at exit 0.  `doc` is single-file, so a second target is a
@@ -92,22 +98,106 @@ runDocLibraryTargets outDir targets =
       prelude.pnCoreSrc
       stdlibDir
       (filter (t => not (endsWith testFileSuffix t)) targets)
-    -- `rebucketLibraryImpls` runs at the `List ModuleDoc` level, after
-    -- every module is computed and before ANY output is written, so the
-    -- pages, the index and the inventory all read the same (already
-    -- re-filed) entry lists — an impl cannot be on one page and indexed
-    -- under another.
-    --
     -- `targets` arrives in whatever order the shell/CLI handed it
     -- (`stdlib/*.mdk` glob expansion), which is locale-dependent —
     -- collation of `.` vs `_` differs across LC_COLLATE settings, so
     -- e.g. `net.mdk`/`net_async.mdk` can swap places between machines.
     -- Sort by module name here so index.md/inventory.json are
     -- byte-identical regardless of invocation order.
-    Ok (writeLibraryOutputs outDir (rebucketLibraryImpls (sortOn mdName mds)))
+    Ok (writeLibraryOutputs outDir (sortOn mdName mds))
   match r
     Err msg => dieMsg msg
     Ok v => v
+
+-- ── doc: the check of a page's names ────────────────────────────────────────
+-- `medaka doc --check <file.mdk> ...`, over the pages `--out` would write.  Each
+-- fault names the first line of the source that writes the span.
+runDocCheck : Option String -> List String -> <IO> Unit
+runDocCheck _ [] =
+  dieMsg "usage: medaka doc --check [--except FILE] <file.mdk> [<file.mdk> ...]"
+runDocCheck except targets =
+  let stdlibDir = installedRoot () ++ "/stdlib"
+  let asked = filter (t => not (endsWith testFileSuffix t)) targets
+  let prelude = map (joinPath stdlibDir) ["core.mdk", "runtime.mdk"]
+  let r = do
+    excused <- excusedSpans except
+    modules <- libraryModules stdlibDir
+    sources <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude sources
+    let docsOf =
+      collectModuleDocs sources.pnRuntimeSrc sources.pnCoreSrc stdlibDir
+    asPrelude <- docsOf prelude
+    docs <- docsOf asked
+    let preludeNames = map mdName asPrelude
+    -- An impl is on the page of its type's module, which may not be asked for.
+    let holds name = elem name modules && not (elem name (map mdName docs))
+    let holders =
+      filter
+        (name => holds name && not (elem name preludeNames))
+        (unique (flatMap implPageNames docs))
+    let holderPaths = map (name => joinPath stdlibDir "\{name}.mdk") holders
+    holderDocs <- docsOf holderPaths
+    let others = filter (md => not (elem (mdName md) preludeNames)) docs
+    let pages = M.fromList (renderLibrary (asPrelude ++ others ++ holderDocs))
+    let pageOf md = M.getOr "" "\{mdName md}.md" pages
+    let everywhere = namesEverywhere modules (map pageOf asPrelude)
+    let excusedOf md = M.getOr [] (mdName md) excused
+    let texts =
+      map (path => (path, resultOr "" (readKeptTarget "doc" path))) asked
+    let faultsOf md writers =
+      map
+        (fault => "\{writtenAt fault writers}: \{faultText fault}")
+        (pageFaults everywhere (excusedOf md) (pageOf md))
+    -- The impls of a page come from other modules, so each text may be the writer.
+    let ofAsked = zipWith (md text => faultsOf md (text :: texts)) docs texts
+    let ofHolders = map (md => faultsOf md texts) holderDocs
+    Ok (unique (flat (ofAsked ++ ofHolders)))
+  match r
+    Err msg => dieMsg msg
+    Ok [] => ()
+    Ok faults =>
+      each ePutStrLn faults
+      stageExit 1
+
+-- The first line of the [sources] with the fault's span, as `path:line`.
+writtenAt : NameFault -> List (String, String) -> String
+writtenAt fault sources =
+  let spanLine source =
+    findIndex (Str.contains "`\{fault.written}`") (Str.lines source)
+  let place (path, source) = map (i => "\{path}:\{i + 1}") (spanLine source)
+  optionOr "medaka doc" (findMap place sources)
+
+-- The modules of the library at [stdlibDir], by name.
+libraryModules : String -> <FileRead> Result String (List String)
+libraryModules stdlibDir = match walkFiles stdlibDir
+  Err e => Err (pathFailure "medaka doc:" stdlibDir (display e))
+  Ok paths =>
+    Ok
+      (filterMap
+        (path =>
+          if endsWith ".mdk" path && not (endsWith testFileSuffix path) then
+            map
+              (rel => Str.replaceAll "/" "." (stripMdk rel))
+              (Str.stripPrefix (stdlibDir ++ "/") path)
+          else
+            None)
+        paths)
+
+-- The spans the exceptions file excuses, by module.
+excusedSpans : Option String ->
+  <FileRead> Result String (M.Map String (List String))
+excusedSpans None = Ok M.empty
+excusedSpans (Some path) = match readFile path
+  Err e => Err (pathFailure "medaka doc: --except" path e)
+  Ok text =>
+    let rows =
+      filterMap
+        (line => match Str.split "\t" line
+          moduleName :: span :: _ if not (Str.startsWith "#" line) =>
+            Some (moduleName, [span])
+          _ => None)
+        (Str.lines text)
+    Ok (M.fromListWith (++) rows)
 
 -- `EEXIST` is success only when the path is a directory, links followed; the host's text stands otherwise.
 ensureOutDir : String -> <FileRead, FileWrite> Result String Unit
@@ -159,15 +249,8 @@ checkDistinctGo (md :: rest) seen =
 writeLibraryOutputs : String -> List ModuleDoc -> <IO> Unit
 writeLibraryOutputs outDir mds =
   checkDistinctModuleNames mds
-  let page = md => ("\{mdName md}.md", renderModulePage md)
   let outputs =
-    map
-      ((name, text) => (joinPath outDir name, text))
-      (map page mds
-        ++ [
-          ("index.md", renderIndex mds),
-          ("inventory.json", renderInventory mds),
-        ])
+    map ((name, text) => (joinPath outDir name, text)) (renderLibrary mds)
   match placePages outputs
     Ok _ => ()
     Err (path, why) => dieMsg (pathFailure "medaka doc:" path why)

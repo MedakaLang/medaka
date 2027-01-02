@@ -416,6 +416,12 @@ public export data EffParamTy =
   -- the label says which. The identity is the label's, acquired by resolve as
   -- an atom's is.
   | EPIn String TyConOrigin String
+  -- The argument an alias's `Authority L` parameter was given, where the alias's
+  -- right-hand side names the parameter: the type argument as written, read as a
+  -- slot of the label reads it, one of patterns alone for `Authority L*`.  Only
+  -- the expansion of an alias writes one (`aliasExpansion`,
+  -- compiler/types/tc_decls_alias.mdk).
+  | EPArg String TyConOrigin Bool Ty
 
 export
 effAtomBare : String -> EffAtomTy
@@ -687,6 +693,8 @@ isPathThrough base (FieldAssign _ (ERecordUpdate (EFieldAccess copy _ _) _ _)) =
   sameSource base copy
 isPathThrough _ _ = False
 
+-- Whether [b] is a copy the parser made of [a], by where the source writes it.
+export
 sameSource : Expr -> Expr -> Bool
 sameSource (ELoc (a@(Loc _ line col endLine endCol)) _) (ELoc b _) =
   a == b && (line, col) /= (endLine, endCol)
@@ -804,7 +812,10 @@ effAtomAt l p loc = EffAtomTy {
 -- key and the diagnostics all spell a parameter the way the parser reads it.
 export
 effAtomSurface : (String -> String) -> EffAtomTy -> String
-effAtomSurface esc a = a.eatLabel ++ effParamSurface esc a.eatParam
+effAtomSurface esc a =
+  join
+    ", "
+    (map (p => a.eatLabel ++ effParamSurface esc p) (writtenTerms [a.eatParam]))
 
 -- A named argument's written domain as it follows the argument's type,
 -- ` @Store` (or ` @Store*` for a pattern-ranging binder), or nothing when the
@@ -826,13 +837,31 @@ authTermSurface esc p =
 -- A written authority term, one or a join: `"config/*"`, `("a/*" | p)`.
 export
 authTermsSurface : (String -> String) -> List EffParamTy -> String
-authTermsSurface esc [p] = match p
-  -- A product's axes are space-separated, so as one term they are
-  -- parenthesised to read back as one argument.
-  EPProduct _ => "(" ++ authTermSurface esc p ++ ")"
-  _ => authTermSurface esc p
-authTermsSurface esc ps =
-  "(" ++ join " | " (map (authTermSurface esc) ps) ++ ")"
+authTermsSurface esc terms = match writtenTerms terms
+  [p] => match p
+    -- A product's axes are space-separated, so as one term they are
+    -- parenthesised to read back as one argument.
+    EPProduct _ => "(" ++ authTermSurface esc p ++ ")"
+    _ => authTermSurface esc p
+  ps => "(" ++ join " | " (map (authTermSurface esc) ps) ++ ")"
+
+-- [terms] as a program writes them, an alias's argument as its own terms.
+export
+writtenTerms : List EffParamTy -> List EffParamTy
+writtenTerms terms =
+  flatMap
+    (p => match p
+      EPArg _ _ _ arg => argumentTerms arg
+      _ => [p])
+    terms
+
+-- The terms of an authority argument.  A type that is none is a kind error where
+-- the argument is read, and prints as a blank.
+argumentTerms : Ty -> List EffParamTy
+argumentTerms (TyAuth terms _) = writtenTerms terms
+argumentTerms (TyVar n) = [EPName n]
+argumentTerms (TyRow [] names _) = map EPName names
+argumentTerms _ = [EPName "_"]
 
 -- A constructor's existential binders as written, space-separated:
 -- `(p : Authority FileRead) (q : Authority Env)`.
@@ -859,12 +888,14 @@ effParamSurface _ (EPProduct []) = ""
 effParamSurface esc (EPProduct axes) =
   " " ++ join " " (map (a => "\{fst a}=\{effAxisSurface esc (snd a)}") axes)
 effParamSurface esc (EPIn l _ s) = " \{l} \{esc s}"
+effParamSurface esc (p@(EPArg _ _ _ _)) = " " ++ authTermsSurface esc [p]
 
 effAxisSurface : (String -> String) -> EffParamTy -> String
 effAxisSurface esc (EPLit s) = esc s
 effAxisSurface esc (EPSet xs) = effSetSurface esc xs
 effAxisSurface _ (EPName n) = n
 effAxisSurface _ EPTop = "*"
+effAxisSurface esc (p@(EPArg _ _ _ _)) = authTermsSurface esc [p]
 effAxisSurface _ _ = ""
 
 effSetSurface : (String -> String) -> List String -> String
@@ -989,7 +1020,23 @@ export
 qualifierSource : (String -> String) -> List EffParamTy -> String
 -- `@` takes a name, a string or a parenthesised term.
 qualifierSource esc [EPSet xs] = "@(" ++ authTermsSurface esc [EPSet xs] ++ ")"
-qualifierSource esc ps = "@" ++ authTermsSurface esc ps
+qualifierSource esc ps = "@" ++ authTermsSurface esc (labelledTerms ps)
+
+-- A qualifier's terms with each literal under the label its alias's argument is
+-- read in, which the qualifier itself does not say.
+labelledTerms : List EffParamTy -> List EffParamTy
+labelledTerms ps = match flatMap argumentLabel ps
+  [] => ps
+  (l, o) :: _ =>
+    map
+      (p => match p
+        EPLit s => EPIn l o s
+        _ => p)
+      (writtenTerms ps)
+
+argumentLabel : EffParamTy -> List (String, TyConOrigin)
+argumentLabel (EPArg l o _ _) = [(l, o)]
+argumentLabel _ = []
 
 -- The names an atom's written parameter refers to: the parameter itself, or
 -- the axes of a product.
@@ -997,9 +1044,11 @@ export
 effParamNames : EffParamTy -> List String
 effParamNames (EPName n) = [n]
 effParamNames (EPProduct axes) = flatMap (a => effParamNames (snd a)) axes
+effParamNames (p@(EPArg _ _ _ _)) = authTermNames (writtenTerms [p])
 effParamNames (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
 
--- The names a written authority term refers to.
+-- The names a written authority term refers to.  Those of an alias's argument are
+-- read in the argument's own slot, and are none of the term's.
 export
 authTermNames : List EffParamTy -> List String
 authTermNames ps =

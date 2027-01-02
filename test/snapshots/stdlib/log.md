@@ -1,5 +1,5 @@
 # META
-source_lines=330
+source_lines=400
 stages=DESUGAR,MARK
 # SOURCE
 {- | Structured logging through a logger that the caller passes in as a value.
@@ -86,7 +86,19 @@ export impl Display Level where
 
    The names are debug, info, warn and error, and warning also means
    `Warn`, so "Debug" and "WARNING" are read and "verbose" is `None`. Meant
-   for reading a level from configuration. -}
+   for reading a level from configuration.
+
+   ```medaka
+   import env as Env
+   import log
+   import log.{Level(..), Logger}
+
+   -- A logger at the level that the LOG_LEVEL variable names.
+   fromEnvironment : Unit -> <Env "LOG_LEVEL"> Logger <Stderr>
+   fromEnvironment () =
+     let level = optionOr Info (Log.parseLevel (Env.getOr "LOG_LEVEL" "info"))
+     Log.atLevel level Log.stderr
+   ``` -}
 export
 parseLevel : String -> Option Level
 parseLevel s = levelNamed (toLower s)
@@ -132,10 +144,16 @@ export data Logger (e : Effect) =
    a test:
 
    ```medaka
-   let seen = Ref []
-   let lg = fromHandler (r => seen := r :: !seen)
-   ```
-   -}
+   import log
+   import log.{Logger, Record}
+
+   -- The records that an action writes, the last one first.
+   recorded : (Logger <> -> Unit) -> List Record
+   recorded action =
+     let seen = Ref []
+     action (Log.fromHandler (r => seen := r :: !seen))
+     !seen
+   ``` -}
 export
 fromHandler : Handler e -> Logger e
 fromHandler handler = Logger Info [] handler
@@ -147,7 +165,16 @@ stderr : Logger <Stderr>
 stderr = Logger Info [] (r => ePutStrLn (textLine r))
 
 {- | A logger that writes each record at level `Info` or above to standard
-   error as a JSON line, in the format of `jsonLine`. -}
+   error as a JSON line, in the format of `jsonLine`.
+
+   ```medaka
+   import json.{Json(..)}
+   import log
+
+   main = Log.info Log.stderrJson "started" [("port", JInt 8080)]
+   ```
+
+   This writes `{"level":"INFO","msg":"started","port":8080}`. -}
 export
 stderrJson : Logger <Stderr>
 stderrJson = Logger Info [] (r => ePutStrLn (jsonLine r))
@@ -156,7 +183,21 @@ stderrJson = Logger Info [] (r => ePutStrLn (jsonLine r))
 
    It fits a logger of any effect, so a function that takes a logger can be
    called from pure code. `enabled` is `False` for it at every level, and
-   `atLevel`, `withFields` and `timed` leave it silent. -}
+   `atLevel`, `withFields` and `timed` leave it silent.
+
+   ```medaka
+   import log
+   import log.{Logger}
+
+   average : Logger e -> List Float -> <e> Float
+   average lg [] =
+     Log.warn lg "no values" []
+     0.0
+   average _ values = sum values / intToFloat (length values)
+
+   quietAverage : List Float -> Float
+   quietAverage values = average Log.silent values
+   ``` -}
 export
 silent : Logger e
 silent = Silent
@@ -174,7 +215,20 @@ atLevel _ Silent = Silent
 
    The fields go after the logger's existing ones and before the fields of
    each call, so the fields of a later `withFields` come after those of an
-   earlier one. -}
+   earlier one.
+
+   ```medaka
+   import json.{Json(..)}
+   import log
+
+   main =
+     let lg = Log.withFields [("job", JInt 7)] Log.stderr
+     Log.info lg "started" []
+     Log.info lg "done" [("files", JInt 12)]
+   ```
+
+   Both lines carry the job: the second is
+   `level=INFO msg=done job=7 files=12`. -}
 export
 withFields : List (String, Json) -> Logger e -> Logger e
 withFields fs (Logger minimum own handler) = Logger minimum (own ++ fs) handler
@@ -186,7 +240,13 @@ withFields _ Silent = Silent
    The field's key is time and its value a string in RFC 3339 form, in UTC
    with three digits of fraction, such as 2026-12-21T20:59:33.123Z. Both
    line formats write it first. The clock is read only for a record that is
-   written. -}
+   written.
+
+   ```medaka
+   import log
+
+   main = Log.info (Log.timed Log.stderr) "started" []
+   ``` -}
 export
 timed : Logger e -> Logger <Clock | e>
 timed (Logger minimum own handler) = Logger minimum own (stamped handler)
@@ -209,7 +269,17 @@ rfc3339Millis ms =
 
    A caller can test it before computing fields that are costly to build.
    `stderr` writes `Info` and above, so it is enabled for `Warn` and not for
-   `Debug`. -}
+   `Debug`.
+
+   ```medaka
+   import json.{Json(..)}
+   import log
+   import log.{Level(..), Logger}
+
+   logTotal : Logger e -> List Int -> <e> Unit
+   logTotal lg values =
+     if Log.enabled Debug lg then Log.debug lg "total" [("sum", JInt (sum values))]
+   ``` -}
 export
 enabled : Level -> Logger e -> Bool
 enabled lvl (Logger minimum _ _) = lvl >= minimum

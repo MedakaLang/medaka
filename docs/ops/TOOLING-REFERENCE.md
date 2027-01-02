@@ -92,6 +92,10 @@ else from that directory.
   none, is compiled again.
 - Every cache failure is fail-open: the build falls back to the inline compile.
 
+A native build runs the C compiler `CC` names. With `CC` unset it runs the clang a
+release package carries in `toolchain/bin` beside `medaka`, and in a checkout the
+`clang` on `PATH`.
+
 By default a native build links the program and the runtime through one ThinLTO
 link, so the runtime's small helpers inline into the program. `MEDAKA_NO_LTO=1`
 (any non-empty value) forces the plain, non-ThinLTO link instead, for a consumer
@@ -397,7 +401,8 @@ reason of its own (its deadline passed, say) does not count as kept waiting.
 ## Projects and `medaka.toml`
 
 `medaka new myproj` creates `myproj/` containing `medaka.toml`, `main.mdk`,
-`.gitignore`, and `README.md`. The manifest is minimal:
+`.gitignore`, `README.md` and `AGENTS.md`, which has the commands and the points
+that trip up someone new to the language. The manifest is minimal:
 
 ```toml
 [package]
@@ -423,11 +428,62 @@ Each is checked with the files of its project that depend on it. A `medaka.toml`
 that changed counts as a change to every file of its project. It exits 1 on an
 error. [MCP.md](MCP.md) § "Checking a change" describes the answer.
 
+In a repository with no commit yet, or on a new branch with none, the comparison is
+with the empty tree, so every file git does not ignore is in the change, and the
+answer's first line says so. A `--since` that names no commit is an error there too.
+
+## Testing against a changed copy of the library
+
+`MEDAKA_ROOT` names the directory that `./medaka` reads the library and the C runtime
+from, and a changed copy is tested there. The copy holds `stdlib/` and `runtime/` and
+nothing else: the compiler is the `medaka` you start, on every engine, and the one a
+test starts through `test_process.medakaBin` unless `MEDAKA` names another.
+
+From the top of a checkout that is built:
+
+```sh
+copy=$(mktemp -d)
+cp -r stdlib runtime "$copy"
+
+# The control: unchanged, every test passes.
+MEDAKA_ROOT="$copy" ./medaka test --engines native,vm "$copy/stdlib/list_test.mdk"
+
+# The change.
+COPY="$copy" ./medaka run - <<'EOF'
+import env as Env
+import fs.{editFile}
+import string.{replaceOnce}
+
+main =
+  resultOrPanic
+    "edit"
+    (editFile
+      "\{Env.getOr "COPY" ""}/stdlib/list.mdk"
+      (replaceOnce
+        "partition p xs = partitionOnto p xs [] []"
+        "partition p xs = partitionOnto p (reverse xs) [] []"))
+EOF
+
+# The same command again: one test fails, on each engine.
+MEDAKA_ROOT="$copy" ./medaka test --engines native,vm "$copy/stdlib/list_test.mdk"
+
+rm -r "$copy"
+```
+
+Run the control first. A test that fails there says nothing of the change, and a test
+that still passes after the change does not notice it. Name the test file in the copy,
+not the checkout's: a test reads its siblings from its own directory.
+
+`--engines native` and `medaka build` read `stdlib/` and `runtime/`, `eval` and `vm`
+read `stdlib/`, and `wasm` reads `test/wasm/run.js` as well. A root that lacks one of
+them is refused before the first test, with the name of the missing file. The `runtime/`
+has to have the native ABI of the compiler, which is checked too.
+
 ## Formatter, doc, and lint flags
 
 ```sh
 medaka fmt path/to/file.mdk          # read-only: report unformatted files, exit 1 if any
-medaka fmt --write path/to/file.mdk  # rewrite in place; prints a one-line summary
+medaka fmt --write path/to/file.mdk  # rewrite in place; names each file it rewrote
 medaka fmt --check src/              # explicit form of the default
 medaka fmt --stdout one_file.mdk     # print to stdout (single file only)
 ```
@@ -438,6 +494,12 @@ AST. Line comments (`--`) and block comments (`{- … -}`, nesting) are preserve
 `medaka doc path/to/file.mdk` writes one `## name` section per public
 declaration with the inferred type signature and any `--` doc comments directly
 above it; inside a project the file argument may be omitted.
+
+`medaka docs <topic>` prints Medaka's own documentation from the files installed
+with the compiler: a library name (`list.sortOn`, `sortOn`), a module (`json`), a
+guide page (`effects-and-io`), a diagnostic code (`P-FOR-WHILE`), or words, which it
+searches for. Several matches are listed with the topic that selects each. No match
+exits 1 with the closest topics. With no topic it lists the pages and the modules.
 
 ```sh
 medaka lint path/to/file.mdk       # lint one file

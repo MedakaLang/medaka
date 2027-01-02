@@ -1,18 +1,22 @@
 {- | Finding the documentation entry that answers a question.
 
    A search puts each entry it finds in the best of a few classes: the exact
-   name before another language's name for it, that before a name made of the
-   query's words, and that before a text that has them. Inside a class the
-   entry matching rarer words comes first. The order is total, so the same
-   catalog and query always give the same pages. -}
+   name before another language's name for it, that before a near spelling, that
+   before a name made of the query's words, and that before a text that has
+   them. Inside a class the entry matching rarer words comes first. The order is
+   total, so the same catalog and query always give the same pages.
+
+   Words such as `a` and `the` are passed over. In a query like `string to int`
+   the signatures say which functions go that way. -}
 
 import array.{eachWithIndex}
 import char.{isDigit, isLowerAscii, isUpperAscii}
-import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), kindName}
+import tools.docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), kindLabel}
 import hash_map.{HashMap}
 import hash_map as H
+import hash_set as HS
 import int as Int
-import list.{drop, last, somes, sortOn, span, take, unique}
+import list.{drop, head, last, reverse, somes, sort, sortOn, span, take, unique}
 import map as M
 import string as Str
 
@@ -27,19 +31,22 @@ public export data Query = Query {
 } deriving (Eq, Debug)
 
 {- | Why an entry was found, best first. `ForeignName` is what another language
-   calls it. -}
+   calls it, and `NearName` a name a slip or two away from the query. -}
 public export data Matched =
   | Exact
   | ForeignName String
+  | NearName
   | InName
   | InSummary
   | InText
   deriving (Eq, Ord, Debug)
 
-{- | An entry that was found. -}
+{- | An entry that was found. `words` is how many of the query's words, as
+   `askedWords` counts them, it has anywhere. -}
 public export data Hit = Hit {
   entry : DocEntry,
   matched : Matched,
+  words : Int,
 } deriving (Eq, Debug)
 
 {- | Part of what a query finds. `total` counts all of it, and `next` asks for
@@ -81,7 +88,7 @@ export data Index = Index {
   digest : String,
   size : Int,
   entries : Array DocEntry,
-  -- For each entry, how many words its name has.
+  -- For each entry, how many words its name has, not counting passing words.
   nameWords : Array Int,
   -- For each name, in every form a query may write it, the entries it names.
   names : HashMap String (List (Int, Matched)),
@@ -90,9 +97,12 @@ export data Index = Index {
 }
 
 -- Where in an entry a word is.
-data Field = Name | Alias | Summary | Body deriving (Eq, Debug)
+data Field = Name | Module | Alias | Summary | Body deriving (Eq, Debug)
 
+-- A module named after a word is about it, which says more than one name that
+-- has the word in it.
 weightOf : Field -> Float
+weightOf Module = 4.5
 weightOf Name = 4.0
 weightOf Alias = 3.0
 weightOf Summary = 2.0
@@ -116,7 +126,7 @@ newIndex catalog =
     digest = catalog.digest,
     size = arrayLength entries,
     entries = entries,
-    nameWords = map (e => max 1 (length (unique (termsOf e.name)))) entries,
+    nameWords = map (e => length (askedWords e.name)) entries,
     names = names,
     places = places,
   }
@@ -132,9 +142,18 @@ record places i e =
           H.insertWithInPlace (++) word [(i, field)] places)
       words
   note Name (joined e.name :: termsOf e.name)
+  note Module (option [] moduleTerms e.module_)
   note Alias (flatMap (name => joined name :: termsOf name) e.aliases)
   note Summary (termsOf e.summary)
   note Body (termsOf "\{optionOr "" e.signature}\n\{e.body}")
+
+-- The prelude's own modules say where a name is, not what it is about.
+moduleTerms : String -> List String
+moduleTerms module_ =
+  if elem module_ ["core", "runtime"] then
+    []
+  else
+    joined (optionOr module_ (last (Str.split "." module_))) :: termsOf module_
 
 -- A name written as one lower-case word, as "hashmap" is for `HashMap`.
 joined : String -> String
@@ -145,9 +164,29 @@ joined name = stemmed (Str.toLower name)
 
    > termsOf "makeDirAll creates matching directories"
    ["mak", "dir", "all", "creat", "match", "directory"] -}
-export
 termsOf : String -> List String
 termsOf text = map (stemmed << Str.toLower) (runs (Str.chars text))
+
+{- | The words of a query that are looked for: each once, and without passing
+   words, unless it has no others.
+
+   > askedWords "How do I sort a list?"
+   ["sort", "list"]
+   > askedWords "to"
+   ["to"] -}
+export
+askedWords : String -> List String
+askedWords text =
+  let words = unique (termsOf text)
+  let asking = elem "how" words
+  let isPassing word =
+    elem word passingWords || asking && elem word ["how", "do"]
+  match filter (not << isPassing) words
+    [] => words
+    left => left
+
+passingWords : List String
+passingWords = ["a", "an", "the", "to", "into", "of", "my", "i", "and"]
 
 -- The runs of one kind of character. A capital starts the run of small letters
 -- after it.
@@ -239,7 +278,7 @@ search index query =
 queryMark : Query -> Int
 queryMark query =
   bitAnd
-    (hash (query.text, (map kindName query.kinds, query.module_)))
+    (hash (query.text, (map kindLabel query.kinds, query.module_)))
     intMaxBound
 
 -- The position a continuation holds. [mark] is what this query's begin with,
@@ -259,23 +298,41 @@ admits query e =
 
 -- What the words of a query add up to in one entry: `score` is more for a word
 -- fewer entries have, and for a better place. `words` counts those the entry
--- has, `inName` those in the name, and `inHead` those in the name, aliases or
--- summary.
-data Tally = Tally { score : Float, words : Int, inName : Int, inHead : Int }
+-- has, `inName` those in the name, `inModule` those only its module's name has,
+-- and `inHead` those anywhere but the text.
+data Tally = Tally {
+  score : Float,
+  words : Int,
+  inName : Int,
+  inModule : Int,
+  inHead : Int,
+}
 
 nothingFound : Tally
-nothingFound = Tally { score = 0.0, words = 0, inName = 0, inHead = 0 }
+nothingFound =
+  Tally { score = 0.0, words = 0, inName = 0, inModule = 0, inHead = 0 }
 
--- An entry that was found, by its position in the index.
-data Found = Found { place : Int, matched : Matched, tally : Tally }
+-- An entry that was found, by its position in the index. `converts` is for a
+-- function that goes the way a query like `string to int` asks.
+data Found = Found {
+  place : Int,
+  matched : Matched,
+  tally : Tally,
+  converts : Bool,
+}
 
 hitOf : Index -> Found -> Hit
-hitOf index f = Hit { entry = index.entries[f.place], matched = f.matched }
+hitOf index f = Hit {
+  entry = index.entries[f.place],
+  matched = f.matched,
+  words = f.tally.words,
+}
 
 -- Everything that matches, in no order.
 matches : Index -> String -> List Found
 matches index text =
-  let words = unique (termsOf text)
+  let words = askedWords text
+  let asked = conversionIn text
   let scored = match words
     -- An operator has no words, so it is looked for as it is written.
     [] => spelled index text
@@ -287,17 +344,114 @@ matches index text =
       (H.getOr [] text index.names)
   let unscored = fold (acc (i, _) => M.delete i acc) named scored
   let wanted = length words
-  map
-      ((i, tally) => Found {
+  let found i tally matched =
+    Found { place = i, matched = matched, tally = tally, converts = False }
+  let judged (i, tally) =
+    let usual = found i tally (M.getOr (placeOf wanted tally) i named)
+    match andThen asked (wayOf index.entries[i])
+      Some Asked =>
+        { usual | matched = min InName usual.matched, converts = True }
+      Some Opposite => { usual | matched = max InText usual.matched }
+      None => usual
+  let all =
+    map judged scored
+      ++ map ((i, matched) => found i nothingFound matched) (M.entries unscored)
+  if any (f => f.matched <= InName) all then all else nearTo index text all
+
+-- [all], with the entries whose names are a slip or two away from [text] moved
+-- to a class of their own. Only a name is misspelled, so a query of several
+-- words has none.
+nearTo : Index -> String -> List Found -> List Found
+nearTo index text all =
+  let limit = if Str.length text < 8 then 1 else 2
+  let slipsOf e =
+    minimum (filterMap ((name, _) => slipsWithin limit text name) (namesOf e))
+  let found (i, e) =
+    map
+      (slips => Found {
         place = i,
-        matched = M.getOr (placeOf wanted tally) i named,
-        tally = tally,
+        matched = NearName,
+        tally = { nothingFound | score = negate (intToFloat slips) },
+        converts = False,
       })
-      scored
-    ++ map
-      ((i, matched) =>
-        Found { place = i, matched = matched, tally = nothingFound })
-      (M.entries unscored)
+      (slipsOf e)
+  if Str.length text < 4 || Str.contains " " text then
+    all
+  else
+    let near = filterMap found (toList (Array.indexed index.entries))
+    let places = HS.fromList (map (f => f.place) near)
+    near ++ filter (f => not (HS.has f.place places)) all
+
+{- | How far apart two spellings are, in any case, or `None` past `limit`: the
+   letters put in, left out or replaced, where two letters that changed places
+   count once.
+
+   > slipsWithin 1 "list.srotOn" "list.sortOn"
+   Some 1
+   > slipsWithin 1 "sort" "short"
+   Some 1
+   > slipsWithin 1 "sort" "shorts"
+   None -}
+export
+slipsWithin : Int -> String -> String -> Option Int
+slipsWithin limit asked name =
+  let (a, b) = (Str.toLower asked, Str.toLower name)
+  let isSwap () = sort (Str.chars a) == sort (Str.chars b)
+  if abs (Str.length a - Str.length b) > limit then
+    None
+  else match editDistance a b
+    2 if isSwap () => Some 1
+    slips => if slips <= limit then Some slips else None
+
+{- | How many letters have to be added, dropped or changed to make one text of
+   the other. -}
+export
+editDistance : String -> String -> Int
+editDistance a b =
+  let letters = Str.chars b
+  let nextRow above c = match above
+    [] => []
+    corner :: rest =>
+      reverse (snd (fold (step c) ((corner, rest), [corner + 1]) letters))
+  optionOr 0 (last (fold nextRow [0..=length letters] (Str.chars a)))
+  where
+    step c ((corner, above), row) d = match (above, row)
+      (up :: rest, left :: _) =>
+        let same = if c == d then corner else corner + 1
+        ((up, rest), min same (1 + min up left) :: row)
+      _ => ((corner, above), row)
+
+-- # Conversions
+
+-- The two words around `to`: what a conversion takes and what it gives.
+conversionIn : String -> Option (String, String)
+conversionIn text = do
+  (from, to) <- orElse (Str.splitOnce " to " text) (Str.splitOnce " into " text)
+  source <- last (askedWords from)
+  target <- head (askedWords to)
+  Some (source, target)
+
+data Way = Asked | Opposite deriving (Eq, Debug)
+
+-- Which way a function of one argument goes between two types. `string.length` is from a string
+-- to an integer too, so what it gives has to be in its name or its module's.
+wayOf : DocEntry -> (String, String) -> Option Way
+wayOf e (source, target) = do
+  guard (elem e.kind [StdlibValue, StdlibMethod])
+  signature <- e.signature
+  (_, type_) <- Str.splitOnce " : " signature
+  (given, result) <- Str.splitOnce " -> " type_
+  guard (not (Str.contains " -> " result))
+  let takes = termsOf given
+  let gives = termsOf result
+  let called = termsOf e.name ++ option [] moduleTerms e.module_
+  let goes a b = elem a takes && elem b gives && elem b called
+  if goes source target then
+    Some Asked
+  else if goes target source then
+    Some Opposite
+  else
+    None
 
 -- At least the first [wanted] of what was found, best first. A common word is
 -- in most entries, so a class is sorted only when a page reaches it.
@@ -314,9 +468,10 @@ best index wanted all = go 0 wanted
 classOf : Matched -> Int
 classOf Exact = 0
 classOf (ForeignName _) = 1
-classOf InName = 2
-classOf InSummary = 3
-classOf InText = 4
+classOf NearName = 2
+classOf InName = 3
+classOf InSummary = 4
+classOf InText = 5
 
 worstClass : Int
 worstClass = classOf InText
@@ -344,6 +499,7 @@ worth index rarity i field = Tally {
   score = rarity * weightOf field * layerWeight index.entries[i],
   words = 1,
   inName = if field == Name then 1 else 0,
+  inModule = if field == Module then 1 else 0,
   inHead = if field == Body then 0 else 1,
 }
 
@@ -352,16 +508,16 @@ added a b = Tally {
   score = a.score + b.score,
   words = a.words + b.words,
   inName = a.inName + b.inName,
+  inModule = a.inModule + b.inModule,
   inHead = a.inHead + b.inHead,
 }
 
 -- A primitive the library wraps is worth less than its wrapper.
 layerWeight : DocEntry -> Float
-layerWeight e =
-  if elem e.module_ [Some "runtime", Some "fs_host", Some "env_host"] then
-    0.75
-  else
-    1.0
+layerWeight e = if isPrimitive e then 0.75 else 1.0
+
+isPrimitive : DocEntry -> Bool
+isPrimitive e = elem e.module_ [Some "runtime", Some "fs_host", Some "env_host"]
 
 -- The entries that have [text] in them just as it is.
 spelled : Index -> String -> List (Int, Tally)
@@ -375,7 +531,9 @@ spelled index text =
         None)
     (toList (Array.indexed index.entries))
 
--- What a query may call the entry, in its own names or another language's.
+{- | What a query may call the entry, in its own names or another
+   language's. -}
+export
 namesOf : DocEntry -> List (String, Matched)
 namesOf e =
   map (name => (name, Exact)) (e.id :: e.name :: qualified e e.name)
@@ -403,25 +561,35 @@ qualifierOf module_ =
 -- Where the entry has the query's words, all [wanted] of them or some.
 placeOf : Int -> Tally -> Matched
 placeOf wanted tally
-  | wanted > 0 && tally.inName == wanted = InName
+  | tally.inName > 0 && tally.inName + tally.inModule == wanted = InName
   | tally.inHead >= max 1 wanted = InSummary
   | otherwise = InText
 
--- What the entries of a class are sorted by. Entries with the very name asked for are equally
--- good, whatever else they say. A name made of few words besides the query's is
--- nearer to it, and a prelude name needs no import. The rest only makes the
--- order total.
+-- The order among entries that have all the words. Something to call comes
+-- before a type, an instance, a removed form or a primitive.
+tierOf : Found -> DocEntry -> Int
+tierOf f e
+  | classOf f.matched < classOf InName || f.matched == InText = 0
+  | isPrimitive e || elem e.kind [StdlibType, StdlibInstance, RemovedSyntax] = 2
+  | f.converts = 0
+  | otherwise = 1
+
+-- What the entries of a class are sorted by. Entries with the very name asked
+-- for are equally good, whatever else they say. A name made of few words
+-- besides the query's is nearer to it, a word in the module's name counts half
+-- of one in its own, and a prelude name needs no import. The
+-- rest only makes the order total.
 rankOf : Index ->
   Found ->
-  ((Float, Int), (DocKind, Option String, String, String))
+  ((Int, Float, Int), (DocKind, Option String, String, String))
 rankOf index f =
   let e = index.entries[f.place]
   let score = match f.matched
     Exact | ForeignName _ => 0.0
     InName =>
-      f.tally.score
-        * intToFloat f.tally.inName
-        / intToFloat index.nameWords[f.place]
+      let asked = intToFloat f.tally.inName + intToFloat f.tally.inModule / 2.0
+      let all = index.nameWords[f.place] + f.tally.inModule
+      f.tally.score * asked / intToFloat all
     _ => f.tally.score
   let far = if e.module_ == Some "core" then 0 else 1
-  ((negate score, far), (e.kind, e.module_, e.name, e.id))
+  ((tierOf f e, negate score, far), (e.kind, e.module_, e.name, e.id))

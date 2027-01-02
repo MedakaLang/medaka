@@ -533,7 +533,7 @@ wideSum : Int ->
   Int ->
   Int ->
   Int
--- The argument list must stay wide to exercise native stack arguments.
+-- The argument list must stay wide: words past the sixth travel apart.
 -- lint-disable-next-line rule-threaded-invariant
 wideSum n a b c d e f g h i =
   if n == 0 then
@@ -610,7 +610,7 @@ test "native tailcc wide calls preserve live values across direct and indirect c
     expectEqual 585 (wideLive wideSum 10),
   ]
 
--- Keep stack arguments live through the final runtime list allocation.
+-- Keep ten arguments live through the final runtime list allocation.
 wideAppend : Int ->
   Int ->
   Int ->
@@ -655,8 +655,8 @@ test "a Float loop with an Int result allocates no float boxes" =
   expectLessThan 65536.0 (floatLoopAllocation 1000000)
 
 -- `narrowExit` leaves through a tail call that needs no stack frame and through
--- one that passes more stack words than it was given (`unwrappedDefines` in
--- backend/llvm_text_coverage.mdk).  Only -O2 shrink-wraps.
+-- one of more arguments than x86-64 has integer registers (`placeWords` in
+-- backend/llvm_word_places.mdk).  Only -O2 shrink-wraps.
 @noinline
 narrowExit : Int -> Int
 narrowExit n =
@@ -714,6 +714,61 @@ test "a function with an exit that needs no frame keeps the stack level" = expec
     -- 1 + … + 1000, and 1 more for each odd one
     expectEqual 501000 (wideOwnSum 1000 0),
   ]
+
+-- Sixteen arguments, more than the registers of either target hold, in a mutual
+-- loop that returns Unit beside one of two arguments.
+spillTotal : Ref Int
+spillTotal = Ref 0
+
+spillWide : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Unit
+-- The sixteen parameters are what the test is about.
+-- lint-disable-next-line rule-param-count, rule-threaded-invariant
+spillWide n a b c d e f g h i j k l m o p =
+  if n == 0 then
+    spillTotal :=
+      a
+        + 2 * b
+        + 3 * c
+        + 4 * d
+        + 5 * e
+        + 6 * f
+        + 7 * g
+        + 8 * h
+        + 9 * i
+        + 10 * j
+        + 11 * k
+        + 12 * l
+        + 13 * m
+        + 14 * o
+        + 15 * p
+  else if isEven n then
+    spillNarrow (n - 1) p
+  else
+    spillWide (n - 1) a b c d e f g h i j k l m o p
+
+spillNarrow : Int -> Int -> Unit
+spillNarrow n p = spillWide n 1 2 3 4 5 6 7 8 9 10 11 12 13 14 p
+
+test "a loop of more arguments than there are registers stays level and keeps them" =
+  spillNarrow nativeTailDepth 15
+  -- 1*1 + 2*2 + … + 15*15
+  expectEqual 1240 !spillTotal
 
 walked : Ref Int
 walked = Ref 0

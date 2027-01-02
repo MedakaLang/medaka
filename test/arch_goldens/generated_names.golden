@@ -45,6 +45,7 @@ backend.llvm_symbol_names llvmName "mdk_program_confine" spellable	1
 backend.llvm_symbol_names llvmName "mdk_program_confine_hook" spellable	1
 backend.llvm_symbol_names llvmName "mdk_program_profile" spellable	1
 backend.llvm_symbol_names llvmName "mdk_runtime_abi_" spellable	1
+backend.llvm_word_places spillName "%spilled" unspellable	1
 backend.package_identity kindName "file" spellable	1
 backend.package_identity kindName "type" spellable	1
 backend.trmc_analysis ctorTailName "Cons" unspellable	1
@@ -75,7 +76,6 @@ backend.wasm_helper_demand intOpName "add" spellable	1
 backend.wasm_helper_demand intOpName "div" spellable	1
 backend.wasm_helper_demand intOpName "mul" spellable	1
 backend.wasm_helper_demand intOpName "sub" spellable	1
-backend.wasm_loader edgeProfileName "wasmgc/edge" unspellable	1
 backend.wasm_symbol_names constGlobalPrefix "g.const." unspellable	1
 backend.wasm_symbol_names wasmName "f.init." unspellable	1
 backend.wasm_symbol_names wasmName "f.js.import." unspellable	1

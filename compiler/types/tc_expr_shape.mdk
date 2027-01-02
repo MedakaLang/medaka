@@ -70,15 +70,14 @@ calleeName env appExpr = match appSpineName appExpr
   Some name if not (lookupLocalFlag env name) => Some name
   _ => None
 
+-- Whether the value of [e] is one of its parts', which `endsIn` looks through [e] for.
 export
-endsInLambda : Expr -> Bool
-endsInLambda e = endsIn isLambda e
-
-isLambda : Expr -> Bool
-isLambda (ELam _ _) = True
--- Every other form is not one.
+takesAPartsValue : Expr -> Bool
+takesAPartsValue (EIf _ _ _ | EMatch _ _) = True
+takesAPartsValue (ELet _ _ _ _ _ | ELetGroup _ _ | EBlock _) = True
+-- Every other form is a value of its own.
 -- lint-disable-next-line rule-walker-wildcard
-isLambda _ = False
+takesAPartsValue _ = False
 
 -- Whether one of the parts whose value [e] takes satisfies [leaf].
 export

@@ -1,0 +1,2 @@
+-- A type that holds nothing of its parameter.
+public export data Proxy a = Proxy

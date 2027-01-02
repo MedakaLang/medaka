@@ -34,8 +34,8 @@ import types.tc_diag_text.{
   boundOffTextMsg, binderNoDomainMsg, binderTypeMsg, effectArrowOnDataHeadMsg,
   effectParamAsTypeMsg, exactInPatternSlotMsg, ifaceParamAuthorityKindMsg,
   ifaceParamEffectKindMsg, ifaceSlotDeclaredTypeMsg, joinDomainMsg,
-  mixedVariableMsg, fieldBinderMsg, nameNotAuthorityMsg, unplacedParamProblem,
-  nestedBinderMsg, ordinaryInPatternSlotMsg, patternDomainMsg, phantomExportMsg,
+  mixedVariableMsg, fieldBinderMsg, nameNotAuthorityMsg, nestedBinderMsg,
+  ordinaryInPatternSlotMsg, patternDomainMsg, phantomExportMsg,
   qualifierLabelOrderMsg, headRowMsg, qualifierShapeMsg, qualifierBinderTypeMsg,
   renderKindArrow, requiresKindMsg, rowKindMismatchMsg, rowUnderRowMsg,
   ShownRow(..), strayRowMsg, typeAsAuthorityMsg, typeInRowSlotMsg,
@@ -48,16 +48,19 @@ import types.tc_authority_report.{
 import types.tc_types.{GraphCtx, ModuleCtx}
 import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
-  pushTypeErrorHelpOncePerSite, pushTypeErrorOncePerSite, leavingSaidErrors
+  pushTypeErrorHelpOncePerSite, pushTypeErrorOncePerSite, leavingSaidErrors,
+  withoutErrors
 }
 import types.tc_param_kinds.{
   appliedKinds, kindEq, kindsEq, kindParams, anyKRow, ifaceParamKindsOf,
   kindAnnSlots, padAnns
 }
 import types.tc_class_env.{ceLookupAt, ceRowParamKinds}
-import types.tc_decl_envs.{AliasTable(..), Kind(..), SigVars(..), AliasUse(..)}
+import types.tc_decl_envs.{
+  AliasOccurrence(..), AliasTable(..), Kind(..), SigVars(..), AliasUse(..)
+}
 import types.tc_decls_alias.{
-  aliasParamLabels, expandAliasHeadTy, refuseUnplacedParams, substRowTailsAt
+  aliasParamLabels, expandAliasHeadTy, substRowTailsAt
 }
 import types.tc_state.{emptySigVars, mctxAtIfSome}
 import types.tc_mono.{
@@ -118,6 +121,8 @@ import frontend.ast.{
   TyConOrigin(..),
   Variant(..),
   authTermNames,
+  writtenTerms,
+  writtenTerms,
   authTermsSurface,
   firstTyLoc,
   firstTyLocList,
@@ -133,7 +138,7 @@ import frontend.ast.{
 import types.repr.{
   noTypeNames, IfaceRef(..), Mono(..), isTextType, normalize, ppAuthArg, ppTy
 }
-import support.ordmap.{omEmpty, omFromPairs, omInsert}
+import support.ordmap.{omEmpty, omFromPairs, omHasKey, omInsert, omSize}
 import types.effect_domain.{
   Param(..),
   canonParam,
@@ -161,7 +166,7 @@ import list.{filterMap, findMap, get, take, zip}
 import types.effect_param_decode.{
   atomicLabelParamText,
   axisNamesArgument,
-  isEPName,
+  standsForAuthority,
   isEPProduct,
   namesNoArgument,
   qualifierDomainTop,
@@ -179,7 +184,7 @@ import types.effect_param_decode.{
   wildcardProblems,
   writtenParam,
 }
-import types.registry.{regKeyOfTab}
+import types.registry.{regKeyOfTab, regKeyRender}
 
 -- The effect-label domain registry maps a label's identity key (`labelKey`) to the
 -- top param of its declared domain.  A `PPrefix None` entry means "Prefix domain
@@ -327,12 +332,25 @@ atomOfWrittenIn : GraphCtx -> SigVars -> EffAtomTy -> Atom
 atomOfWrittenIn gctx sv a =
   let l = EffLabel a.eatLabel a.eatOrigin
   match (a.eatParam, dtopFor gctx l)
-    (EPName n, top) => match binderAtDomain top n sv
-      Some cell => Atom l (AVar cell)
+    (p, top) if standsForAuthority p => match authorityAt gctx sv top p
+      Some authority => Atom l authority
       None => atomWith l top
     (EPProduct axes, PProduct schema) if axisNamesArgument axes =>
-      Atom l (AProduct (map (writtenAxisTerm sv axes) schema))
+      Atom l (AProduct (map (writtenAxisTerm gctx sv axes) schema))
     (p, top) => atomWith l (writtenParam top p)
+
+-- The authority a name or an alias's argument stands for, where its domain is the one
+-- [top] is the top of.
+authorityAt : GraphCtx -> SigVars -> Param -> EffParamTy -> Option Authority
+authorityAt _ sv top (EPName n) =
+  map (cell => AVar cell) (binderAtDomain top n sv)
+authorityAt gctx sv top (EPArg l o _ arg) =
+  let label = EffLabel l o
+  if sameDomainTop top (dtopFor gctx label) then
+    Some (authArgIn gctx sv label arg)
+  else
+    None
+authorityAt _ _ _ (EPTop | EPLit _ | EPSet _ | EPProduct _ | EPIn _ _ _) = None
 
 -- The authority variable of the binder [n], where its domain is the one [top] is
 -- the top of.  A cell of no domain (`PUnit`) stands for a binder of any.
@@ -346,14 +364,14 @@ binderAtDomain top n sv = do
 -- One axis of a product that names an argument: the named argument's
 -- variable, whose domain is that axis's; a written value; or the axis's top
 -- where the atom leaves it out.
-writtenAxisTerm : SigVars ->
+writtenAxisTerm : GraphCtx ->
+  SigVars ->
   List (String, EffParamTy) ->
   (String, Param) ->
   (String, Authority)
-writtenAxisTerm sv written (name, top) = match lookupAssoc name written
-  Some (EPName n) => match binderAtDomain top n sv
-    Some cell => (name, AVar cell)
-    None => (name, authTop top)
+writtenAxisTerm gctx sv written (name, top) = match lookupAssoc name written
+  Some p if standsForAuthority p =>
+    (name, optionOrElse (_ => authTop top) (authorityAt gctx sv top p))
   Some p => match writtenAxis (name, p)
     (_, PUnit) => (name, authTop top)
     (_, v) => (name, AConst (canonParam v))
@@ -376,7 +394,8 @@ writtenAtoms gctx sv a =
 -- validate every written effect param in a program's type annotations against
 -- the registry: a Prefix label's pattern must pass prefixPatternOk; an atomic
 -- label rejects a param outright.  Runs as a side-effecting pass (errors via
--- pushTypeError) — the OCaml side does this inline in atom_of_written.
+-- pushTypeError) — the OCaml side does this inline in atom_of_written.  An alias is
+-- judged with the rest of its text (`checkAliasText`).
 export
 checkEffectParams : ModuleCtx -> List Decl -> Unit
 checkEffectParams mctx decls = each (d => checkEffectParamsDecl mctx d) decls
@@ -393,27 +412,19 @@ checkEffectParamsDecl mctx (DData { dataCtors = ctors }) =
       Variant _ payload => checkEffectParamsTys mctx (payloadAstTypes payload))
     ()
     ctors
-checkEffectParamsDecl mctx (DTypeAlias { tyAliasRhs = rhs }) =
-  checkEffectParamsTy mctx rhs
 checkEffectParamsDecl mctx (DNewtype { newtypeFieldTy = t }) =
   checkEffectParamsTy mctx t
 checkEffectParamsDecl mctx (DInterface { methods = ms }) =
   fold
     (_ m => match m
-      IfaceMethod _ t _ _ =>
-        checkEffectParamsTy mctx t
-        each
-          (refuseUnplacedParams mctx)
-          (flatMap (c => c.constraintArgs) (sigConstraintsOf t)))
+      IfaceMethod _ t _ _ => checkEffectParamsTy mctx t)
     ()
     ms
 checkEffectParamsDecl mctx (DImpl { tys = tys, reqs = reqs, implSource = source }) =
-  each (refuseUnplacedParams mctx) tys
   refuseImplHeadRows mctx (implIfaceLoc source) tys
   each
     (r => match r
       Require { requireArgs = args, requireLoc = at } =>
-        each (refuseUnplacedParams mctx) args
         each (refuseHeadRow mctx "an argument of a `requires` clause" at) args)
     reqs
 checkEffectParamsDecl _mctx _ = ()
@@ -452,9 +463,24 @@ checkDeclAuthorityUsesDecl mctx (DData { dataParams = ps, dataParamKinds = ks, d
         checkDeclAuthorityDomains mctx heads bs (payloadAstTypes payload))
     ()
     (zipCtorBinders ctors bss)
--- An alias's right-hand side elaborates only where the alias is used, so its
--- qualifiers are judged here too, as a signature's are.
-checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
+checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
+  mctx
+  (flatMap (declaredAuthority mctx.mcGraph) (zip ps ks))
+  bs
+  [t]
+-- No other declaration is judged here: an alias's parameters are judged with the alias
+-- (`checkAliasText`), a signature's binders with the signature
+-- (`reportBinderDomains`), and an interface parameter cannot be an authority.
+checkDeclAuthorityUsesDecl _mctx _ = ()
+
+-- What an alias's right-hand side writes: its effect atoms (`checkEffectParams`), the
+-- domains of the alias's `Authority` parameters (`checkDeclAuthorityUses`), and its
+-- qualifiers, as a signature's are judged.
+export
+checkAliasText : ModuleCtx -> Decl -> Unit
+checkAliasText mctx (DAttrib _ d) = checkAliasText mctx d
+checkAliasText mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
+  checkEffectParamsTy mctx rhs
   let heads = flatMap (declaredAuthority mctx.mcGraph) (zip ps ks)
   checkDeclAuthorityDomains mctx heads [] [rhs]
   let named = namedArgTypes rhs
@@ -475,15 +501,7 @@ checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKi
         (pushTypeErrorOncePerSite mctx TEffectParam loc)
         (qualifierLiteralProblems mctx domainOf terms))
     (writtenQualifiers rhs)
-checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
-  mctx
-  (flatMap (declaredAuthority mctx.mcGraph) (zip ps ks))
-  bs
-  [t]
--- No other declaration declares an `Authority` parameter: a signature's
--- binders are checked with the signature (`reportBinderDomains`), and an
--- interface parameter cannot be an authority.
-checkDeclAuthorityUsesDecl _mctx _ = ()
+checkAliasText _mctx _ = ()
 
 -- The head's authorities and a constructor's own binders, then each use in
 -- [fields] against them. A binder never repeats a head parameter's name:
@@ -580,13 +598,6 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
       reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
         (Some KType, fty),
       ]
-    go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o, tyAliasNameLoc = nloc }) =
-      checkAuthorityKindLabels mctx ks
-      checkAliasPatternSlots mctx (zip ps ks) rhs
-      checkHeadKinds mctx n nloc ps ks [rhs]
-      reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
-        (Some KType, rhs),
-      ]
     go (DInterface { name, typarams, typaramKinds, supers, methods, ifaceOrigin = o, ... }) =
       checkIfaceHeadKinds
         mctx
@@ -607,6 +618,21 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
     go (DExtern (ExternDecl { edTy = ty, edLoc = loc })) =
       reportMixedVariables mctx [] (Some loc) [ty]
       reportWrittenKinds mctx sc [] (Some loc) [(Some KType, ty)]
+    go _ = ()
+
+-- The kinds of an alias's head and right-hand side, [sc] the module's.
+export
+checkAliasKinds : ModuleCtx -> KindScope -> Decl -> Unit
+checkAliasKinds mctx sc d0 = go d0
+  where
+    go (DAttrib _ d) = go d
+    go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o, tyAliasNameLoc = nloc }) =
+      checkAuthorityKindLabels mctx ks
+      checkAliasPatternSlots mctx (zip ps ks) rhs
+      checkHeadKinds mctx n nloc ps ks [rhs]
+      reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
+        (Some KType, rhs),
+      ]
     go _ = ()
 
 -- An alias parameter of an ordinary `Authority L` kind admits an exact
@@ -750,7 +776,9 @@ tyCarries mctx seen p x0 = go x0
   where
     go (TyVar n) = n == p
     go (TyQual t ps _) =
-      isNonEmptyL ps && allList (q => authTermNames [q] == [p]) ps || go t
+      isNonEmptyL ps
+          && allList (q => authTermNames [q] == [p]) (writtenTerms ps)
+        || go t
     go (TyTuple ts) = anyList (tyCarries mctx seen p) ts
     go (TyConstrained _ t) = go t
     go (TyNamed _ t _) = go t
@@ -1140,6 +1168,7 @@ writesParam a = match a.eatParam
 writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
 writtenRowE mctx etbl labels tail =
   checkEffectAtoms mctx labels
+  each (atom => refuseArguments mctx etbl [] [atom.eatParam]) labels
   EffRow
     (atomsOfWrittenIn mctx.mcGraph etbl labels)
     (tailCell mctx.mcGraph etbl tail)
@@ -1178,11 +1207,11 @@ checkWrittenElementCap mctx (a :: rest) =
 
 writtenElement : Param -> EffAtomTy -> List Param
 writtenElement top a = match a.eatParam
-  EPName _ => []
+  EPName _ | EPArg _ _ _ _ => []
   EPProduct axes if axisNamesArgument axes => [
     writtenParam
       top
-      (EPProduct (filterList (ax => not (isEPName (snd ax))) axes)),
+      (EPProduct (filterList (ax => not (standsForAuthority (snd ax))) axes)),
   ]
   p => [writtenParam top p]
 
@@ -1298,7 +1327,7 @@ writtenBinderBounds gctx spine named =
 literalsAuthority : GraphCtx -> List EffParamTy -> (Param, Authority)
 literalsAuthority gctx lits =
   let top = qualifierDomainTop (labelledTops gctx lits) lits
-  (top, authJoinAll (heldLiterals top lits))
+  (top, authJoinAll (heldLiterals top (writtenTerms lits)))
 
 -- Each of [lits] as an element of the domain whose top is [top].
 heldLiterals : Param -> List EffParamTy -> List Authority
@@ -1626,6 +1655,7 @@ namedAtomBinders gctx ty = atomBindersIn (namedAtomBinder gctx) ty
 -- The names an atom's parameter binds, each with its domain: the label's for
 -- the whole parameter, and for a product's axis that axis's own. An axis the
 -- schema does not declare binds nothing; it is reported as unknown.
+export
 namedAtomBinder : GraphCtx -> EffAtomTy -> List (String, Param)
 namedAtomBinder gctx a = match a.eatParam
   EPName n => [(n, dtopFor gctx (EffLabel a.eatLabel a.eatOrigin))]
@@ -1685,10 +1715,10 @@ returnRowE : ModuleCtx ->
   Ty ->
   (EffRow, SigVars, List (String, Mono), Ty)
 returnRowE mctx etbl tvs ty = match leadingRowE mctx etbl tvs ty
-  Some (labels, tail, etbl2, tvs2, inner) =>
+  Some (labels, tail, etbl2, tvs2, inner) => throughAlias mctx etbl etbl2 (_ =>
     let row = writtenRowE mctx etbl2 labels tail
     let under = underRowsE mctx labels tail etbl2 tvs2 inner
-    (row, under.stSigVars, under.stVars, under.stTy)
+    (row, under.stSigVars, under.stVars, under.stTy))
   None => (pureRow, etbl, tvs, ty)
 
 -- A written row is read in two places: before an arrow's result
@@ -1732,7 +1762,7 @@ leadsWithRow aliases ty =
 
 -- A written type with the scope it converts in: its row variables and
 -- authority binders, and the variable each written name has.
-data ScopedTy = ScopedTy {
+public export data ScopedTy = ScopedTy {
   stSigVars : SigVars,
   stVars : List (String, Mono),
   stTy : Ty,
@@ -1815,7 +1845,10 @@ shownRow at etbl labels0 tail0 = go None etbl.svAlias labels0 tail0
       | aliasDepth scope
         > depth =
         match (fst
-          (substRowTailsAt use.auLabels use.auGiven (TyRow labels tail None)))
+          (substRowTailsAt
+            use.auAuthorities
+            use.auGiven
+            (TyRow labels tail None)))
           TyRow given names _ => go (Some use.auName) use.auWithin given names
           _ => ShownRow labels tail (Some use.auName)
     go brought _ labels tail = ShownRow labels tail brought
@@ -1896,6 +1929,7 @@ readForReports : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
 readForReports _ _ _ (TyVar _) = ()
 readForReports mctx etbl tvs arg = reported (fromAstTypeE mctx etbl tvs arg)
 
+export
 reported : Mono -> Unit
 reported _ = ()
 
@@ -1937,10 +1971,14 @@ fromAstTypeE mctx etbl tvs written =
   refuseContextRows mctx etbl tvs written
   let ty = underContext written
   match leadingRowE mctx etbl tvs ty
-    Some (labels, tail, etbl2, tvs2, inner) =>
-      checkEffectAtoms mctx labels
-      let under = underRowsE mctx labels tail etbl2 tvs2 inner
-      fromAstPartE mctx under.stSigVars under.stVars under.stTy
+    Some (labels, tail, etbl2, tvs2, inner) => throughAlias
+      mctx
+      etbl
+      etbl2
+      (_ =>
+        checkEffectAtoms mctx labels
+        let under = underRowsE mctx labels tail etbl2 tvs2 inner
+        fromAstPartE mctx under.stSigVars under.stVars under.stTy)
     None => fromAstPartE mctx etbl tvs ty
 
 -- A type in a place where no reader takes a row: everything under a type's
@@ -1993,7 +2031,10 @@ fromAstPartE mctx etbl tvs (TyApp a b) = match tyAppSpine (TyApp a b)
 fromAstPartE mctx etbl tvs (TyFun a b) =
   let domain = fromAstDomainE mctx etbl tvs a
   let (row, etbl2, tvs2, under) = returnRowE mctx etbl tvs b
-  TFun domain row (fromAstPartE mctx etbl2 tvs2 under)
+  TFun
+    domain
+    row
+    (throughAlias mctx etbl etbl2 (_ => fromAstPartE mctx etbl2 tvs2 under))
 fromAstPartE mctx etbl tvs (TyTuple ts) =
   tupleMono (map (fromAstPartE mctx etbl tvs) ts)
 fromAstPartE mctx etbl tvs (ty@(TyEffect labels tail t)) =
@@ -2009,7 +2050,7 @@ fromAstPartE mctx etbl tvs (TyNamed _ t _) = fromAstPartE mctx etbl tvs t
 fromAstPartE mctx etbl tvs (TyQual t ps loc) =
   let inner = fromAstPartE mctx etbl tvs t
   refuseBoundOffText mctx t ps loc inner
-  qualifyByTerms mctx etbl ps loc inner
+  qualifyByTerms mctx etbl tvs ps loc inner
 
 -- A bare row atom (#997) reached here means it landed in an ordinary
 -- (non-KRow) type slot — `kindArgMono`'s KRow branch (below) is what
@@ -2083,35 +2124,40 @@ qualifyBy etbl n t = qualifyByAll etbl [n] t
 -- `String @("a.com/*" | "b.com/*")` is bounded by the set of both.
 qualifyByTerms : ModuleCtx ->
   SigVars ->
+  List (String, Mono) ->
   List EffParamTy ->
   Option Loc ->
   Mono ->
   Mono
-qualifyByTerms mctx etbl ps loc t =
+qualifyByTerms mctx etbl tvs ps loc t =
+  refuseArguments mctx etbl tvs ps
   let names = authTermNames ps
-  let lits = filterList (p => not (isEPName p)) ps
-  match lits
-    [] => qualifyByAll etbl names t
-    _ =>
-      let cells = filterMap (n => lookupAssoc n etbl.svAuths) names
-      if listLen cells /= listLen names then
-        t
+  let cells = filterMap (n => lookupAssoc n etbl.svAuths) names
+  let lits = filterList (p => not (standsForAuthority p)) ps
+  if listLen cells /= listLen names then
+    t
+  else
+    let given =
+      flatMap
+        (p => match p
+          EPArg l o _ arg => [authArgIn mctx.mcGraph etbl (EffLabel l o) arg]
+          _ => [])
+        ps
+    let bound = map AVar cells ++ given
+    let problems = qualifierLiteralProblems mctx (authBinderDomain etbl) ps
+    each (pushTypeErrorOncePerSite mctx TEffectParam loc) problems
+    let top =
+      qualifierDomainTop
+        (map (cell => authvarDomain cell) cells ++ labelledTops mctx.mcGraph ps)
+        lits
+    -- a refused term is left out where a name stands beside it, so a body
+    -- held to the name is not refused over the term too
+    let held =
+      if isNonEmptyL problems && isNonEmptyL bound then
+        []
       else
-        let problems = qualifierLiteralProblems mctx (authBinderDomain etbl) ps
-        each (pushTypeErrorOncePerSite mctx TEffectParam loc) problems
-        let top =
-          qualifierDomainTop
-            (map (cell => authvarDomain cell) cells
-              ++ labelledTops mctx.mcGraph lits)
-            lits
-        -- a refused term is left out where a name stands beside it, so a body
-        -- held to the name is not refused over the term too
-        let held =
-          if isNonEmptyL problems && isNonEmptyL cells then
-            []
-          else
-            heldLiterals top lits
-        TQual t (authJoinAll (map AVar cells ++ held))
+        heldLiterals top lits
+    TQual t (authJoinAll (bound ++ held))
 
 -- A qualifier's literals as elements of its names' domain.  The qualifier writes
 -- no label, so a literal of the wrong shape is told what the names range over.
@@ -2131,9 +2177,10 @@ qualifierLiteralProblems mctx domainOf ps =
   let gctx = mctx.mcGraph
   let here = mctx.mcCells.currentModuleRef.value
   let names = authTermNames ps
-  let named = filterMap domainOf names
-  let lits = filterList (p => not (isEPName p)) ps
-  if isEmptyL lits || listLen named /= listLen names then
+  let arguments = filterList standsForAuthority ps
+  let named = filterMap domainOf names ++ labelledTops gctx arguments
+  let lits = filterList (p => not (standsForAuthority p)) ps
+  if isEmptyL lits || listLen named /= listLen arguments then
     []
   else
     let tops = named ++ labelledTops gctx lits
@@ -2151,13 +2198,13 @@ qualifierLiteralProblems mctx domainOf ps =
     let src = qualifierSource escStr ps
     map (why => "invalid authority in the qualifier `\{src}`: \{why}") problems
 
--- The domain of each labelled literal, `@FileRead "a/*"`, whose label takes a
--- parameter.
+-- The domain of each term that says its label, a labelled literal
+-- (`@FileRead "a/*"`) or an alias's argument, where the label takes a parameter.
 labelledTops : GraphCtx -> List EffParamTy -> List Param
 labelledTops gctx lits =
   filterMap
     (p => match p
-      EPIn l o _ => match dtopFor gctx (EffLabel l o)
+      EPIn l o _ | EPArg l o _ _ => match dtopFor gctx (EffLabel l o)
         PUnit => None
         own => Some own
       _ => None)
@@ -2310,11 +2357,50 @@ aliasPartE mctx etbl tvs use written =
   let rhs = locateTyAt use.auLoc written
   match leadingRowE mctx etbl tvs rhs
     Some (labels, tail, etbl2, tvs2, inner) =>
-      checkEffectAtoms mctx labels
       refuseStrayRow mctx (aliasPlace use) etbl2 labels tail
-      let under = underRowsE mctx labels tail etbl2 tvs2 inner
-      fromAstPartE mctx under.stSigVars under.stVars under.stTy
-    None => fromAstPartE mctx etbl tvs rhs
+      throughUses mctx use.auWithin etbl2.svAlias (_ =>
+        checkEffectAtoms mctx labels
+        let under = underRowsE mctx labels tail etbl2 tvs2 inner
+        fromAstPartE mctx under.stSigVars under.stVars under.stTy)
+    None => throughUses mctx use.auWithin (Some use) (_ =>
+      fromAstPartE mctx etbl tvs rhs)
+
+-- [k], which reads a part of a type written in the scope [etbl], the part standing in
+-- the scope [under] of an alias's right-hand side.
+throughAlias : ModuleCtx -> SigVars -> SigVars -> (Unit -> a) -> a
+throughAlias mctx etbl under k = throughUses mctx etbl.svAlias under.svAlias k
+
+-- [k], which reads the text of the alias [under], entered from the scope of [outer]
+-- through each use between the two.  Where one of those aliases was refused at its
+-- declaration (`judgeAliases` in `compiler/types/tc_decls.mdk`), what is wrong in its
+-- text was said there and the use says nothing of it.  The text of one that stood is
+-- wrong only for what this use gives it, and the use says so.
+throughUses : ModuleCtx ->
+  Option AliasUse ->
+  Option AliasUse ->
+  (Unit -> a) ->
+  a
+throughUses mctx outer under k =
+  if entersRefused mctx (aliasDepth outer) under then
+    withoutErrors mctx k
+  else
+    k ()
+
+entersRefused : ModuleCtx -> Int -> Option AliasUse -> Bool
+entersRefused mctx depth under =
+  let refused = mctx.mcGraph.graphRun.refusedAliasesRef.value
+  let go scope = match scope
+    Some use if aliasDepth scope > depth =>
+      omHasKey (aliasNode use.auKey) refused || go use.auWithin
+    _ => False
+  omSize refused > 0 && go under
+
+-- An alias as a node of the dependency graph: its key in `aliasTableRef`, rendered.
+-- The expansion seam looks an occurrence up by the same key, so the graph has an edge
+-- exactly where expansion would step, and two modules' aliases of one name stay two.
+export
+aliasNode : TabKey -> String
+aliasNode key = regKeyRender (regKeyOfTab key)
 
 -- The scope an applied alias's right-hand side elaborates in: the caller's,
 -- with the alias's parameters bound to the arguments (alias parameters shadow
@@ -2347,8 +2433,9 @@ aliasUseOf : ModuleCtx ->
   AliasUse
 aliasUseOf mctx etbl key n loc params args = AliasUse {
   auName = n,
+  auKey = key,
   auLoc = loc,
-  auLabels = aliasParamLabels mctx key params,
+  auAuthorities = aliasParamLabels mctx key params,
   auGiven = zipL params args,
   auWithin = etbl.svAlias,
 }
@@ -2358,6 +2445,7 @@ aliasUseOf mctx etbl key n loc params args = AliasUse {
 -- (`writtenBindingForce`, `returnRowE`) look through an alias with this, so
 -- they read the row `fromAstTypeE` elaborates.  A misapplied alias is not
 -- looked through; `fromAstTypeApp` reports it.
+export
 aliasScopeE : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
@@ -2380,6 +2468,24 @@ aliasScopeE mctx etbl tvs ty =
           }
         _ => None
     _ => None
+
+-- Reads the arguments of the alias occurrence [given] for what is wrong with them, in a
+-- scope where every name they write is a variable.
+export
+readAliasArguments : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  AliasOccurrence ->
+  Unit
+readAliasArguments mctx etbl tvs given =
+  let use = given.aoWritten
+  let refusedWhole =
+    given.aoWhole
+      && leadsWithRow
+        mctx.mcCells.aliasTableRef.value
+        (expandAliasHeadTy mctx use)
+  if not refusedWhole then match aliasScopeE mctx etbl tvs use
+    Some _ | None => ()
 
 -- the alias parameters bound positionally at their declared kinds: (effect
 -- table additions, type table additions).  Expansion is a substitution: each
@@ -2573,28 +2679,71 @@ authArgOf : ModuleCtx ->
   Bool ->
   Ty ->
   Authority
-authArgOf mctx etbl tvs l pat (TyVar n) = match lookupAssoc n etbl.svAuths
-  -- A name in an index slot is a binder of the signature when nothing else
-  -- binds it, so an alias's parameter left there is refused here.
-  Some _ if isSome (unplacedParamProblem n) =>
-    pushTypeErrorOnce mctx TAuthorityKind (nameNotAuthorityMsg n)
-    authTop (dtopFor mctx.mcGraph l)
+authArgOf mctx etbl tvs l pat arg =
+  refuseAuthArg mctx etbl tvs l pat arg
+  authArgIn mctx.mcGraph etbl l arg
+
+-- The authority [arg] is in a slot of [l]; what is not one is the top, and is
+-- `refuseAuthArg`'s to report.
+authArgIn : GraphCtx -> SigVars -> EffLabel -> Ty -> Authority
+authArgIn gctx etbl l0 arg0 = go l0 arg0
+  where
+    go l (TyVar n) = match lookupAssoc n etbl.svAuths
+      Some cell => AVar cell
+      None => authTop (dtopFor gctx l)
+    go l (TyAuth ps _) = authJoinAll (map (term l) ps)
+    go l _ = authTop (dtopFor gctx l)
+    term l (EPName n) = go l (TyVar n)
+    term _ (EPArg own o _ arg) = go (EffLabel own o) arg
+    term l p = AConst (writtenParam (dtopFor gctx l) p)
+
+-- What is wrong with each argument of an alias among the terms [ps], in the slot of
+-- the parameter it was given.
+refuseArguments : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  List EffParamTy ->
+  Unit
+refuseArguments mctx etbl tvs ps = each refuse ps
+  where
+    refuse (EPArg l o pat arg) =
+      refuseAuthArg mctx etbl tvs (EffLabel l o) pat arg
+    refuse (EPProduct axes) = each (snd >> refuse) axes
+    refuse (EPTop | EPLit _ | EPName _ | EPSet _ | EPIn _ _ _) = ()
+
+-- The same of a name in a slot of [l].
+refuseAuthName : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  EffLabel ->
+  Bool ->
+  String ->
+  Unit
+refuseAuthName mctx etbl tvs l pat n = match lookupAssoc n etbl.svAuths
   Some cell =>
     if pat && not (authvarIsPattern cell) then
       pushTypeErrorOnce
         mctx
         TAuthorityPattern
         (ordinaryInPatternSlotMsg n (effLabelName l))
-    AVar cell
-  None =>
-    pushTypeErrorOnce mctx TAuthorityKind (if isSome (lookupAssoc n tvs) then
-      typeVarAsAuthorityMsg n (effLabelName l)
-    else
-      nameNotAuthorityMsg n)
-    authTop (dtopFor mctx.mcGraph l)
-authArgOf mctx etbl tvs l pat (TyAuth ps loc) =
+  None => pushTypeErrorOnce mctx TAuthorityKind (if isSome
+    (lookupAssoc n tvs) then
+    typeVarAsAuthorityMsg n (effLabelName l)
+  else
+    nameNotAuthorityMsg n)
+
+refuseAuthArg : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  EffLabel ->
+  Bool ->
+  Ty ->
+  Unit
+refuseAuthArg mctx etbl tvs l pat (TyVar n) =
+  refuseAuthName mctx etbl tvs l pat n
+refuseAuthArg mctx etbl tvs l pat (TyAuth ps loc) =
   let top = dtopFor mctx.mcGraph l
-  let lits = filterList (p => not (isEPName p)) ps
+  let lits = filterList (p => not (standsForAuthority p)) ps
   let problems = writtenTermProblems l top lits
   fold (_ why => pushEffectParamError mctx loc l why) () problems
   if pat && isEmptyL problems then
@@ -2617,22 +2766,21 @@ authArgOf mctx etbl tvs l pat (TyAuth ps loc) =
                 (AConst (patternCloseParam written)))))
       ()
       lits
-  authJoinAll (map (authTermOf mctx etbl tvs l pat) ps)
-authArgOf mctx etbl _ l pat ty =
-  match ordinaryBinderIn etbl pat ty
-    Some n =>
-      pushTypeErrorOncePerSite
-        mctx
-        TAuthorityPattern
-        (firstTyLoc ty)
-        (ordinaryInPatternSlotMsg n (effLabelName l))
-    None =>
-      pushTypeErrorOncePerSite
-        mctx
-        TAuthorityKind
-        (firstTyLoc ty)
-        (typeAsAuthorityMsg (ppTy ty) (effLabelName l ++ patternMark pat))
-  authTop (dtopFor mctx.mcGraph l)
+  each (refuseAuthName mctx etbl tvs l pat) (authTermNames ps)
+  refuseArguments mctx etbl tvs ps
+refuseAuthArg mctx etbl _ l pat ty = match ordinaryBinderIn etbl pat ty
+  Some n =>
+    pushTypeErrorOncePerSite
+      mctx
+      TAuthorityPattern
+      (firstTyLoc ty)
+      (ordinaryInPatternSlotMsg n (effLabelName l))
+  None =>
+    pushTypeErrorOncePerSite
+      mctx
+      TAuthorityKind
+      (firstTyLoc ty)
+      (typeAsAuthorityMsg (ppTy ty) (effLabelName l ++ patternMark pat))
 
 -- An ordinary authority binder a malformed argument of a pattern slot names
 -- (`(p | q)`, a join of names, is read as a row): that it ranges over the
@@ -2648,19 +2796,6 @@ isOrdinaryBinder : SigVars -> String -> Bool
 isOrdinaryBinder etbl n = match lookupAssoc n etbl.svAuths
   Some cell => not (authvarIsPattern cell)
   None => False
-
--- One term of a written index join: a name through the signature's binders,
--- a literal as the slot's domain element.
-authTermOf : ModuleCtx ->
-  SigVars ->
-  List (String, Mono) ->
-  EffLabel ->
-  Bool ->
-  EffParamTy ->
-  Authority
-authTermOf mctx etbl tvs l pat (EPName n) =
-  authArgOf mctx etbl tvs l pat (TyVar n)
-authTermOf mctx _ _ l _ p = AConst (writtenParam (dtopFor mctx.mcGraph l) p)
 
 -- a row sitting in a KRow type-app slot: a bare name resolves through the shared
 -- etbl (seeded by the caller so the cell aliases the field/sig tail); an explicit

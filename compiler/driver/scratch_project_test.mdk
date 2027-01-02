@@ -1,7 +1,7 @@
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
 import driver.scratch_dir.{cleanupTempDir, makeTempDir}
 import driver.scratch_project.{
-  ScratchManifestError(..), ScratchProbe(..), scratchManifestText,
+  ScratchManifestError(..), ScratchProbe(..), rtShim, scratchManifestText,
   scratchProbeManifest
 }
 import string.{contains}
@@ -108,8 +108,6 @@ test "the scratch manifest's runtime dependency is a generated package, never th
 name = "np_runtime_dep_fixture"
 """)
           (readFile "\{shimDir}/medaka.toml"),
-        expectEqual
-          (Ok "export import runtime.*\n")
-          (readFile "\{shimDir}/rt.mdk"),
+        expectEqual (Ok rtShim) (readFile "\{shimDir}/rt.mdk"),
         expectEqual (Ok "export import env.*\n") (readFile "\{shimDir}/sys.mdk"),
       ])

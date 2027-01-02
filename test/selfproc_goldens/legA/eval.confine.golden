@@ -1,13 +1,15 @@
 authorities : Bool -> List String -> <FileRead | e> List Authority
 canonicalEntry : Bool -> List String -> String -> String -> <FileRead | e> Option String
 confineCanonical : String -> Bool -> Leaf -> List String -> String -> <FileRead | e> Option String
-confineEnclosing : String -> Bool -> Leaf -> String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
+confineEnclosing : String -> Bool -> Leaf -> String -> Option String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
 confineEntry : Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
 confineFileBounds : Bool -> Leaf -> List String -> String -> <FileRead, FileWrite | e> Confined
+confineStream : Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 confinedAs : Bool -> Leaf -> List String -> String -> Judged -> <FileRead | e> Confined
 confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 fileBounds : Ref (List (Bool, List String, List ElementForm, List Held))
+formOf : Bool -> Held -> ElementForm
 granted1 : Bool -> Confine -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
@@ -19,7 +21,6 @@ holdsNul : Value e -> Bool
 leafOf : Bool -> Leaf
 nulMessage : String
 nulRefused : Confine -> Value e
-readForms : List ElementForm -> List Held -> List ElementForm
 refusal : Option String -> Confined
 refusalText : String -> List String -> Said -> String
 refusedCopy : Value <IO> -> Value <IO> -> <IO> Value <IO>

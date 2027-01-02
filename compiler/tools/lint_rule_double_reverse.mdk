@@ -32,12 +32,12 @@ rule =
       name = ruleNameDoubleReverse,
       summary = "`reverse (reverse x)` is `x`. Drop the double reversal",
       doc =
-        "Reversing a list twice returns the original list after two traversals. `reverse` is the one of `list`. The fix drops what made the value a list, so it is unsafe unless the enclosing declaration has a signature or the value says its own type.\n\nBefore:\n  reverse (reverse xs)\nAfter:\n  xs",
+        "A list reversed twice, which gives back the list you started with.\n\nBefore:\n  import list.{reverse}\n\n  main = println (reverse (reverse [1, 2, 3]))\nAfter:\n  main = println [1, 2, 3]",
       category = Complexity,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
-      fixability = Fixable,
+      fixability = FixableSometimesUnsafe,
       needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     (idx path facts pos decls =>
@@ -54,8 +54,7 @@ rule =
 
 -- ── rule: double-reverse ──────────────────────────────────────────────────────
 -- `reverse (reverse x)` → `x` (`reverse` is an involution).  Both `reverse`
--- heads must be `list`'s: another `reverse` need not be an involution, and its fix is
--- withheld.
+-- heads must be `list`'s: another `reverse` need not be an involution.
 export
 hintRows : List HintRow
 hintRows = [

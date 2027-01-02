@@ -1,0 +1,538 @@
+-- tc_effect_origin: what an effect report says of where its label comes from.
+--
+-- A report that a row holds a label its place does not allow stands at an argument or at a
+-- call, and the label is in the type of a function: of one the place names, or of one it is
+-- an argument of.  The function is looked for in the tree once a module's check is done,
+-- by the type each name has, and the report's help names it.  Of a function of the module
+-- with no signature, which takes its labels from its body, the help also names the one
+-- there that has the label.
+--
+-- A refusal of a value as built outside a root the caller chooses names the local function
+-- that lost the root's bound, where that is what happened.
+
+import types.tc_diag_text.{
+  locWithin, pastRootHelp, selfCallNote, unreadResultNote, writtenNames
+}
+import types.tc_expr_shape.{endsIn, occurrenceName}
+import types.publish.{Behind(..), TcDiag(..)}
+import types.tc_mono.{locEq}
+import types.repr.{Mono(..), Scheme(..), normalize}
+import types.effect_rows.{EffRow, RowEntry, atomLabel, effrowLabels, rowEntries}
+import frontend.ast.{
+  BinderId, Decl(..), DoStmt(..), Expr(..), FunClause(..), LetBind(..), Lit(..),
+  Loc(..), NameRef(..), Pat(..), Ty(..), patBoundNames, stripLocE
+}
+import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
+import frontend.desugar.{exprSpanLoc}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.util.{contains, isNonEmptyL, joinWith}
+import list.{findMap, get, head, partition, unique}
+import string.{startsWith}
+import string as S
+
+-- The errors [diags] of the module [decls], each effect report saying where its label comes
+-- from.  [typeOf] is the type a name of the module's scope has.
+export
+effectOriginHelps : (String -> Option Scheme) ->
+  List Decl ->
+  List TcDiag ->
+  List TcDiag
+effectOriginHelps typeOf decls diags =
+  if any (d => isNonEmptyL (labelsReported d)) diags then
+    let scope = Scope {
+      scBodies = flatMap declBodies decls,
+      scSigned = omFromNames (flatMap signedNames decls) omEmpty,
+      scTypeOf = typeOf,
+    }
+    map (originHelp scope) diags
+  else
+    diags
+
+data Scope = Scope {
+  scBodies : List DeclBody,
+  scSigned : OrdMap Unit,
+  scTypeOf : String -> Option Scheme,
+}
+
+-- Only a signature declares a name's type, so the wildcard is right for every other Decl.
+signedNames : Decl -> List String
+signedNames (DAttrib _ d) = signedNames d
+signedNames (DTypeSig _ name _ _) = [name]
+signedNames _ = []
+
+-- ── the labels a report is about ─────────────────────────────────────────────
+
+-- The labels the error [d] says are where they are not allowed, or on one side of two
+-- types that must agree.  A label the place allows under a bound is not one: what is wrong
+-- there is a value, not where the label comes from.
+labelsReported : TcDiag -> List String
+labelsReported (TcDiag _ _ _ _ _ _ behind) = match behind
+  TcRowLeak leak => labelsBeyond leak.rlPerformed leak.rlAllowed
+  TcRowsDiffer one other => labelsBeyond one other ++ labelsBeyond other one
+  TcAlone | TcClash _ | TcPastRoots _ | TcAlsoAt _ _ => []
+
+-- The labels of [row] that [allowed] does not hold.
+labelsBeyond : List RowEntry -> List RowEntry -> List String
+labelsBeyond row allowed =
+  let held = map (e => e.reLabel) allowed
+  unique (filter (l => not (contains l held)) (map (e => e.reLabel) row))
+
+-- Whether a leak's text names nothing that refuses the label.
+namesNoCause : Behind -> Bool
+namesNoCause (TcRowLeak leak) = leak.rlWhy == ""
+namesNoCause (TcAlone | TcClash _ | TcRowsDiffer _ _ | TcPastRoots _ | TcAlsoAt _ _) =
+  False
+
+-- ── where a label comes from ─────────────────────────────────────────────────
+
+-- The function a label comes from: its name, where that is written, and the call it is the
+-- head of where the report stands at an argument of that call.
+data Origin = Origin {
+  orName : String,
+  orAt : Option Loc,
+  orCall : Option Expr,
+}
+
+originHelp : Scope -> TcDiag -> TcDiag
+originHelp scope (d@(TcDiag code sev (Some loc) msg help fix behind)) =
+  let labels = labelsReported d
+  let alone = isNone help && namesNoCause behind
+  match filterMap (sourceOf scope loc alone) labels
+    [] => d
+    found =>
+      let note = joinWith "; " (map (sentence (length labels)) (bySource found))
+      let both = option note (h => "\{h}; \{note}") help
+      TcDiag code sev (Some loc) msg (Some both) fix behind
+originHelp _ d = d
+
+-- Where the labels [soLabels] come from, as it is printed, and what refuses them there,
+-- where the report's own text does not say.
+data Source = Source {
+  soLabels : List String,
+  soFrom : String,
+  soRefusedBy : Option String,
+}
+
+-- The source of [label], reported at [loc].  [alone] says the report names nothing that
+-- refuses it.
+sourceOf : Scope -> Loc -> Bool -> String -> Option Source
+sourceOf scope loc alone label =
+  findMap
+    ((DeclBody owner body) => match pathTo loc body
+      [] => None
+      at :: calls => do
+        origin <- originOn scope label at calls
+        if namesItself scope loc origin then
+          None
+        else
+          Some Source {
+            soLabels = [label],
+            soFrom = originName scope label origin,
+            soRefusedBy = refusedBy scope alone owner body at calls origin,
+          })
+    scope.scBodies
+
+-- One source for the labels of [found] that come from one place and are refused by one.
+bySource : List Source -> List Source
+bySource [] = []
+bySource (s :: rest) =
+  let (same, others) =
+    partition (o => o.soFrom == s.soFrom && o.soRefusedBy == s.soRefusedBy) rest
+  { s | soLabels = s.soLabels ++ flatMap (o => o.soLabels) same }
+    :: bySource others
+
+-- [total] is how many labels the report is about: many of them that share a source are not
+-- listed a second time.
+sentence : Int -> Source -> String
+sentence total source =
+  let (what, comes, them) = match source.soLabels
+    [label] => ("`\{label}`", "comes", "it")
+    labels if length labels == total && total > 3 => (
+      "these effects",
+      "come",
+      "them",
+    )
+    labels => (joinWith ", " (map (l => "`\{l}`") labels), "come", "them")
+  "\{what} \{comes} from \{source.soFrom}\{option "" (by => ", and \{by} does not allow \{them} there") source.soRefusedBy}"
+
+-- The caret is on the name of a function another module or a signature gives its type: it
+-- says where the label comes from already.
+namesItself : Scope -> Loc -> Origin -> Bool
+namesItself scope (Loc _ line col _ _) origin = match origin.orAt
+  Some (Loc _ l c _ _) =>
+    l == line && c == col && isNone (bodyOf scope origin.orName)
+  None => False
+
+-- The body of the function [name] of this module, which has no signature.
+bodyOf : Scope -> String -> Option Expr
+bodyOf scope name =
+  if omHasKey name scope.scSigned then
+    None
+  else
+    findMap
+      ((DeclBody owner body) => match owner
+        OwnerClause n _ if n == name => Some body
+        OwnerLetGroup n _ if n == name => Some body
+        _ => None)
+      scope.scBodies
+
+originName : Scope -> String -> Origin -> String
+originName scope label origin =
+  let through = do
+    body <- bodyOf scope origin.orName
+    (inner, _) <- occurrenceWith scope label [origin.orName] body
+    Some inner
+  "`\{origin.orName}`\{option "" (n => ", through `\{n}`") through}"
+
+-- Which type refuses the label: that of the function [at] is handed to, or the signature of
+-- the binding whose value the call is.
+refusedBy : Scope ->
+  Bool ->
+  BodyOwner ->
+  Expr ->
+  Expr ->
+  List Expr ->
+  Origin ->
+  Option String
+refusedBy scope alone owner body at calls origin = match (
+  origin.orCall,
+  calls,
+  owner,
+)
+  (None, call :: _, _) if isSome (occurrenceName (stripLocE at)) =>
+    map (f => "the type of `\{f}`") (headName call)
+  (Some call, _, OwnerClause name _) if alone
+    && omHasKey name scope.scSigned
+    && isValueOf call body => Some "the signature of `\{name}`"
+  _ => None
+
+-- Whether [call] is an expression whose value [body] returns.
+isValueOf : Expr -> Expr -> Bool
+isValueOf call body = match exprSpanLoc call
+  Some at => endsIn (option False (locEq at) << exprSpanLoc) body
+  None => False
+
+-- The function [label] comes from, for a report at [at]: one named there, or else the head
+-- of the nearest of the calls [calls] that [at] is in an argument of.
+originOn : Scope -> String -> Expr -> List Expr -> Option Origin
+originOn scope label at calls =
+  let here =
+    map
+      ((name, loc) => Origin { orName = name, orAt = loc, orCall = None })
+      (occurrenceWith scope label [] at)
+  let around _ =
+    findMap
+      (call => do
+        name <- headName call
+        if hasLabel scope label name then
+          Some Origin {
+            orName = name,
+            orAt = headLoc call,
+            orCall = Some call,
+          }
+        else
+          None)
+      calls
+  match here
+    None => around ()
+    found => found
+
+-- The first name in [e], outside [skipped], whose type has [label], with its place.
+occurrenceWith : Scope ->
+  String ->
+  List String ->
+  Expr ->
+  Option (String, Option Loc)
+occurrenceWith scope label skipped e0 = go None e0
+  where
+    go _ (ELoc loc e) = go (Some loc) e
+    go at e = match globalName e
+      Some name =>
+        if not (contains name skipped) && hasLabel scope label name then
+          Some (name, at)
+        else
+          None
+      None => findMap (go None) (childExprs e)
+
+-- The name of a function of the module's scope, as the source writes it.  A local binder's
+-- type is not at hand, and a `$` is in the names a pass makes.
+globalName : Expr -> Option String
+globalName (ERef _ (Local _)) = None
+globalName (EDictAt _ (Local _) _) = None
+globalName e = match occurrenceName e
+  Some name if not (S.contains "$" name) => Some name
+  _ => None
+
+-- Whether a call of the function [name] can bring [label]: it is in a row of the function's
+-- own arrows or in the type of what it returns, and not only in what it takes.
+hasLabel : Scope -> String -> String -> Bool
+hasLabel scope label name = match scope.scTypeOf name
+  Some (Forall _ _ _ _ _ t) => any (rowHas label) (rowsGiven t)
+  None => False
+
+rowHas : String -> EffRow -> Bool
+rowHas label row =
+  let atoms = effrowLabels row
+  any (a => atomLabel a == label) atoms
+    || any (e => e.reLabel == label) (rowEntries atoms)
+
+rowsGiven : Mono -> List EffRow
+rowsGiven t = match normalize t
+  TFun _ row result => row :: rowsGiven result
+  TApp f x => rowsGiven f ++ rowsGiven x
+  TQual inner _ => rowsGiven inner
+  TEff row => [row]
+  TVar _ | TCon _ _ | TRigid _ | TAuth _ => []
+
+-- ── a bound a local function loses ───────────────────────────────────────────
+
+-- The errors [diags] of the module [decls], each refusal of a value as built outside a root
+-- its caller chooses naming the local function that lost the bound, where one did.  The
+-- result of a local function is text the check does not see
+-- (`docs/spec/EFFECTS-SEMANTICS.md`, "An append is judged on the whole text its value
+-- shows"), and the calls a local function makes to itself share one type.
+--
+-- A function refused at its own text is told of there alone: what its uses reach follows.
+export
+localFunctionHelps : List Decl -> List TcDiag -> List TcDiag
+localFunctionHelps decls diags =
+  if any (d => isNonEmptyL (rootsPassed d)) diags then
+    let bodies = flatMap declBodies decls
+    let explained = map (localFunctionHelp bodies) diags
+    let refused = filterMap refusedAtItself explained
+    map fst (filter (not << followsFrom refused) explained)
+  else
+    diags
+
+-- What an error says of the local function that lost a bound, and whether its place holds
+-- that function's own text.
+data Loss = Loss { loNote : String, loAtItself : Bool }
+
+refusedAtItself : (TcDiag, Option Loss) -> Option String
+refusedAtItself (_, Some loss)
+  | loss.loAtItself = Some loss.loNote
+refusedAtItself _ = None
+
+followsFrom : List String -> (TcDiag, Option Loss) -> Bool
+followsFrom refused (_, Some loss) =
+  not loss.loAtItself && contains loss.loNote refused
+followsFrom _ _ = False
+
+rootsPassed : TcDiag -> List String
+rootsPassed (TcDiag _ _ _ _ _ _ (TcPastRoots roots)) = roots
+rootsPassed _ = []
+
+localFunctionHelp : List DeclBody -> TcDiag -> (TcDiag, Option Loss)
+localFunctionHelp bodies (d@(TcDiag code sev (Some loc) msg help fix behind)) =
+  let roots = rootsPassed d
+  let explained =
+    findMap
+      ((DeclBody _ body) => match pathTo loc body
+        [] => None
+        at :: _ => lossIn roots body at)
+      (if isNonEmptyL roots then bodies else [])
+  match explained
+    None => (d, None)
+    Some (loss, onlyLocal) =>
+      let alone = pastRootHelp loss.loNote
+      let said =
+        if onlyLocal then
+          alone
+        else
+          option alone (h => "\{loss.loNote}; \{h}") help
+      (TcDiag code sev (Some loc) msg (Some said) fix behind, Some loss)
+localFunctionHelp _ d = (d, None)
+
+-- A function a body binds: each clause's parameters and body, and its written type.
+data LocalFunction = LocalFunction {
+  lfName : String,
+  lfBinder : BinderId,
+  lfClauses : List (List Pat, Expr),
+  lfType : Option Ty,
+}
+
+-- What the place [at] of [body] says of the local function in it that lost the bound of one
+-- of [roots], and whether nothing else there extends a root in a way that loses it.
+lossIn : List String -> Expr -> Expr -> Option (Loss, Bool)
+lossIn roots body at =
+  let locals = filter (f => holds (usesBinder f.lfBinder) at) (localsIn body)
+  let onlyLocal = not (holds (e => extendsRoot roots e == Some False) body)
+  let loss f =
+    map
+      (note => (Loss { loNote = note, loAtItself = holdsText f at }, onlyLocal))
+      (lossOf roots f)
+  findMap loss locals
+
+-- Whether the text of [f] is inside [at].
+holdsText : LocalFunction -> Expr -> Bool
+holdsText f at = match exprSpanLoc at
+  None => False
+  Some outer =>
+    any
+      ((_, body) =>
+        option False (inner => locWithin outer inner) (exprSpanLoc body))
+      f.lfClauses
+
+lossOf : List String -> LocalFunction -> Option String
+lossOf roots f = match findMap (movedRoot f) (rootParams f)
+  Some r => Some (selfCallNote (writtenNames f.lfName) (writtenNames r))
+  None =>
+    let builds (ps, body) =
+      let known = roots ++ flatMap patBoundNames ps
+      holds (e => extendsRoot known e == Some True) body
+    if isEmpty (rootParams f) && any builds f.lfClauses then
+      Some (unreadResultNote (writtenNames f.lfName) (joinWith "`, `" roots))
+    else
+      None
+
+-- The parameters whose authority the function's written type names, by position.
+rootParams : LocalFunction -> List Int
+rootParams f = option [] (go 0) f.lfType
+  where
+    go i (TyFun (TyNamed _ _ _) rest) = i :: go (i + 1) rest
+    go i (TyFun _ rest) = go (i + 1) rest
+    go i (TyConstrained _ t) = go i t
+    go _ (TyCon _ _ _ | TyVar _ | TyApp _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
+      []
+
+-- The name of the parameter at [i], where a call the function makes to itself gives it
+-- another value.
+movedRoot : LocalFunction -> Int -> Option String
+movedRoot f i =
+  findMap
+    ((ps, body) => do
+      param <- get i ps
+      name <- head (patBoundNames param)
+      let moves e = match spine e []
+        (hd, args@(_ :: _)) if usesBinder f.lfBinder (stripLocE hd) =>
+          option
+            False
+            (arg => occurrenceName (stripLocE arg) /= Some name)
+            (get i args)
+        _ => False
+      if holds moves body then Some name else None)
+    f.lfClauses
+
+usesBinder : BinderId -> Expr -> Bool
+usesBinder b (ERef _ (Local used) | EDictAt _ (Local used) _) = used == b
+usesBinder _ _ = False
+
+holds : (Expr -> Bool) -> Expr -> Bool
+holds want e = want e || any (holds want) (childExprs e)
+
+-- Whether [e], where it is an append to one of [names], stays under it: the text appended
+-- begins with a `/`, and no text written there holds a `..`.
+extendsRoot : List String -> Expr -> Option Bool
+extendsRoot names e = match operands e
+  first :: rest@(next :: _) => do
+    name <- occurrenceName first
+    if contains name names then
+      Some (beginsWithSlash next && not (any hasDots rest))
+    else
+      None
+  _ => None
+
+beginsWithSlash : Expr -> Bool
+beginsWithSlash (ELit (LString s)) = startsWith "/" s
+beginsWithSlash _ = False
+
+hasDots : Expr -> Bool
+hasDots (ELit (LString s)) = S.contains ".." s
+hasDots _ = False
+
+-- The parts of an append in order, each part of an interpolation as it is written.  An
+-- interpolation begins with a text, which may be empty.
+operands : Expr -> List Expr
+operands e = match stripLocE e
+  EBinOp "++" a b _ => filter (not << isEmptyText) (appended a ++ appended b)
+  _ => []
+
+isEmptyText : Expr -> Bool
+isEmptyText (ELit (LString "")) = True
+isEmptyText _ = False
+
+appended : Expr -> List Expr
+appended e = match stripLocE e
+  EBinOp "++" a b _ => appended a ++ appended b
+  EAnnot inner _ => appended inner
+  EApp f x if option
+    False
+    (S.endsWith "display")
+    (occurrenceName (stripLocE f)) => appended x
+  other => [other]
+
+-- The functions [e] binds, at any depth.
+localsIn : Expr -> List LocalFunction
+localsIn e = boundHere e ++ flatMap localsIn (childExprs e)
+
+boundHere : Expr -> List LocalFunction
+boundHere (ELet _ _ (PVar name _ binder) rhs _) =
+  option [] (f => [f]) (localFunction name binder [([], rhs)])
+boundHere (EBlock stmts) =
+  filterMap
+    (stmt => match stmt
+      DoLet _ _ (PVar name _ binder) rhs _ =>
+        localFunction name binder [([], rhs)]
+      _ => None)
+    stmts
+boundHere (ELetGroup binds _) =
+  filterMap
+    ((LetBind name clauses _ binder) =>
+      localFunction name binder (map ((FunClause ps rhs) => (ps, rhs)) clauses))
+    binds
+boundHere _ = []
+
+localFunction : String ->
+  BinderId ->
+  List (List Pat, Expr) ->
+  Option LocalFunction
+localFunction name binder [([], rhs)] =
+  let (written, value) = match stripLocE rhs
+    EAnnot inner ty => (Some ty, stripLocE inner)
+    other => (None, other)
+  match value
+    ELam ps body => Some LocalFunction {
+      lfName = name,
+      lfBinder = binder,
+      lfClauses = [(ps, body)],
+      lfType = written,
+    }
+    _ => None
+localFunction name binder clauses = Some LocalFunction {
+  lfName = name,
+  lfBinder = binder,
+  lfClauses = clauses,
+  lfType = None,
+}
+
+-- ── the place of a report ────────────────────────────────────────────────────
+
+-- The expression whose span is [loc], with the calls it is in an argument of, the nearest
+-- first; nothing where no expression of [body] has that span.
+pathTo : Loc -> Expr -> List Expr
+pathTo loc body = go [] body
+  where
+    go calls e = match exprSpanLoc e
+      Some span if locEq span loc => e :: calls
+      Some span if locWithin span loc => inside calls (stripLocE e)
+      _ => []
+    inside calls (e@(EApp _ _)) =
+      let (hd, args) = spine e []
+      match go calls hd
+        [] => firstPath (map (go (e :: calls)) args)
+        found => found
+    inside calls e = firstPath (map (go calls) (childExprs e))
+
+spine : Expr -> List Expr -> (Expr, List Expr)
+spine e args = match stripLocE e
+  EApp f x => spine f (x :: args)
+  _ => (e, args)
+
+firstPath : List (List a) -> List a
+firstPath paths = optionOr [] (find isNonEmptyL paths)
+
+headName : Expr -> Option String
+headName call = globalName (stripLocE (fst (spine call [])))
+
+headLoc : Expr -> Option Loc
+headLoc call = exprSpanLoc (fst (spine call []))

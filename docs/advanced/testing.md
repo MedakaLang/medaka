@@ -59,7 +59,9 @@ greet.mdk: 2/3 passed (1 failed, 0 errors)
 ```
 
 The process exits with status 1 when anything fails, so the command works as a
-check in a script or a CI job.
+check in a script or a CI job. When the file has an error, or its program does not
+build, no test starts. The status is 1 then too, and the last line says so instead
+of counting: `greet.mdk: not run (type error)`.
 
 Keep the examples in a doc comment to the ones that explain the function. An
 example that is there to pin an edge case reads better in a plain comment below
@@ -240,8 +242,8 @@ Testing "fits in a small wallet" [native] ... FAILED (m = Money 500)
 
 That seed is separate from the one that feeds a program's own random draws. A
 test whose body calls `randomInt` draws from the run seed, which is different on
-every run unless `MEDAKA_SEED` is set, and a failing run prints it on its last
-line:
+every run unless `MEDAKA_SEED` is set, and a failing run prints it above its
+summary:
 
 ```
 seed: 22593906167437344 (rerun with MEDAKA_SEED=22593906167437344)
@@ -323,7 +325,7 @@ ledger_test.mdk: total 4/4 passed
 ```
 
 A report with more than one section, or with more than one engine, closes with that
-`total` line, before any seed line. Its numbers are the `passed`, `failed` and
+`total` line. Its numbers are the `passed`, `failed` and
 `knownRed` of the `--json` summary: the line reads `P/T passed`, where T is
 `passed` + `failed` + `knownRed`.
 
@@ -353,6 +355,41 @@ running doctests in /home/ada/expenses/greet.mdk
 ```
 
 The exit status is 0 only when every file passes.
+
+A test that never returns holds up the whole run. `--timeout` gives every test,
+doctest and property a limit in seconds. One that is still running at the limit
+is stopped and reported as an error, and the run goes on with the next:
+
+```
+$ medaka test --timeout 10 poll_test.mdk
+running doctests in poll_test.mdk
+  (no doctests found)
+  ok   poll_test.mdk:6: an empty queue has no job
+  FAIL poll_test.mdk:8: a closed queue ends the worker
+       timed out: still running after 10 s (--timeout 10)
+```
+
+## Tests that need something the machine lacks
+
+A test may need a program or a service that is not on every machine. Fail it with
+a message that starts with `not run: `:
+
+```medaka
+import fs.{isFile}
+import test.{Expectation, expectEqual, fail}
+
+withDatabase : (Unit -> <FileRead> Expectation) -> <FileRead> Expectation
+withDatabase body = match isFile "/srv/test.db"
+  Ok True => body ()
+  _ => fail "not run: there is no /srv/test.db"
+
+test "the schema is the current one" =
+  withDatabase (_ => expectEqual (Ok "3") (readFile "/srv/test.db.version"))
+```
+
+The report shows such a test as `NOT RUN` and counts it apart from the failures.
+The run still exits with status 1, so a CI job that lost its database does not
+pass by skipping the tests.
 
 `--filter` narrows a run to the tests whose name contains a string. For a
 doctest, the string is matched against the example's expression:

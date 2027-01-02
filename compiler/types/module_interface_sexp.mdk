@@ -141,7 +141,7 @@ factsFileCodecReading reader = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 19
+moduleFormatVersion = 20
 
 fileTag : String
 fileTag = "medaka-module"
@@ -182,11 +182,11 @@ diagNode (TcDiag code severity loc message help fix behind) =
       ]
       ++ placesNodes behind)
 
--- The other places of a folded report.  The types of a clash are for the fold of the
--- module's own check, which is over, so they are not kept.
+-- The other places of a folded report.  What a report was made from is read by the
+-- module's own check, which is over, so it is not kept.
 placesNodes : Behind -> List SExp
 placesNodes (TcAlsoAt clause others) = [SAtom clause, listSExp diagNode others]
-placesNodes (TcClash _) = []
+placesNodes (TcClash _ | TcRowLeak _ | TcRowsDiffer _ _ | TcPastRoots _) = []
 placesNodes TcAlone = []
 
 -- The carried block's line: none for no diagnostics.
@@ -249,7 +249,7 @@ optionList (Some x) = SList [x]
 -- build error here until it has an arm.  The fields the module header notes as
 -- not written are bound to `_`.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText _serial _content row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky storedReads _view _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText _serial _content row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth refusedAliases anyEx _evTable binders topIds grants sticky storedReads _view _trees) = tagged
   "module-interface"
   [
     modDiagsNode row,
@@ -279,6 +279,7 @@ interfaceNode (ModuleInterface _key _keyText _serial _content row exports _priva
     listSExp (pairSExp SAtom grantNode) grants,
     listSExp (pairSExp SAtom diagNode) sticky,
     storedRowsSExp storedReads,
+    listSExp SAtom refusedAliases,
   ]
 
 -- What an importer's check observes of [mi], as text: its interface without
@@ -527,7 +528,7 @@ decBinder path node = refuse path node "expected a binder row of five fields"
 -- it: the serial is the receiver's identity for this interface, never the
 -- writer's.  The three fields a file does not hold are read back empty.
 decInterface : ModuleKey -> Reader ModuleInterface
-decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21]) =
+decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22]) =
   do
     let p = at path "module-interface"
     row <- decModDiags (p 1) n1
@@ -554,6 +555,7 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
     grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 19) n19
     sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 20) n20
     storedReads <- decStoredRows (p 21) n21
+    refusedAliases <- listOfSExp expectAtom (p 22) n22
     Ok ModuleInterface {
       miKey = key,
       miKeyText = moduleKeyText key,
@@ -575,6 +577,7 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miSchemeOblsQual = schemeObls,
       miExistentials = existentials,
       miPatternAuth = patternAuth,
+      miRefusedAliases = refusedAliases,
       miAnyExistentials = anyEx,
       miEvTable = [],
       miBinders = binders,
@@ -585,7 +588,7 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miInvocationView = PublishedInvocationView [] [] [],
       miTrees = None,
     }
-decInterface _ path node = misfit path [("module-interface", 21)] node
+decInterface _ path node = misfit path [("module-interface", 22)] node
 
 decSection : ModuleKey -> Reader ModuleSection
 decSection key path (SList [SAtom "section", js, i]) = do

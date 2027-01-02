@@ -38,8 +38,7 @@ commentOut xs =
 -- expect-next-line rule-double-reverse unfixed
 commentIn xs = reverse (reverse {- keep -} xs)
 
--- POSITIVE, unfixed: a parameter named `reverse` is not `list`'s.
--- expect-next-line rule-double-reverse unfixed
+-- NEGATIVE: a parameter named `reverse` is not `list`'s.
 reboundParam reverse xs = reverse (reverse xs)
 
 -- NEGATIVE: a directive suppresses the finding.
@@ -52,16 +51,14 @@ single xs = reverse xs
 -- NEGATIVE: not two reverses.
 mapped f xs = reverse (map f xs)
 
--- POSITIVE, unfixed: a `where` function named `reverse` is the file's own.
--- expect-next-line rule-double-reverse unfixed
+-- NEGATIVE: a `where` function named `reverse` is the file's own.
 reboundWhere xs = reverse (reverse xs)
   where
     reverse ys = ys
 
--- POSITIVE, unfixed: so is a `let` binding.
+-- NEGATIVE: so is a `let` binding.
 reboundLet xs =
   let reverse = id
-  -- expect-next-line rule-double-reverse unfixed
   reverse (reverse xs)
 
 -- POSITIVE: a local binding of an unrelated name does not stand in the way.

@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/tuple_past_prelude_impls.mdk:1:16: no impl of Debug for (Int, String, String, String, String, String)
+error: test/error_quality_fixtures/typecheck/tuple_past_prelude_impls.mdk:1:16: no impl of Debug for (Int, String, String, String, String, String) [T-NO-IMPL]
   |
 1 | main = println (debug (1, "a", "b", "c", "d", "e"))
   |                 ^

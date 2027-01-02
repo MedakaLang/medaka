@@ -28,6 +28,7 @@ boundedCells : EffRow -> Mono -> List (Ref Authvar)
 boundsOf : List (Ref Authvar) -> List AuthResidual
 cellIdSet : List (Ref Effvar) -> Map Int Unit
 cellIdSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
+clashes : Mono -> Mono -> List (Mono, Mono)
 cohApply : Ref (List (Int, Mono)) -> Mono -> Mono
 cohBind : Ref (List (Int, Mono)) -> Int -> Mono -> Bool
 cohCommonInstance : List Mono -> List Mono -> Option (List Mono)
@@ -224,6 +225,7 @@ tyVarListOnto : List Ty -> List String -> List String
 tyVarNames : Ty -> List String
 tyVarNamesOnto : Ty -> List String -> List String
 typeArgKey : Mono -> String
+typesClash : Mono -> Mono -> Bool
 tyvarId : Ref Tyvar -> Int
 unquantifiedAuthIds : Scheme -> Map Int Unit
 unquantifiedRowIds : Scheme -> Map Int Unit

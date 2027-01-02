@@ -325,8 +325,7 @@ test "target_fixtures: a project's target is found from any directory and read o
 test "target_fixtures: a test that reaches an extern its host does not bind is refused at the extern" = withScratchDir
   (dir => expectAll [
     probeCase dir "js" "  bind js \"labs\"\n" 1 [
-      "js.mdk:3:7: the extern `labs` is reached via",
-      "has no binding for the host `c`",
+      "js.mdk:3:7: the extern `labs` is reached from a test, and has no binding for the host `c`",
       "(it binds `js`)",
     ],
     probeCase dir "both" "  bind js \"labs\"\n  bind c \"labs\"\n" 0 [
@@ -534,6 +533,52 @@ test "target_fixtures: a reached extern needs a binding for the target's host" =
       ["--target", "wasm"]
       "ffi_wall_bare.mdk",
   ]
+
+-- What the emitter child of a build for [profile] says of a program that calls one
+-- of its two foreign functions: its exit code, then its standard error.
+emitterSays : String -> String -> <Exec, IO, FileWrite> Result String String
+emitterSays dir profile =
+  let program = "\{dir}/clock.mdk"
+  let emitter = Env.getOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
+  let stdlib = underRoot "stdlib"
+  do
+    _ <- writeFile
+      program
+      """
+extern jsNow : Unit -> <FFI "js", FFI "c"> Int
+  bind js "jsNow"
+  bind c "labs"
+
+extern jsIdle : Unit -> <FFI "js", FFI "c"> Int
+  bind js "jsIdle"
+  bind c "labs"
+
+main = println (jsNow ())
+"""
+    (code, _, err) <- boundedVerb "env" [
+      "MEDAKA_TARGET_PROFILE=\{profile}",
+      emitter,
+      "\{stdlib}/runtime.mdk",
+      "\{stdlib}/core.mdk",
+      program,
+      dir,
+      stdlib,
+    ]
+    Ok "exit \{intToString code}\n\{err}"
+
+test "target_fixtures: an edge build warns of the foreign functions its loader does not supply" = withScratchDir
+  (dir => match (emitterSays dir "wasmgc/edge", emitterSays dir "wasmgc/node")
+    (Ok edge, Ok node) => expectAll [
+      expectTextContainsAll
+        [
+          "exit 0\n",
+          "clock.mdk:9:0: the loader this build writes for the target `wasmgc/edge` passes no bindings, so the program fails when it calls the extern `jsNow` [W-BINDING-NOT-SUPPLIED]",
+          "`run({ bindings })`",
+        ]
+        edge,
+      expectEqual "exit 0\n" node,
+    ]
+    (Err e, _) | (_, Err e) => fail e)
 
 test "target_fixtures: a module label spelled FFI does not label a foreign call" = expectEach
   [

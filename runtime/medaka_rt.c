@@ -276,6 +276,7 @@ MDK_HOT void mdk_gc_wb_val(void *base, long long value) {
 #include <stdatomic.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -1637,7 +1638,7 @@ static void mdk_flush_run_stdout_on_abort(void);
 static noreturn __attribute__((noinline)) void mdk_rgn_die(const char *what) {
   /* abort() leaves what stdio has buffered unwritten. */
   mdk_flush_run_stdout_on_abort();
-  fflush(stdout);
+  mdk_stdout_sync();
   fprintf(stderr, "medaka: region: %s\n", what);
   abort();
 }
@@ -3095,9 +3096,17 @@ noreturn void mdk_slice_oob_at(long long lo, long long hi_incl, unsigned long lo
 
 noreturn void mdk_slice_oob(long long lo, long long hi_incl) { mdk_slice_oob_at(lo, hi_incl, 0); }
 
+/* Around every libc call on stdout; defined with the rest of the output code. */
+static inline void mdk_stdout_enter(void);
+static inline void mdk_stdout_leave(void);
+
 /* Print an Int.  Matches the tree-walker oracle: Eval.pp_value (VInt n) =
  * string_of_int n, then eval_probe adds a trailing newline. */
-void mdk_print_int(long long v) { printf("%lld\n", v); }
+void mdk_print_int(long long v) {
+  mdk_stdout_enter();
+  printf("%lld\n", v);
+  mdk_stdout_leave();
+}
 
 /* Print a Bool for the VALUE-MAIN auto-print (emitPrint LTBool -> the sole caller;
  * llvm_emit.mdk's `if mainIsUnit e mty then () else emitPrint e mv mty`).
@@ -3117,7 +3126,11 @@ void mdk_print_int(long long v) { printf("%lld\n", v); }
  * (test/bin/llvm_emit_main), where no `println` is in scope and the wrap cannot
  * fire.  That is why test/diff_compiler_llvm.sh was grading a rendering no
  * `medaka build` binary can ever emit. */
-void mdk_print_bool(long long v) { printf(v ? "True\n" : "False\n"); }
+void mdk_print_bool(long long v) {
+  mdk_stdout_enter();
+  printf(v ? "True\n" : "False\n");
+  mdk_stdout_leave();
+}
 
 /* Render the canonical Medaka float lexeme into `out` (needs >= 32 bytes).
  *
@@ -3234,7 +3247,9 @@ static void mdk_float_lexeme(double d, char *out) {
 void mdk_print_float(double d) {
   char buf[96];
   mdk_float_lexeme(d, buf);
+  mdk_stdout_enter();
   printf("%s\n", buf);
+  mdk_stdout_leave();
 }
 
 /* ── Strings (native extern catalog, slice 1) ────────────────────────────────
@@ -3309,7 +3324,11 @@ static long long mdk_box_u64(unsigned long long x) {
 
 /* The auto-print sink for a `U64` result: the decimal value, as the
  * interpreter's `ppValue (VU64 …)` renders it. */
-void mdk_print_u64(long long w) { printf("%llu\n", mdk_u64_payload(w)); }
+void mdk_print_u64(long long w) {
+  mdk_stdout_enter();
+  printf("%llu\n", mdk_u64_payload(w));
+  mdk_stdout_leave();
+}
 
 /* I64 REPRESENTATION — the boxed 64-bit signed integer behind the `I64` builtin:
  * U64's cell shape and payload, the 64 bits read in two's complement, under a
@@ -3345,7 +3364,11 @@ static long long mdk_i64_mod(long long a, long long b) {
 }
 
 /* The auto-print sink for an `I64` result: the signed decimal value. */
-void mdk_print_i64(long long w) { printf("%lld\n", mdk_i64_payload(w)); }
+void mdk_print_i64(long long w) {
+  mdk_stdout_enter();
+  printf("%lld\n", mdk_i64_payload(w));
+  mdk_stdout_leave();
+}
 
 /* Byte-block content discriminators, used by mdk_value_eq / mdk_value_cmp_raw /
  * mdk_append below; defined with the rest of the byte-block family, beside the
@@ -3532,8 +3555,10 @@ long long mdk_value_eq(long long a, long long b) {
 void mdk_print_str(long long w) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
+  mdk_stdout_enter();
   fwrite(cell + 24, 1, (size_t)byte_len, stdout);
   putchar('\n');
+  mdk_stdout_leave();
 }
 
 /* intToString : Int -> String  (LEAF, RUNTIME-DESIGN.md §5).  The argument is a
@@ -3611,53 +3636,85 @@ long long mdk_float_to_significant(long long digits, double d) {
 }
 
 /* ---------------------------------------------------------------------------
- * BUILD-BINARY STDOUT-LOSS FIX (companion to the `medaka run` "drops stdout on
- * panic" fix below, but for a COMPILED, non-interpreter `medaka build` binary).
+ * STANDARD OUTPUT WHEN THE PROCESS ENDS BY A SIGNAL
  *
- * A compiled binary's println/print write straight through LIBC's BUFFERED
- * stdout (mdk_fwrite_str -> fwrite(..., stdout)). Every EXIT()-based abort path
- * (mdk_panic, mdk_div_zero, mdk_oob, ...) already gets that buffer out for free,
- * since libc's exit() runs stdio's atexit flush. But the SIGSEGV/SIGBUS fault
- * handler below must call _exit(), never exit() (async-signal-safety: fflush/
- * fwrite are not on the POSIX async-signal-safe list, and calling them from a
- * signal handler risks deadlocking on stdio's lock if the crashing thread
- * already held it mid-fwrite) — and _exit() skips that flush entirely. So a
- * compiled binary that prints, then recurses into a genuine stack overflow,
- * lost every byte still sitting in libc's stdout buffer (confirmed empirically:
- * exit 134, empty stdout).
+ * println and print write through libc's stdout, which is block buffered when
+ * it is no terminal.  The abort paths that leave by exit() have the buffer
+ * written by libc.  A process that ends by a signal has not: a fault
+ * (SIGSEGV, SIGBUS, the exhausted heap) leaves by _exit, and a SIGTERM or
+ * SIGINT kills.  There the runtime writes what the buffer holds itself, by
+ * write(2), since fflush may not be called from a handler.
  *
- * Fix mirrors mdk_flush_run_stdout_on_abort's approach (below) exactly, adapted
- * for a native buffer instead of a GC-owned Medaka string cell: every stdout
- * write ALSO copies its bytes into a plain malloc'd, doubling-growth C buffer
- * (mdk_build_stdout_track — allocation/copy happens only in NORMAL execution,
- * NEVER inside the signal handler) and updates a pointer+length pair with plain
- * word stores. At abort time mdk_flush_build_stdout_on_fatal_signal reads that
- * pointer+length and write(2)s it — no allocation, no stdio, no locks, the same
- * discipline as mdk_flush_run_stdout_on_abort. It is called ONLY from the two
- * _exit() paths below (mdk_fault_handler's stack-overflow branch and
- * mdk_chain_previous's no-previous-handler branch) — NEVER from the exit()-based
- * abort paths, which already work correctly for a compiled binary via libc's own
- * flush; calling it there too would DOUBLE-print (once via libc's real flush,
- * once via this raw write(2)). The buffer is plain malloc/realloc, NOT
- * GC_malloc/mdk_alloc — it holds no pointers, needs no scanning, and must
- * survive independent of the GC heap.
+ * libc's own record of the buffer says what is still to be written, so no byte is
+ * written twice, provided the record is not being changed.  Every libc call
+ * the runtime makes on stdout is between mdk_stdout_enter and
+ * mdk_stdout_leave, and SIGTERM and SIGINT are acted on only outside them
+ * (mdk_signal_end, with the signals below).  A fault is acted on at once: one
+ * inside such a call is the stack's end, met on the way into a function.  glibc
+ * changes its record once write(2) has answered, so what the record holds then
+ * has not been written.  macOS empties its record before it calls write(2), so
+ * a fault on the way there finds nothing and that text is lost, never doubled.
  *
- * The buffer holds only the bytes written since stdout was last flushed, so it
- * stays bounded in a program that runs indefinitely. mdk_flushstdout empties
- * it after its fflush, since those bytes have left libc and replaying them
- * would print them twice. A program that never flushes is flushed here once
- * the buffer passes MDK_BUILD_STDOUT_TRACK_MAX, which bounds its memory too;
- * that program's replay can still repeat up to that many bytes libc wrote on
- * its own when its buffer filled.
+ * Foreign C code that prints is not between the two calls, and a signal inside
+ * its printf would find the record half changed.  So SIGTERM and SIGINT keep the
+ * system's own effect, and nothing is written, in every program not known to be
+ * without foreign code (mdk_signal_end_install).
  * ------------------------------------------------------------------------- */
-#define MDK_BUILD_STDOUT_TRACK_MAX (1LL << 20)
-static char *mdk_build_stdout_buf = NULL;
-static long long mdk_build_stdout_len = 0;
-static long long mdk_build_stdout_cap = 0;
+static volatile int mdk_stdout_busy = 0;
+/* An ending has taken the unwritten output to write it: nobody else may. */
+static volatile int mdk_stdout_taken = 0;
+/* The signal that is ending the process, once the thread that writes standard
+   output has taken it up; 0 before. */
+static atomic_int mdk_stdout_ending = 0;
+static void mdk_stdout_end_now(void);
 
-/* Everything written so far has been handed to write(2) by fflush, so none of
-   it is left for the fatal-signal path to replay. */
-static void mdk_build_stdout_flushed(void) { mdk_build_stdout_len = 0; }
+/* Only the thread that writes standard output calls these. */
+static inline void mdk_stdout_enter(void) {
+  mdk_stdout_busy = mdk_stdout_busy + 1;
+  atomic_signal_fence(memory_order_seq_cst);
+}
+static inline void mdk_stdout_leave(void) {
+  atomic_signal_fence(memory_order_seq_cst);
+  mdk_stdout_busy = mdk_stdout_busy - 1;
+  atomic_signal_fence(memory_order_seq_cst);
+  if (__builtin_expect(atomic_load_explicit(&mdk_stdout_ending, memory_order_relaxed), 0)
+      && mdk_stdout_busy == 0)
+    mdk_stdout_end_now();
+}
+
+/* Writes all of the bytes by write(2), for a path that leaves without libc.
+   With `wait` a full pipe or a descriptor that does not block is waited for;
+   the caller has seen to it that the wait ends. */
+static int mdk_stdout_raw(const char *bytes, long long len, int wait) {
+  while (len > 0) {
+    ssize_t n = write(1, bytes, (size_t)len);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && wait && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      struct pollfd ready = {1, POLLOUT, 0};
+      poll(&ready, 1, -1);
+      continue;
+    }
+    if (n <= 0) return 0;
+    bytes += n;
+    len -= n;
+  }
+  return 1;
+}
+
+/* What libc's stdout buffer holds that has not been written. */
+static int mdk_stdout_raw_pending(int wait) {
+#if defined(__GLIBC__)
+  const char *from = stdout->_IO_write_base, *to = stdout->_IO_write_ptr;
+#elif defined(__APPLE__)
+  const char *from = (const char *)stdout->_bf._base, *to = (const char *)stdout->_p;
+  if (!(stdout->_flags & __SWR)) to = from;
+#else
+  /* Another libc, as musl, keeps its record to itself: on a stop or a fault
+     what its buffer holds is not written and is lost. */
+  const char *from = NULL, *to = NULL;
+#endif
+  return !from || to <= from || mdk_stdout_raw(from, to - from, wait);
+}
 
 /* The first error a write to standard output met, or 0.  A program whose
    output did not all arrive must not exit 0 (mdk_stdout_report_at_exit). */
@@ -3693,81 +3750,36 @@ static void mdk_stdout_note_error(void) {
    as C++ ties cout to cin and cerr.  A program that only prints keeps its
    full buffering. */
 void mdk_stdout_sync(void) {
+  mdk_stdout_enter();
   if (fflush(stdout) != 0) mdk_stdout_note_error();
-  mdk_build_stdout_flushed();
-}
-
-/* Set once by `medaka run`'s driver (mdk_enable_run_stdout_flush, below).  In
-   that mode the only stdout bytes this process writes during the program are
-   the ones eval.mdk flushes at once (pByteBlockWriteStdoutIO), and the run
-   stash is the one record of what is still unwritten; replaying this tracker
-   on a fatal signal would print those flushed bytes a second time. */
-static volatile int mdk_run_stdout_flush_enabled = 0;
-
-static void mdk_build_stdout_track(const char *bytes, long long n) {
-  if (n <= 0 || mdk_run_stdout_flush_enabled) return;
-  if (mdk_build_stdout_len > 0
-      && mdk_build_stdout_len + n > MDK_BUILD_STDOUT_TRACK_MAX) {
-    fflush(stdout);
-    mdk_build_stdout_flushed();
-  }
-  if (mdk_build_stdout_len + n > mdk_build_stdout_cap) {
-    long long newcap = mdk_build_stdout_cap == 0 ? 4096 : mdk_build_stdout_cap;
-    while (newcap < mdk_build_stdout_len + n) newcap *= 2;
-    char *nb = (char *)realloc(mdk_build_stdout_buf, (size_t)newcap);
-    if (!nb) return; /* best-effort safety net: never sacrifice the real print for it */
-    mdk_build_stdout_buf = nb;
-    mdk_build_stdout_cap = newcap;
-  }
-  memcpy(mdk_build_stdout_buf + mdk_build_stdout_len, bytes, (size_t)n);
-  mdk_build_stdout_len += n;
-}
-
-/* Async-signal-safe: word reads + write(2) only, no allocation, no stdio, no
-   locks. Mirrors mdk_flush_run_stdout_on_abort but for the native build-stdout
-   buffer above; see the block comment there for why the two must stay separate
-   flush entry points despite doing the same thing. */
-static void mdk_flush_build_stdout_on_fatal_signal(void) {
-  if (mdk_run_stdout_flush_enabled) return;
-  const char *bytes = mdk_build_stdout_buf;
-  long long len = mdk_build_stdout_len;
-  while (len > 0) {
-    ssize_t n = write(1, bytes, (size_t)len);
-    if (n <= 0) break;
-    bytes += n;
-    len -= n;
-  }
+  mdk_stdout_leave();
 }
 
 /* IO-output externs (native extern catalog slice 3).
    mdk_fwrite_str reads the string cell (bytes at offset 24, byte_len at offset 8)
-   and writes to the given FILE; appends '\n' iff nl != 0. Tracks stdout writes
-   (not stderr) into the fatal-signal safety-net buffer above. */
+   and writes to the given FILE; appends '\n' iff nl != 0. */
 static void mdk_fwrite_str(long long w, FILE *out, int nl) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
-  if (out == stdout) mdk_build_stdout_track(cell + 24, byte_len);
+  if (out == stdout) mdk_stdout_enter();
   else mdk_stdout_sync();
   if (fwrite(cell + 24, 1, (size_t)byte_len, out) != (size_t)byte_len && out == stdout)
     mdk_stdout_note_error();
-  if (nl) {
-    if (out == stdout) mdk_build_stdout_track("\n", 1);
-    if (fputc('\n', out) == EOF && out == stdout) mdk_stdout_note_error();
-  }
+  if (nl && fputc('\n', out) == EOF && out == stdout) mdk_stdout_note_error();
+  if (out == stdout) mdk_stdout_leave();
 }
 
 /* mdk_byteblock_write_stdout writes a ByteBlock cell's bytes ([i64 tag | i64
    count | count bytes], count at offset 8, bytes at offset 16 -- no
    string-specific fields) straight to stdout, byte-for-byte, no NUL or UTF-8
-   assumption. Tracks the write into the fatal-signal safety-net buffer above,
-   same as mdk_fwrite_str, so a crash right after this call still flushes
-   these bytes via the existing stack-overflow/signal path. */
+   assumption. */
 void mdk_byteblock_write_stdout(long long bb) {
   mdk_performed_extern("byteBlockWriteStdout", 0);
   const char *cell = (const char *)bb;
   long long n = ((const long long *)cell)[1];
-  mdk_build_stdout_track(cell + 16, n);
+  mdk_stdout_enter();
   if (fwrite(cell + 16, 1, (size_t)n, stdout) != (size_t)n) mdk_stdout_note_error();
+  mdk_stdout_leave();
 }
 
 /* mdk_byteblock_write_stderr writes a ByteBlock cell's bytes to standard error
@@ -3794,7 +3806,11 @@ void mdk_flushstdout(long long w) {
   (void)w;
   mdk_stdout_sync();
 }
-void mdk_print_unit(void)       { printf("()\n"); }
+void mdk_print_unit(void) {
+  mdk_stdout_enter();
+  printf("()\n");
+  mdk_stdout_leave();
+}
 
 /* ---------------------------------------------------------------------------
  * "run drops stdout on panic" fix.  `medaka run`'s tree-walking interpreter
@@ -3830,6 +3846,9 @@ void mdk_print_unit(void)       { printf("()\n"); }
  * already flushes automatically), so the flag stays 0 and every check below
  * is a no-op for it.
  */
+/* Set once by `medaka run`'s driver (mdk_enable_run_stdout_flush). */
+static volatile int mdk_run_stdout_flush_enabled = 0;
+
 /* The stash is a chunk list, oldest first: each non-empty call appends the
    string's bytes (pointer+length into a GC-owned, immutable cell kept alive by
    eval.mdk's outputChunks).  The empty string clears the list, so the caller
@@ -3860,13 +3879,19 @@ void mdk_stash_run_stdout(long long w) {
   if (mdk_run_chunks_full) return;
   if (mdk_run_chunk_count == mdk_run_chunk_cap) {
     long long cap = mdk_run_chunk_cap ? mdk_run_chunk_cap * 2 : 256;
+    /* A signal's handler reads the list, which realloc may have freed. */
+    mdk_stdout_enter();
     mdk_run_chunk *grown = realloc(mdk_run_chunks, (size_t)cap * sizeof *grown);
-    if (!grown) { mdk_run_chunks_full = 1; return; }
-    mdk_run_chunks = grown;
-    mdk_run_chunk_cap = cap;
+    if (grown) {
+      mdk_run_chunks = grown;
+      mdk_run_chunk_cap = cap;
+    } else mdk_run_chunks_full = 1;
+    mdk_stdout_leave();
+    if (!grown) return;
   }
   mdk_run_chunks[mdk_run_chunk_count].bytes = cell + 24;
   mdk_run_chunks[mdk_run_chunk_count].len = byte_len;
+  atomic_signal_fence(memory_order_seq_cst);
   mdk_run_chunk_count++;
 }
 
@@ -3898,21 +3923,26 @@ void mdk_set_abort_report(long long note, long long tmpl) {
    stdio.  Clears the stash first so a re-entrant abort during the flush
    itself (or a later abort path, e.g. mdk_exit after this already ran)
    can't double-print. */
-static void mdk_flush_run_stdout_on_abort(void) {
+static void mdk_stdout_raw_run(int wait) {
   if (!mdk_run_stdout_flush_enabled) return;
   mdk_run_chunk *chunks = mdk_run_chunks;
   long long count = mdk_run_chunk_count;
   mdk_run_chunk_count = 0;
-  for (long long i = 0; i < count; i++) {
-    const char *bytes = chunks[i].bytes;
-    long long len = chunks[i].len;
-    while (len > 0) {
-      ssize_t n = write(1, bytes, (size_t)len);
-      if (n <= 0) return;
-      bytes += n;
-      len -= n;
-    }
-  }
+  for (long long i = 0; i < count; i++)
+    if (!mdk_stdout_raw(chunks[i].bytes, chunks[i].len, wait)) return;
+}
+static void mdk_flush_run_stdout_on_abort(void) { mdk_stdout_raw_run(0); }
+
+/* All that the program has printed and the process has not written, for an
+   ending that libc has no part in.  What libc holds is the older: eval.mdk
+   empties its own list whenever it hands text to libc.  It is written once: a
+   signal can arrive in the report of a fault, and a fault in a signal's end.
+   Async-signal-safe. */
+static void mdk_stdout_raw_all(int wait) {
+  if (mdk_stdout_taken) return;
+  mdk_stdout_taken = 1;
+  atomic_signal_fence(memory_order_seq_cst);
+  if (mdk_stdout_raw_pending(wait)) mdk_stdout_raw_run(wait);
 }
 
 /* What `medaka run` owes standard error when its program ends the process
@@ -3938,8 +3968,7 @@ static void mdk_run_end_fatal(void) {
 static void *mdk_gc_oom(size_t bytes) {
   struct mdk_abort_buf a = MDK_ABORT_BUF_INIT;
   mdk_abuf_u64(&a, (unsigned long long)bytes);
-  mdk_flush_run_stdout_on_abort();
-  mdk_flush_build_stdout_on_fatal_signal();
+  mdk_stdout_raw_all(0);
   mdk_abort_coded(0, "E-OUT-OF-MEMORY", "out of memory (could not allocate ", a.b, a.n,
                   " bytes)");
   mdk_run_end_fatal();
@@ -4777,7 +4806,10 @@ static int mdk_utf8_encode(long long cp, char *out) {
 }
 void mdk_print_char(long long tagged) {
   char buf[4]; int n = mdk_utf8_encode(tagged >> 1, buf);
-  fwrite(buf, 1, (size_t)n, stdout); putchar('\n');
+  mdk_stdout_enter();
+  fwrite(buf, 1, (size_t)n, stdout);
+  putchar('\n');
+  mdk_stdout_leave();
 }
 long long mdk_char_to_str(long long tagged) {
   char buf[4]; int n = mdk_utf8_encode(tagged >> 1, buf);
@@ -5941,9 +5973,9 @@ static int mdk_text_special(const char *t) {
  * pattern's directory when its stem is empty, which the pattern also admits.
  * An exact element's `followed` is its canonical form and `named` that form
  * taken as an entry's, which is resolved only when `entry` asks for it.
- * Either is absent when it does not resolve.  An exact element with no
- * canonical form that is a link with no target has `pointed`
- * (mdk_pointed_place).
+ * Either is absent when it does not resolve.  An exact element, or a pattern's
+ * directory, with no canonical form whose path goes through a link with no
+ * target has `pointed` (mdk_pointed_place).
  *
  * `text` is the element as it is written, with nothing read: a pattern's
  * directory or an exact element, empty when it is too long to be a path.
@@ -5978,14 +6010,17 @@ static void mdk_element_parse(const char *elem, long long elem_len,
   else *slash = '\0';
 }
 
-static int mdk_pointed_place(const char *p, char *out);
+static int mdk_pointed_place(const char *p, int entry, char *out);
 
 static void mdk_element_resolve(const char *elem, long long elem_len, int entry,
                                 struct mdk_element_form *form) {
   mdk_element_parse(elem, elem_len, form);
   if (form->kind == 0 || (form->kind == 2 && elem_len >= PATH_MAX)) return;
   if (form->kind == 1) {
-    if (!mdk_canon_path(form->text, 0, form->followed)) return;
+    if (!mdk_canon_path(form->text, 0, form->followed)) {
+      form->has_pointed = mdk_pointed_place(form->text, 0, form->pointed);
+      return;
+    }
     strcpy(form->dir, form->followed);
     form->has_dir = 1;
     if (form->stem[0] == '\0') {
@@ -5997,7 +6032,7 @@ static void mdk_element_resolve(const char *elem, long long elem_len, int entry,
   }
   form->has_followed = mdk_canon_path(form->text, 0, form->followed);
   form->has_named = entry && mdk_canon_path(form->text, 1, form->named);
-  form->has_pointed = !form->has_followed && mdk_pointed_place(form->text, form->pointed);
+  form->has_pointed = !form->has_followed && mdk_pointed_place(form->text, 0, form->pointed);
 }
 
 /* Whether a resolved element admits the canonical path `canon`.  `entry` says
@@ -6194,19 +6229,16 @@ static long long mdk_refusal(long long path, long long grant, int resolved) {
   return mdk_string_append(msg, mdk_str_cstr(resolved ? "]" : "] cannot admit it"));
 }
 
-/* NULL when `grant` admits `path`, else the refusal message as a String cell.
- * The grant is the one made at the call, and its elements are resolved now. */
-static long long mdk_confine(long long path, long long grant, int entry) {
-  if (grant == mdk_nil()) return 0;
-  const char *p = (const char *)path + 24;
-  char canon[PATH_MAX];
-  int ok = mdk_canon_path(p, entry, canon);
-  for (long long g = grant; ok && g != mdk_nil(); g = ((const long long *)g)[2]) {
+/* Whether the grant made at a call, its elements resolved now, admits the
+ * canonical path `canon`. */
+static int mdk_grant_admits(long long grant, const char *canon, int entry) {
+  if (grant == mdk_nil()) return 1;
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
     long long s = ((const long long *)g)[1];
     if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon, entry))
-      return 0;
+      return 1;
   }
-  return mdk_refusal(path, grant, ok);
+  return 0;
 }
 
 static _Thread_local struct mdk_file_bound *mdk_file_bounds;
@@ -6231,7 +6263,9 @@ static char *mdk_form_text(int present, const char *text) {
   return copy;
 }
 
-static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
+static void mdk_fixed_leave(struct mdk_fixed_element *fixed, int kind);
+static const char *mdk_way_links(const char *text);
+static struct mdk_fixed_element *mdk_fix_elements(int kind, long long grant) {
   long long count = 0, i = 0;
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
   struct mdk_fixed_element *fixed = mdk_alloc_private((long long)((size_t)(count + 1) * sizeof(*fixed)));
@@ -6256,9 +6290,16 @@ static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
     fixed[i].dir = dir;
     fixed[i].stem = stem;
     fixed[i].pointed = pointed;
+    fixed[i].returns = 0;
+    const char *led = form.kind == 2 ? followed : dir;
+    /* Under `/proc` and a descriptor's name a link's text is the system's. */
+    int linked = written && !(led && strcmp(led, text) == 0)
+                 && !mdk_text_special(led ? led : pointed ? pointed : text);
+    fixed[i].links = linked ? mdk_way_links(text) : 0;
     mdk_gc_wb_private(fixed);
   }
   fixed[count].kind = -1;
+  mdk_fixed_leave(fixed, kind);
   return fixed;
 }
 
@@ -6333,8 +6374,10 @@ enum { MDK_NAME_EXACT = 3, MDK_NAME_PATTERN = 4, MDK_NAME_FILES = 5 };
 
 struct mdk_program_forms { size_t count, room; struct mdk_fixed_element *at; };
 
-static void mdk_program_form(struct mdk_program_forms *forms, int kind,
-                             const char *followed, const char *named) {
+/* `written` and `dir` are strings of the collector's, or NULL. */
+static void mdk_program_path(struct mdk_program_forms *forms, int kind, const char *followed,
+                             const char *named, const char *written, const char *dir,
+                             int returns, const char *links) {
   if (forms->count == forms->room) {
     size_t room = forms->room ? 2 * forms->room : 4;
     struct mdk_fixed_element *wider = mdk_alloc_private((long long)(room * sizeof *wider));
@@ -6343,16 +6386,309 @@ static void mdk_program_form(struct mdk_program_forms *forms, int kind,
   }
   char *followed_text = followed ? mdk_form_text(1, followed) : 0;
   char *named_text = named ? mdk_form_text(1, named) : 0;
-  forms->at[forms->count++] = (struct mdk_fixed_element){kind, followed_text, named_text};
+  forms->at[forms->count++] = (struct mdk_fixed_element){
+      .kind = kind, .followed = followed_text, .named = named_text,
+      .written = written, .dir = dir, .returns = returns, .links = links};
   mdk_gc_wb_private(forms->at);
 }
 
+static void mdk_program_form(struct mdk_program_forms *forms, int kind,
+                             const char *followed, const char *named) {
+  mdk_program_path(forms, kind, followed, named, 0, 0, 0, 0);
+}
+
+/* ── The way to a program ─────────────────────────────────────────────────────
+ *
+ * A program is judged by where its path leads, and the links on the way are
+ * the system's own as often as not: `/usr/bin/awk` is a link to
+ * `/etc/alternatives/awk`, a link back to `/usr/bin/mawk`.  So the way may
+ * leave a bound and come back, where a file's may not (mdk_walk_beneath).
+ *
+ * One way back is refused.  A link `in/l -> ../out/d/../../in/kept` names
+ * `in/kept` if `out/d` is a directory and nothing if it is not, so a program
+ * that may make a link in `in` could ask of any place at all whether it is
+ * there.  What sets it apart is that one link's text enters a name and then
+ * leaves it by a `..`.  The `..` a target begins with leave only the directories
+ * the link itself is in, which its being read has shown to be there. */
+#define MDK_WAY_LINKS 40 /* the system's own limit */
+struct mdk_way {
+  int returns;        /* a `..` left a name that the same text had entered */
+  int strays;         /* ... and that name was outside the authority asked about */
+  int leaves;         /* the text of a link the authority knows of says as much by itself */
+  int changed;        /* a link is none of those the way was to pass */
+  char at[PATH_MAX];  /* where the way leads, the absent names on it kept */
+  char *links;        /* the links passed: of each its place and its text, a NUL after both */
+  size_t links_size;
+};
+
+/* Whether the authority tells already that the directory `dir` is there, or
+ * admits what is in it: one under a pattern, or on the canonical way to an
+ * element. */
+static int mdk_program_dir_known(const struct mdk_fixed_element *forms, const char *dir) {
+  for (const struct mdk_fixed_element *f = forms; f->kind >= 0; f++) {
+    if (f->kind == 0) return 1;
+    const char *place = f->dir ? f->dir : f->kind == 2 ? f->followed : 0;
+    if (place && mdk_text_beneath(place, dir)) return 1;
+    if (f->kind == 1 && f->followed && strncmp(dir, f->followed, strlen(f->followed)) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+/* Whether the text `target` of a link in the directory `holder` enters a name
+ * outside the authority and leaves it by a `..`.  Nothing is read, so the
+ * answer tells nothing but what the link says. */
+static int mdk_target_leaves(const struct mdk_fixed_element *forms, const char *holder,
+                             const char *target) {
+  char at[PATH_MAX], name[NAME_MAX + 1];
+  int entered = 0;
+  strcpy(at, target[0] == '/' || !*holder ? "/" : holder);
+  for (const char *t = target; *t;) {
+    size_t n = strcspn(t, "/");
+    int up = n == 2 && t[0] == '.' && t[1] == '.';
+    if (n > NAME_MAX) return 0;
+    if (up) {
+      if (entered > 0 && entered-- && !mdk_program_dir_known(forms, at)) return 1;
+      char *slash = strrchr(at, '/');
+      slash[slash == at] = '\0';
+    } else if (n > 0 && !(n == 1 && t[0] == '.')) {
+      memcpy(name, t, n);
+      name[n] = '\0';
+      if (!mdk_path_append(at, name)) return 0;
+      entered++;
+    }
+    t += n;
+    if (*t) t++;
+  }
+  return 0;
+}
+
+/* Whether `links` (mdk_way) has the link at `at` with the text `target`. */
+static int mdk_links_have(const char *links, const char *at, const char *target) {
+  while (*links) {
+    const char *said = links + strlen(links) + 1;
+    if (strcmp(links, at) == 0 && strcmp(said, target) == 0) return 1;
+    links = said + strlen(said) + 1;
+  }
+  return 0;
+}
+
+static void mdk_links_note(struct mdk_way *way, const char *target) {
+  size_t held = way->links ? way->links_size : 0;
+  size_t place = strlen(way->at) + 1, said = strlen(target) + 1;
+  char *wider = GC_malloc_atomic(held + place + said + 1);
+  if (held) memcpy(wider, way->links, held);
+  memcpy(wider + held, way->at, place);
+  memcpy(wider + held + place, target, said);
+  way->links = wider;
+  way->links_size = held + place + said;
+  wider[way->links_size] = '\0';
+}
+
+/* Whether the text `target` of a link in the directory `holder` enters no name
+ * but those on the way to `led`, a path with no link on it. */
+static int mdk_target_toward(const char *led, const char *holder, const char *target) {
+  char at[PATH_MAX], name[NAME_MAX + 1];
+  strcpy(at, target[0] == '/' || !*holder ? "/" : holder);
+  for (const char *t = target; *t;) {
+    size_t n = strcspn(t, "/");
+    if (n > NAME_MAX) return 0;
+    if (n == 2 && t[0] == '.' && t[1] == '.') {
+      char *slash = strrchr(at, '/');
+      slash[slash == at] = '\0';
+    } else if (n > 0 && !(n == 1 && t[0] == '.')) {
+      memcpy(name, t, n);
+      name[n] = '\0';
+      if (!mdk_path_append(at, name) || !mdk_text_beneath(led, at)) return 0;
+    }
+    t += n;
+    if (*t) t++;
+  }
+  return 1;
+}
+
+/* Walks the absolute path `text`, its links read one at a time as the system
+ * reads them.  From a name that cannot be read on, the rest is taken by its
+ * text, so an absent directory and a present one give one answer.  A way the
+ * buffers do not hold strays.
+ *
+ * With `kept`, links as `links` holds them, and the place `led` they led to, the
+ * walk ends at the first link that is none of those and names anything but the
+ * way to `led`, before its target is looked at. */
+static void mdk_program_way(const char *text, const struct mdk_fixed_element *forms,
+                            const char *kept, const char *led, struct mdk_way *way) {
+  char pending[2 * PATH_MAX + 2], target[PATH_MAX];
+  size_t len = 0;
+  int leading = 0, links = 0, blind = 0, known = forms != 0;
+  way->returns = way->strays = way->leaves = way->changed = 0;
+  way->links = 0;
+  strcpy(way->at, "/");
+  snprintf(pending, sizeof pending, "%s", text);
+  for (char *at = pending; *at;) {
+    if (*at == '/') { at++; continue; }
+    size_t n = strcspn(at, "/");
+    char *name = at;
+    at += n;
+    if (*at) *at++ = '\0';
+    if (strcmp(name, ".") == 0) continue;
+    if (strcmp(name, "..") == 0) {
+      if (leading > 0) leading--;
+      else {
+        way->returns = 1;
+        if (forms && !mdk_program_dir_known(forms, way->at)) { way->strays = 1; return; }
+      }
+      char *slash = strrchr(way->at, '/');
+      slash[slash == way->at] = '\0';
+      continue;
+    }
+    size_t held = strlen(way->at);
+    if (!mdk_path_append(way->at, name)) goto lost;
+    struct stat st;
+    if (blind) continue;
+    if (lstat(way->at, &st) != 0) { blind = 1; continue; }
+    if (!S_ISLNK(st.st_mode)) continue;
+    ssize_t got = ++links > MDK_WAY_LINKS ? -1 : readlink(way->at, target, sizeof target - 1);
+    if (got <= 0) { blind = 1; continue; }
+    target[got] = '\0';
+    if (!kept && !forms) mdk_links_note(way, target);
+    int ours = !kept || mdk_links_have(kept, way->at, target);
+    len = strlen(at);
+    if ((size_t)got + 1 + len >= sizeof pending) goto lost;
+    /* The target takes the link's place, before what is left of the path. */
+    memmove(pending + got + 1, at, len + 1);
+    memcpy(pending, target, (size_t)got);
+    pending[got] = '/';
+    at = pending;
+    /* `held` is the length of the directory the link is in.  A link the
+     * authority does not know of ends what may be told. */
+    way->at[held] = '\0';
+    if (!ours && !mdk_target_toward(led, way->at, target)) { way->changed = 1; return; }
+    known = known && mdk_program_dir_known(forms, way->at);
+    if (known && mdk_target_leaves(forms, way->at, target)) way->leaves = 1;
+    if (target[0] == '/') way->at[1] = '\0';
+    for (const char *t = target; *t;) {
+      size_t step = strcspn(t, "/");
+      if (step == 2 && t[0] == '.' && t[1] == '.') leading++;
+      else if (step > 1 || (step == 1 && t[0] != '.')) break;
+      t += step;
+      if (*t) t++;
+    }
+  }
+  return;
+lost:
+  way->returns = way->strays = way->changed = 1;
+}
+
+/* The links on the way `text`, for an element to be fixed through them. */
+static const char *mdk_way_links(const char *text) {
+  struct mdk_way way;
+  mdk_program_way(text, 0, 0, 0, &way);
+  return way.links && !way.changed ? way.links : "";
+}
+
+/* Whether the way `text`, the element's spelling or the directory that holds
+ * it, passes no link but those the element was fixed through, and links whose
+ * text names nothing but the way to `led`, the element's own place.  Where a
+ * link has any other text now the element no longer answers for the path, and
+ * what the new text leads to is not looked at: that place can be outside every
+ * bound, and whether the path still leads where it led would tell what is
+ * there. */
+static int mdk_way_kept(const struct mdk_fixed_element *e, const char *led, const char *text,
+                        int holder) {
+  if (!e->links) return 1;
+  struct mdk_way way;
+  char above[PATH_MAX];
+  strcpy(above, text);
+  if (holder) {
+    char *slash = strrchr(above, '/');
+    slash[slash == above] = '\0';
+  }
+  mdk_program_way(above, 0, e->links, led ? led : "/", &way);
+  return !way.changed;
+}
+
+/* Whether the way to the program path `text` strays from the authority.  An
+ * element spelled through such a link of its own is the authority's to name,
+ * so the names its spelling passes are not asked about while the path passes
+ * them as the element does, by the links it was fixed through.  `leaves` is set
+ * when a link's text alone says so (mdk_target_leaves). */
+static int mdk_program_strays(const struct mdk_fixed_element *forms, const char *text,
+                              int *leaves) {
+  struct mdk_way way;
+  *leaves = 0;
+  char from[PATH_MAX];
+  for (const struct mdk_fixed_element *f = forms; f->kind >= 0; f++) {
+    if (f->kind == 0) return 0;
+    const char *rest = f->returns && f->written ? mdk_text_beneath(text, f->written) : 0;
+    const char *led = f->kind == 2 ? f->followed : f->dir;
+    if (!rest || !mdk_way_kept(f, led, f->written, 0)) continue;
+    if (f->kind == 2) {
+      if (!*rest) return 0;
+      continue;
+    }
+    if (!f->dir) continue;
+    strcpy(from, f->dir);
+    if (*rest && !mdk_path_append(from, rest)) continue;
+    mdk_program_way(from, forms, 0, 0, &way);
+    if (!way.strays) return 0;
+  }
+  mdk_program_way(text, forms, 0, 0, &way);
+  *leaves = way.leaves;
+  return way.strays;
+}
+
+/* Whether the `Exec` bounds in force let an element spelled `text` be fixed.
+ * One whose way strays from a bound around it names no program: what it led to
+ * would tell what stands outside that bound. */
+static int mdk_program_judged(const char *text) {
+  int leaves;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
+    if (b->kind == MDK_BOUND_EXEC && mdk_program_strays(b->fixed, text, &leaves)) return 0;
+  return 1;
+}
+
+/* The form of an element that is a path, or the file PATH gives for a name.
+ * `bound` says a bound is being entered with it, inside those in force. */
 static void mdk_program_path_form(struct mdk_program_forms *forms, const char *elem,
-                                  long long length) {
+                                  long long length, int bound) {
   struct mdk_element_form form;
+  char cwd[PATH_MAX], text[PATH_MAX];
   mdk_element_resolve(elem, length, 0, &form);
-  mdk_program_form(forms, form.kind, form.has_followed ? form.followed : 0,
-                   form.has_named ? form.named : 0);
+  const char *led = form.kind == 2 ? (form.has_followed ? form.followed : 0)
+                                   : (form.has_dir ? form.dir : 0);
+  int returns = 0;
+  const char *links = 0;
+  int placed = form.kind != 0 && form.text[0] != '\0'
+               && (form.text[0] == '/' || getcwd(cwd, sizeof cwd))
+               && mdk_path_text(form.text[0] == '/' ? "" : cwd, form.text, text);
+  if (placed && !(led && strcmp(text, led) == 0)) {
+    struct mdk_way way;
+    mdk_program_way(text, 0, 0, 0, &way);
+    returns = way.returns;
+    if (returns) links = way.links && !way.changed ? way.links : "";
+    if (returns && bound && !mdk_program_judged(text)) {
+      mdk_program_form(forms, form.kind, 0, 0);
+      return;
+    }
+  }
+  char *written = mdk_form_text(placed, text);
+  char *dir = mdk_form_text(form.has_dir, form.dir);
+  mdk_program_path(forms, form.kind, form.has_followed ? form.followed : 0,
+                   form.has_named ? form.named : 0, written, dir, returns, links);
+}
+
+/* `found`, which a directory of PATH gives, with that directory in its
+ * canonical form: how PATH spells a directory is the host's to say, and the
+ * way to a program it gives begins in the directory. */
+static void mdk_program_placed(char *found) {
+  char dir[PATH_MAX], name[PATH_MAX], canon[PATH_MAX];
+  const char *slash = strrchr(found, '/');
+  if (!slash) return;
+  strcpy(name, slash + 1);
+  memcpy(dir, found, (size_t)(slash - found));
+  dir[slash - found] = '\0';
+  if (!mdk_canon_path(dir[0] ? dir : "/", 0, canon) || !mdk_path_append(canon, name)) return;
+  strcpy(found, canon);
 }
 
 /* The form of the name pattern `dir/stem*`, `dir` a directory of PATH: the
@@ -6360,11 +6696,12 @@ static void mdk_program_path_form(struct mdk_program_forms *forms, const char *e
 static void mdk_program_files_form(struct mdk_program_forms *forms, const char *pattern) {
   struct mdk_element_form form;
   mdk_element_resolve(pattern, (long long)strlen(pattern), 0, &form);
-  if (form.kind == 1 && form.has_followed)
-    mdk_program_form(forms, MDK_NAME_FILES, form.followed, 0);
+  if (form.kind != 1 || !form.has_followed) return;
+  char *dir = mdk_form_text(form.has_dir, form.dir);
+  mdk_program_path(forms, MDK_NAME_FILES, form.followed, 0, 0, dir, 0, 0);
 }
 
-static struct mdk_fixed_element *mdk_fix_programs(long long grant) {
+static struct mdk_fixed_element *mdk_fix_programs(long long grant, int bound) {
   struct mdk_program_forms forms = {0, 0, 0};
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
     long long cell = ((const long long *)g)[1];
@@ -6373,14 +6710,16 @@ static struct mdk_fixed_element *mdk_fix_programs(long long grant) {
     char name[PATH_MAX], file[PATH_MAX];
     if (length <= 0 || length >= PATH_MAX - 1 || memchr(text, 0, (size_t)length)) continue;
     if ((length == 1 && text[0] == '*') || memchr(text, '/', (size_t)length)) {
-      mdk_program_path_form(&forms, text, length);
+      mdk_program_path_form(&forms, text, length, bound);
       continue;
     }
     memcpy(name, text, (size_t)length);
     name[length] = '\0';
     if (name[length - 1] != '*') {
-      if (mdk_find_program(name, file))
-        mdk_program_path_form(&forms, file, (long long)strlen(file));
+      if (mdk_find_program(name, file)) {
+        mdk_program_placed(file);
+        mdk_program_path_form(&forms, file, (long long)strlen(file), bound);
+      }
       mdk_program_form(&forms, MDK_NAME_EXACT, 0, name);
       continue;
     }
@@ -6453,12 +6792,15 @@ static struct mdk_fixed_element *mdk_fix_hosts(long long grant) {
 enum mdk_form_class { MDK_FORMS_FILES, MDK_FORMS_PROGRAMS, MDK_FORMS_HOSTS };
 
 /* The forms last taken for a few grants, and the count of host operations when
- * each was taken. */
+ * each was taken.  A file's forms, and a program's, are taken inside the bounds
+ * of their kind in force (mdk_fixed_leave, mdk_program_judged): `within` is the forms of the innermost of those, which
+ * stand for the ones around it too, and `kind` is the kind where there is one. */
 #define MDK_TAKEN_FORMS 8
 static struct {
   long long grant, operations;
   enum mdk_form_class taken_as;
-  struct mdk_fixed_element *forms;
+  int kind;
+  struct mdk_fixed_element *within, *forms;
 } mdk_taken_forms[MDK_TAKEN_FORMS];
 static int mdk_taken_next;
 static pthread_mutex_t mdk_taken_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -6474,21 +6816,27 @@ static struct mdk_fixed_element *mdk_bound_forms(int kind, long long grant) {
   enum mdk_form_class taken_as = kind == MDK_BOUND_EXEC ? MDK_FORMS_PROGRAMS
                                : kind == MDK_BOUND_NET ? MDK_FORMS_HOSTS : MDK_FORMS_FILES;
   long long now = __atomic_load_n(&mdk_host_operations, __ATOMIC_RELAXED);
-  struct mdk_fixed_element *forms = 0;
+  struct mdk_fixed_element *forms = 0, *within = 0;
+  if (taken_as != MDK_FORMS_HOSTS)
+    for (struct mdk_file_bound *b = mdk_file_bounds; b && !within; b = b->parent)
+      if (b->kind == kind) within = b->fixed;
   pthread_mutex_lock(&mdk_taken_lock);
   for (int i = 0; i < MDK_TAKEN_FORMS && !forms; i++)
     if (mdk_taken_forms[i].forms && mdk_taken_forms[i].taken_as == taken_as &&
+        mdk_taken_forms[i].within == within && (!within || mdk_taken_forms[i].kind == kind) &&
         (mdk_taken_forms[i].operations == now || taken_as == MDK_FORMS_HOSTS) &&
         mdk_same_file_grant(mdk_taken_forms[i].grant, grant))
       forms = mdk_taken_forms[i].forms;
   pthread_mutex_unlock(&mdk_taken_lock);
   if (forms) return forms;
-  forms = taken_as == MDK_FORMS_PROGRAMS ? mdk_fix_programs(grant)
-        : taken_as == MDK_FORMS_HOSTS ? mdk_fix_hosts(grant) : mdk_fix_elements(grant);
+  forms = taken_as == MDK_FORMS_PROGRAMS ? mdk_fix_programs(grant, 1)
+        : taken_as == MDK_FORMS_HOSTS ? mdk_fix_hosts(grant) : mdk_fix_elements(kind, grant);
   pthread_mutex_lock(&mdk_taken_lock);
   mdk_taken_forms[mdk_taken_next].grant = grant;
   mdk_taken_forms[mdk_taken_next].operations = now;
   mdk_taken_forms[mdk_taken_next].taken_as = taken_as;
+  mdk_taken_forms[mdk_taken_next].kind = kind;
+  mdk_taken_forms[mdk_taken_next].within = within;
   mdk_taken_forms[mdk_taken_next].forms = forms;
   mdk_taken_next = (mdk_taken_next + 1) % MDK_TAKEN_FORMS;
   pthread_mutex_unlock(&mdk_taken_lock);
@@ -6535,6 +6883,7 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  *   N                some Net grant
  *   L                FileLink granted
  *   F                FFI performed (a built program's profile alone; no rule)
+ *   P<f>             the policy's file, for what is said of a refusal; no rule
  * A label with no line is not granted.  The answer is "" when the profile
  * holds, "elsewhere" on a system with no such mechanism, "none" on a Linux
  * kernel that has no Landlock, "old" on one whose Landlock cannot keep a file
@@ -6688,6 +7037,30 @@ static uint64_t mdk_confine_handled;
 static const char *mdk_confine_profile;
 static char mdk_confine_failure[256];
 
+/* The files and directories the profile gives the right to execute, by device
+ * and inode as the kernel holds them, and the policy it was made from, NULL
+ * where a built program's own row was.  They say after the fact whether the
+ * profile refused a start: the kernel answers EACCES for that as for
+ * any other reason.  `lost` says the list is not whole. */
+static struct {
+  struct { dev_t dev; ino_t ino; } *at;
+  size_t count, room;
+  int lost;
+  char *policy;
+} mdk_confine_starts;
+
+static void mdk_confine_start_ruled(const struct stat *st) {
+  if (mdk_confine_starts.count == mdk_confine_starts.room) {
+    size_t room = mdk_confine_starts.room ? 2 * mdk_confine_starts.room : 16;
+    void *wider = realloc(mdk_confine_starts.at, room * sizeof *mdk_confine_starts.at);
+    if (!wider) { mdk_confine_starts.lost = 1; return; }
+    mdk_confine_starts.at = wider;
+    mdk_confine_starts.room = room;
+  }
+  mdk_confine_starts.at[mdk_confine_starts.count].dev = st->st_dev;
+  mdk_confine_starts.at[mdk_confine_starts.count++].ino = st->st_ino;
+}
+
 static const char *mdk_confine_failed(const char *what) {
   snprintf(mdk_confine_failure, sizeof mdk_confine_failure, "%s: %s", what, strerror(errno));
   return mdk_confine_failure;
@@ -6745,8 +7118,11 @@ static int mdk_confine_rule(const char *path, uint64_t rights) {
 /* The same rule for the file or directory open as `fd`. */
 static int mdk_confine_rule_held(int fd, uint64_t rights) {
   struct stat st;
-  if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
+  int seen = fstat(fd, &st) == 0;
+  if (seen && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
   rights &= mdk_confine_handled;
+  if (seen && (rights & MDK_LL_EXECUTE)) mdk_confine_start_ruled(&st);
+  else if (rights & MDK_LL_EXECUTE) mdk_confine_starts.lost = 1;
   struct mdk_ll_path_beneath rule = {.allowed_access = rights, .parent_fd = fd};
   if (!rights || syscall(MDK_LL_SYS_ADD_RULE, mdk_confine_ruleset, 1, &rule, 0) == 0) return 1;
   /* What the path led to is no file of a file system: a pipe or a socket, as
@@ -6963,8 +7339,15 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
       lstat(form.named, &st) == 0 && S_ISLNK(st.st_mode) &&
       !mdk_confine_entry(form.named, rights & (MDK_LL_REMOVE_FILE | MDK_LL_MAKE_SYM)))
     return 0;
-  /* A read element that is a link with no target is read at the place the
-   * link points at, which is ruled as an absent file named exactly is. */
+  /* A read element that leads to nothing through a link with no target is read
+   * at the place it points at, which is ruled as the same element written
+   * with no link is where nothing is there yet. */
+  if (label == 'r' && form.kind == 1 && !form.has_followed && form.has_pointed) {
+    strcpy(form.followed, form.pointed);
+    /* No path is so long, so there is nothing to rule. */
+    if (!mdk_path_append(form.followed, form.stem)) return 1;
+    form.has_followed = 1;
+  }
   const char *at = form.has_followed ? form.followed
                    : label == 'r' && form.has_pointed ? form.pointed : 0;
   if (!at) return 1;
@@ -7534,6 +7917,7 @@ static const char *mdk_confine_install(const char *profile, int temp) {
       case 'r': added = mdk_confine_element(element, MDK_LL_READ, 'r'); break;
       case 'w': added = mdk_confine_element(element, write, 'w'); break;
       case 'x': added = mdk_confine_program(element); break;
+      case 'P': mdk_confine_starts.policy = strdup(element); break;
       default: break;
       }
     }
@@ -7587,6 +7971,62 @@ static const char *mdk_confine_install(const char *profile, int temp) {
   return deep ? "deep" : "";
 }
 
+/* Whether the system would start the file `path`, canonical, but for the
+ * profile, which has no rule on it or on a directory above it. */
+static int mdk_confine_start_unruled(const char *path) {
+  char at[PATH_MAX];
+  struct stat st;
+  struct statvfs on;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || faccessat(AT_FDCWD, path, X_OK, AT_EACCESS) != 0
+      || statvfs(path, &on) != 0 || (on.f_flag & ST_NOEXEC)) return 0;
+  strcpy(at, path);
+  for (;;) {
+    if (stat(at, &st) != 0) return 0;
+    for (size_t i = 0; i < mdk_confine_starts.count; i++)
+      if (mdk_confine_starts.at[i].dev == st.st_dev && mdk_confine_starts.at[i].ino == st.st_ino)
+        return 0;
+    if (!strcmp(at, "/")) return 1;
+    mdk_confine_holder(at);
+  }
+}
+
+/* Whether a start of `file` that failed with EACCES was refused by this
+ * process's profile, and what to say of it, into `why`.  The profile refuses
+ * the file itself or the interpreter its first line names; where both are
+ * ruled, or the system has a reason of its own, the answer is 0.  It may be asked
+ * between fork and exec.
+ *
+ * A program may start a file it may not read, through a link it may not read.
+ * So neither the file the link leads to is named nor the interpreter, whatever
+ * the program may read: `called` is the call's own text, or NULL where the
+ * message follows it. */
+int mdk_start_refused(const char *file, const char *called, char *why, size_t size) {
+  char path[PATH_MAX], named[PATH_MAX], head[256];
+  struct stat st;
+  if (!mdk_confined || mdk_confine_starts.lost || !realpath(file, path)) return 0;
+  int interpreter = 0;
+  if (!mdk_confine_start_unruled(path)) {
+    /* To open a pipe or a device can wait, or act on it. */
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    ssize_t got = fd < 0 ? -1 : read(fd, head, sizeof head - 1);
+    if (fd >= 0) close(fd);
+    if (got < 3 || head[0] != '#' || head[1] != '!') return 0;
+    head[got] = '\0';
+    char *name = head + 2 + strspn(head + 2, " \t");
+    name[strcspn(name, " \t\n")] = '\0';
+    if (name[0] != '/' || !realpath(name, named) || !mdk_confine_start_unruled(named)) return 0;
+    interpreter = 1;
+  }
+  const char *policy = mdk_confine_starts.policy;
+  snprintf(why, size, "the kernel profile of %s%s%s does not let %s%s be started; "
+                      "see `medaka docs effects-9-kernel-backstop`",
+           policy ? "`" : "", policy ? policy : "this program's own row", policy ? "`" : "",
+           !interpreter ? "" : called ? "the interpreter of " : "its interpreter",
+           called ? called : interpreter ? "" : "it");
+  return 1;
+}
+
 const char *medakaConfineRun(const char *profile) {
   if (mdk_confined) return "a profile already holds this run";
   return mdk_confine_install(profile, 1);
@@ -7599,6 +8039,10 @@ static int mdk_scratch_file(const char *name) {
   return (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
 }
 #else
+int mdk_start_refused(const char *file, const char *called, char *why, size_t size) {
+  (void)file; (void)called; (void)why; (void)size;
+  return 0;
+}
 const char *medakaConfineTemp(void) { return ""; }
 const char *medakaConfineRun(const char *profile) {
   (void)profile;
@@ -7658,10 +8102,15 @@ static int mdk_file_bound_admits(const struct mdk_file_bound *b, const char *can
                                  int entry) {
   for (const struct mdk_fixed_element *f = b->fixed; f->kind >= 0; f++) {
     if (mdk_form_admits(f->kind, f->followed, f->named, canon, entry)) return 1;
-    /* A read is admitted at the place an element that was a link with no
-     * target pointed at when it was fixed. */
-    if (!entry && b->kind == MDK_BOUND_READ && f->pointed && strcmp(canon, f->pointed) == 0)
-      return 1;
+    /* A read is admitted at the place an element that led to nothing through a
+     * link pointed at when it was fixed. */
+    if (b->kind != MDK_BOUND_READ || !f->pointed) continue;
+    if (f->kind == 2) {
+      if (!entry && strcmp(canon, f->pointed) == 0) return 1;
+    } else if (f->kind == 1) {
+      const char *rest = mdk_text_beneath(canon, f->pointed);
+      if (rest && strncmp(rest, f->stem, strlen(f->stem)) == 0) return 1;
+    }
   }
   return 0;
 }
@@ -7713,21 +8162,34 @@ static int mdk_file_bounded(long long grant, int kind) {
 
 /* The check by canonical form, for a path the walk below does not judge: 0
  * when the call's grant and every bound in force admit the path's canonical
- * form, else the refusal. */
+ * form, else the refusal.
+ *
+ * The refusal is the outermost one and has one text, whether or not the path
+ * has a canonical form: that, and which of the inner authorities refuse, say
+ * what stands at a place no outer authority may admit. */
+static long long mdk_confine_form(long long path, long long grant, const char *canon,
+                                  int entry, int write);
 static long long mdk_confine_canonical(long long path, long long grant, int entry, int write) {
-  long long refused = mdk_confine(path, grant, entry);
-  if (!refused) {
-    char canon[PATH_MAX];
-    int ok = -1;
-    for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent) {
-      if (b->kind != write) continue;
-      if (ok < 0) ok = mdk_canon_path((const char *)path + 24, entry, canon);
-      if (!ok || !mdk_file_bound_admits(b, canon, entry))
-        refused = mdk_refusal(path, b->grant, ok);
-    }
+  if (!mdk_file_bounded(grant, write)) return 0;
+  char canon[PATH_MAX];
+  int formed = mdk_canon_path((const char *)path + 24, entry, canon);
+  return mdk_confine_form(path, grant, formed ? canon : 0, entry, write);
+}
+
+/* mdk_confine_canonical for a path whose canonical form is read already, 0 when
+ * it has none. */
+static long long mdk_confine_form(long long path, long long grant, const char *canon,
+                                  int entry, int write) {
+  int refused = grant != mdk_nil() && (!canon || !mdk_grant_admits(grant, canon, entry));
+  long long refusing = grant;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent) {
+    if (b->kind != write || (canon && mdk_file_bound_admits(b, canon, entry))) continue;
+    refused = 1;
+    refusing = b->grant;
   }
-  if (refused) mdk_performed_line("refused\n", 8);
-  return refused;
+  if (!refused) return 0;
+  mdk_performed_line("refused\n", 8);
+  return mdk_refusal(path, refusing, 1);
 }
 
 /* A file call's place (docs/design/HOST-AUTHORITY-DESIGN.md section 14).
@@ -7770,9 +8232,9 @@ struct mdk_place {
 
 enum mdk_walk {
   MDK_WALK_OK,
-  MDK_WALK_OUTSIDE,   /* the element does not admit the path, or a link on it may not be followed */
+  MDK_WALK_OUTSIDE,   /* the element does not admit the path, by its text or by what lies in it */
+  MDK_WALK_STRAYED,   /* nor by where the element's own links led when it was fixed or lead now */
   MDK_WALK_DANGLING,  /* the path ends at a link, inside, whose target is absent */
-  MDK_WALK_UNRESOLVED, /* the element led to nothing when it was fixed, so it names no place */
   MDK_WALK_CANONICAL, /* the element is one mdk_text_special names: the canonical form judges */
   MDK_WALK_FAILED     /* the system's reason is in errno */
 };
@@ -7835,10 +8297,10 @@ int mdk_open_plain_dir(const char *canon) {
 
 /* Walks `rest`, a relative path, beneath the directory `root`, which the
  * caller keeps.  The descriptors of the directories entered are kept on a
- * stack: a `..` pops it, and at the bottom is MDK_WALK_OUTSIDE with nothing
+ * stack: a `..` pops it, and at the bottom is MDK_WALK_STRAYED with nothing
  * looked up.  A link is read and its target walked in its place, from the
  * directory the link is in; a target that is an absolute path is
- * MDK_WALK_OUTSIDE.  With `entry` the last name is not looked up.  Otherwise
+ * MDK_WALK_STRAYED.  With `entry` the last name is not looked up.  Otherwise
  * a link at the last name is followed too, and one whose target is absent is
  * MDK_WALK_DANGLING.  On MDK_WALK_OK `*place` holds a descriptor the caller
  * closes. */
@@ -7874,7 +8336,7 @@ static enum mdk_walk mdk_walk_beneath(int root, const char *rest, int entry,
     at = *end ? end + 1 : end;
     if (strcmp(name, ".") == 0) continue;
     if (strcmp(name, "..") == 0) {
-      if (depth == 0) { result = MDK_WALK_OUTSIDE; goto done; }
+      if (depth == 0) { result = MDK_WALK_STRAYED; goto done; }
       close(stack[depth--]);
       continue;
     }
@@ -7896,7 +8358,7 @@ static enum mdk_walk mdk_walk_beneath(int root, const char *rest, int entry,
       if (tl < 0) { error = errno == EINVAL ? EAGAIN : errno; goto done; }
       if (tl == 0) { error = ENOENT; goto done; }
       target[tl] = '\0';
-      if (target[0] == '/') { result = MDK_WALK_OUTSIDE; goto done; }
+      if (target[0] == '/') { result = MDK_WALK_STRAYED; goto done; }
       /* A target that ends in `/` or `.` names a directory, as a path does.
        * The first such spelling the system comes to is the one it answers
        * for, so a later link's does not replace it. */
@@ -7953,7 +8415,7 @@ static enum mdk_walk mdk_place_named(const char *canon, struct mdk_place *place)
   memcpy(dir, canon, dl);
   dir[dl] = '\0';
   int at = mdk_open_plain_dir(dir);
-  if (at < 0) return errno == ELOOP ? MDK_WALK_OUTSIDE : MDK_WALK_FAILED;
+  if (at < 0) return errno == ELOOP ? MDK_WALK_STRAYED : MDK_WALK_FAILED;
   place->dir = at;
   strcpy(place->name, slash + 1);
   return MDK_WALK_OK;
@@ -7966,34 +8428,56 @@ static void mdk_place_drop(struct mdk_place *place) {
   errno = kept;
 }
 
-/* Where a path whose last name is a link with no target points: the
- * canonical form of the place the link names, into `out` (PATH_MAX bytes).
- * The links at the last name are read one at a time, each target taken from
- * its link's directory as the system takes it.  A path, or a target, that
+/* Where a path that goes through a link with no target points: the canonical
+ * form of the place it names once each such link's target stands in the
+ * link's place, into `out` (PATH_MAX bytes).  The links are read one at a
+ * time, each target taken from its link's directory as the system takes it,
+ * and the names after the link follow the target.  A path, or a target, that
  * names a directory by its spelling (`link/`, `link/.`) asks of the name
- * before.  0 when the path leads to a file or when its last name is no
- * link. */
-static int mdk_pointed_place(const char *p, char *out) {
-  char at[PATH_MAX], target[PATH_MAX];
+ * before.  With `entry` the last name is not followed: the place is that name
+ * in the directory the rest points at.  0 when the path leads to a file, when
+ * no link is on its way to nothing, and when it leads to nothing for another
+ * reason than an absent name. */
+static int mdk_pointed_place(const char *p, int entry, char *out) {
+  char at[PATH_MAX], names[PATH_MAX], probe[PATH_MAX], target[PATH_MAX];
+  char *comps[PATH_MAX / 2 + 1];
   size_t n = strlen(p);
   if (n == 0 || n >= PATH_MAX) return 0;
   memcpy(at, p, n + 1);
+  if (entry) {
+    char *slash = strrchr(at, '/');
+    const char *last = slash ? slash + 1 : at;
+    if (!*last || !strcmp(last, ".") || !strcmp(last, "..")) return 0;
+    strcpy(target, last);
+    if (!slash) strcpy(at, ".");
+    else slash[slash == at] = '\0';
+    return mdk_pointed_place(at, 0, out) && mdk_path_append(out, target);
+  }
   for (int links = 0; links <= MDK_WALK_LINKS; links++) {
     struct stat st;
-    for (n = strlen(at);;) {
-      if (n > 1 && at[n - 1] == '/') at[--n] = '\0';
-      else if (n > 1 && at[n - 1] == '.' && at[n - 2] == '/') at[--n] = '\0';
-      else break;
-    }
-    if (lstat(at, &st) != 0) return links > 0 && errno == ENOENT && mdk_canon_path(at, 0, out);
+    int absolute = at[0] == '/', count = mdk_path_components(at, names, comps), k = 0;
+    /* The first name that leads to nothing. */
+    do {
+      if (++k > count || !mdk_path_join(absolute, comps, k, probe)) return 0;
+    } while (stat(probe, &st) == 0);
+    if (lstat(probe, &st) != 0) return links > 0 && errno == ENOENT && mdk_canon_path(at, 0, out);
     if (!S_ISLNK(st.st_mode)) return 0;
-    ssize_t tl = readlink(at, target, sizeof target - 1);
+    ssize_t tl = readlink(probe, target, sizeof target - 1);
     if (tl <= 0) return 0;
     target[tl] = '\0';
-    char *slash = strrchr(at, '/');
-    size_t dl = target[0] == '/' || !slash ? 0 : (size_t)(slash - at) + 1;
-    if (dl + (size_t)tl >= PATH_MAX) return 0;
-    memcpy(at + dl, target, (size_t)tl + 1);
+    /* The path from here on: the link's directory unless the target is
+     * absolute, the target, and the names after the link. */
+    if (target[0] == '/') at[0] = '\0';
+    else if (!mdk_path_join(absolute, comps, k - 1, at)) return 0;
+    size_t len = strlen(at);
+    for (int i = k - 1; i < count; i++) {
+      const char *name = i == k - 1 ? target : comps[i];
+      size_t nl = strlen(name);
+      if (len + 1 + nl >= PATH_MAX) return 0;
+      if (len > 0) at[len++] = '/';
+      memcpy(at + len, name, nl + 1);
+      len += nl;
+    }
   }
   return 0;
 }
@@ -8002,10 +8486,15 @@ static int mdk_pointed_place(const char *p, char *out) {
  * own directory, neither looked up through a link, since what the element
  * led to was read when it was fixed.  A call on an entry is at the element's
  * name as an entry; any other at what the element led to.  An element that
- * was a link with no target led to nothing: a read is at the place the link
- * pointed at, and a write has no place.  So has no call under an element
- * that led to nothing for another reason (a link to itself, a link through a
- * file): MDK_WALK_UNRESOLVED, a refusal to a read too. */
+ * led to nothing through a link with no target is for a read at the place it
+ * pointed at, and has no place for a write.  One that led to nothing for
+ * another reason (a link to itself, a link through a file) has none for any
+ * call.
+ *
+ * The element was fixed by what stood then on the way its links led, which
+ * can be outside every bound around it.  So its refusals are one answer,
+ * MDK_WALK_STRAYED, whatever it led to, which gives way to a refusal by an
+ * authority around it (mdk_judge_text). */
 static int mdk_names_now(const char *text, const char *canon, int entry);
 static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const char *text,
                                      int entry, int writing, struct mdk_place *place) {
@@ -8014,9 +8503,14 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
   int by_followed = e->followed && strcmp(text, e->followed) == 0;
   if (!by_written && !by_named && !by_followed) return MDK_WALK_OUTSIDE;
   const char *canon = entry && (by_written || by_named) ? e->named : e->followed;
-  if (!canon && !entry && !writing) canon = e->pointed;
-  if (!canon) return MDK_WALK_UNRESOLVED;
-  if (mdk_text_special(canon)) return MDK_WALK_CANONICAL;
+  if (!mdk_way_kept(e, canon ? canon : e->pointed, text, entry)) return MDK_WALK_STRAYED;
+  if (!canon) {
+    canon = e->pointed;
+    if (!canon) return MDK_WALK_STRAYED;
+    if (writing) return mdk_names_now(text, canon, entry) ? MDK_WALK_DANGLING : MDK_WALK_STRAYED;
+  }
+  if (mdk_text_special(canon))
+    return mdk_names_now(text, canon, entry) ? MDK_WALK_CANONICAL : MDK_WALK_STRAYED;
   int by_own_text = strcmp(text, canon) == 0;
   enum mdk_walk placed = mdk_place_named(canon, place);
   if (placed != MDK_WALK_OK) {
@@ -8025,7 +8519,7 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
      * another place, or a file, is not this element's to answer for. */
     if (placed == MDK_WALK_FAILED && !by_own_text) {
       int error = errno;
-      if (!mdk_names_now(text, canon, entry)) return MDK_WALK_OUTSIDE;
+      if (!mdk_names_now(text, canon, entry)) return MDK_WALK_STRAYED;
       errno = error;
     }
     return placed;
@@ -8035,12 +8529,12 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
   int present = place->name[0] == '\0'
                     ? fstat(place->dir, &there) == 0
                     : fstatat(place->dir, place->name, &there, AT_SYMLINK_NOFOLLOW) == 0;
-  int absent = !present && errno == ENOENT;
+  int unseen = present ? 0 : errno;
   /* What the element led to is no link, so a link at its place was put there
    * since the element was fixed. */
   if (!entry && present && S_ISLNK(there.st_mode)) {
     mdk_place_drop(place);
-    return MDK_WALK_OUTSIDE;
+    return MDK_WALK_STRAYED;
   }
   if (by_own_text) return MDK_WALK_OK;
   /* The path is the element by another text than the place's own.  That text
@@ -8051,7 +8545,14 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
     if (same_entry) return MDK_WALK_OK;
   } else if (present) {
     if (mdk_leads_to(text, &there)) return MDK_WALK_OK;
-  } else if (absent) {
+  } else if (unseen != ENOENT) {
+    /* The name cannot be looked at, in a directory that may not be searched:
+     * the system's reason, by the rule of a place that cannot be walked to. */
+    mdk_place_drop(place);
+    if (!mdk_names_now(text, canon, 0)) return MDK_WALK_STRAYED;
+    errno = unseen;
+    return MDK_WALK_FAILED;
+  } else {
     /* Nothing is at the place yet.  The text names it when it is the same
      * name in the same directory; any other text is a link with no target. */
     if (same_entry) return MDK_WALK_OK;
@@ -8059,25 +8560,28 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
     /* The text is a link.  It is one with no target only while it still
      * points at the place: a link pointed elsewhere since is not this
      * element's to answer for. */
-    return mdk_names_now(text, canon, 0) ? MDK_WALK_DANGLING : MDK_WALK_OUTSIDE;
+    return mdk_names_now(text, canon, 0) ? MDK_WALK_DANGLING : MDK_WALK_STRAYED;
   }
   mdk_place_drop(place);
-  return MDK_WALK_OUTSIDE;
+  return MDK_WALK_STRAYED;
 }
 
 /* Whether the path `text` names the place `canon` as it is read now: by its
- * canonical form, an entry's when `entry`, or, where it is a link with no
- * target, by where the link points. */
+ * canonical form, an entry's when `entry`, or, where it goes through a link
+ * with no target, by where it points. */
 static int mdk_names_now(const char *text, const char *canon, int entry) {
   char now[PATH_MAX];
-  if (!mdk_canon_path(text, entry, now) && (entry || !mdk_pointed_place(text, now))) return 0;
+  if (!mdk_canon_path(text, entry, now) && !mdk_pointed_place(text, entry, now)) return 0;
   return strcmp(now, canon) == 0;
 }
 
 /* Where `text` is under the pattern `e`, whose directory is `root` in the
- * text (the element's written directory or its canonical one). */
+ * text (the element's written directory or its canonical one).  A directory
+ * that was not there through a link with no target is for a read the place it
+ * pointed at, and a write has none, as under an exact element; so are the
+ * refusals that are not by text alone. */
 static enum mdk_walk mdk_pattern_place_from(const struct mdk_fixed_element *e, const char *root,
-                                            const char *text, int entry,
+                                            const char *text, int entry, int writing,
                                             struct mdk_place *place) {
   const char *rest = mdk_text_beneath(text, root);
   if (!rest) return MDK_WALK_OUTSIDE;
@@ -8095,35 +8599,46 @@ static enum mdk_walk mdk_pattern_place_from(const struct mdk_fixed_element *e, c
     at += n;
     while (*at == '/') at++;
   }
-  if (mdk_text_special(e->dir)) return MDK_WALK_CANONICAL;
-  int by_other_text = strcmp(root, e->dir) != 0;
-  int held = rest[0] == '\0' && entry ? -1 : mdk_open_plain_dir(e->dir);
+  const char *dir = e->dir ? e->dir : writing ? 0 : e->pointed;
+  if (!dir) return MDK_WALK_STRAYED;
+  if (mdk_text_special(dir))
+    return mdk_names_now(root, dir, 0) ? MDK_WALK_CANONICAL : MDK_WALK_STRAYED;
+  int by_other_text = strcmp(root, dir) != 0;
+  if (by_other_text && !mdk_way_kept(e, dir, root, rest[0] == '\0' && entry))
+    return MDK_WALK_STRAYED;
+  int held = rest[0] == '\0' && entry ? -1 : mdk_open_plain_dir(dir);
   if (rest[0] == '\0' && (entry || (held < 0 && (errno == ENOENT || errno == ENOTDIR)))) {
     /* The pattern's own directory as an entry, or where no directory is, is
      * its name in the directory that holds it.  The written text names that
      * entry when a link led to the directory above it, and not when its own
-     * last name is the link. */
-    enum mdk_walk placed = mdk_place_named(e->dir, place);
+     * last name is the link: then it is a link with no target to a read, as
+     * long as it points at the directory's place and nothing is there. */
+    enum mdk_walk placed = mdk_place_named(dir, place);
     /* The directory that holds the entry cannot be walked to.  That is the
      * element's answer only while the written text still names the entry. */
     if (placed == MDK_WALK_FAILED && by_other_text) {
       int error = errno;
-      if (!mdk_names_now(root, e->dir, 1)) return MDK_WALK_OUTSIDE;
+      if (!mdk_names_now(root, dir, entry || writing)) return MDK_WALK_STRAYED;
       errno = error;
     }
     if (placed != MDK_WALK_OK || !by_other_text || mdk_same_entry(root, place)) return placed;
+    struct stat there;
+    int absent = place->name[0] != '\0'
+                 && fstatat(place->dir, place->name, &there, AT_SYMLINK_NOFOLLOW) != 0
+                 && errno == ENOENT;
     mdk_place_drop(place);
-    return MDK_WALK_OUTSIDE;
+    return !entry && !writing && absent && mdk_names_now(root, dir, 0) ? MDK_WALK_DANGLING
+                                                                       : MDK_WALK_STRAYED;
   }
   if (held < 0) {
-    if (errno == ELOOP) return MDK_WALK_OUTSIDE;
+    if (errno == ELOOP) return MDK_WALK_STRAYED;
     /* The directory cannot be opened.  That is the element's answer only
      * while the written text still names it: a link pointed at another
      * directory since, or replaced by one, is not this element's to answer
      * for. */
     if (by_other_text) {
       int error = errno;
-      if (!mdk_names_now(root, e->dir, 0)) return MDK_WALK_OUTSIDE;
+      if (!mdk_names_now(root, dir, 0)) return MDK_WALK_STRAYED;
       errno = error;
     }
     return MDK_WALK_FAILED;
@@ -8134,7 +8649,7 @@ static enum mdk_walk mdk_pattern_place_from(const struct mdk_fixed_element *e, c
   struct stat st;
   if (by_other_text && !(fstat(held, &st) == 0 && mdk_leads_to(root, &st))) {
     close(held);
-    return MDK_WALK_OUTSIDE;
+    return MDK_WALK_STRAYED;
   }
   enum mdk_walk result;
   const char *slash = sl != 0 ? strchr(rest, '/') : 0;
@@ -8148,7 +8663,7 @@ static enum mdk_walk mdk_pattern_place_from(const struct mdk_fixed_element *e, c
         && fstatat(place->dir, place->name, &st, AT_SYMLINK_NOFOLLOW) == 0
         && S_ISLNK(st.st_mode)) {
       mdk_place_drop(place);
-      result = MDK_WALK_OUTSIDE;
+      result = MDK_WALK_STRAYED;
     }
   } else {
     /* Under a stem the first name is entered with no link followed, and the
@@ -8168,7 +8683,7 @@ static enum mdk_walk mdk_pattern_place_from(const struct mdk_fixed_element *e, c
     if (inner < 0) {
       close(held);
       errno = error;
-      return error == ELOOP ? MDK_WALK_OUTSIDE : MDK_WALK_FAILED;
+      return error == ELOOP ? MDK_WALK_STRAYED : MDK_WALK_FAILED;
     }
     result = mdk_walk_beneath(inner, slash + 1, entry, place);
     int kept = errno;
@@ -8193,11 +8708,20 @@ static enum mdk_walk mdk_element_place(const struct mdk_fixed_element *e, const 
   if (as_dir) entry = 0;
   enum mdk_walk result = MDK_WALK_OUTSIDE;
   if (e->kind == 2) result = mdk_exact_place(e, text, entry, writing, place);
-  else if (e->dir && e->stem) {
-    if (e->written) result = mdk_pattern_place_from(e, e->written, text, entry, place);
-    if (result == MDK_WALK_OUTSIDE && !(e->written && strcmp(e->written, e->dir) == 0))
-      result = mdk_pattern_place_from(e, e->dir, text, entry, place);
+  else if (e->stem) {
+    if (e->written) result = mdk_pattern_place_from(e, e->written, text, entry, writing, place);
+    if ((result == MDK_WALK_OUTSIDE || result == MDK_WALK_STRAYED) && e->dir
+        && !(e->written && strcmp(e->written, e->dir) == 0)) {
+      struct mdk_place by_dir = {-1, 0, {0}};
+      enum mdk_walk walked = mdk_pattern_place_from(e, e->dir, text, entry, writing, &by_dir);
+      if (walked != MDK_WALK_OUTSIDE) { result = walked; *place = by_dir; }
+    }
   }
+  /* An element with no link of its own lies where its text says, so what it
+   * refuses rests on nothing outside an authority that admits that text. */
+  const char *led = e->kind == 2 ? e->followed : e->dir;
+  if (result == MDK_WALK_STRAYED && e->written && led && strcmp(e->written, led) == 0)
+    result = MDK_WALK_OUTSIDE;
   if (result == MDK_WALK_OK && as_dir) place->as_dir = as_dir;
   return result;
 }
@@ -8216,7 +8740,7 @@ static int mdk_same_place(const struct mdk_place *a, const struct mdk_place *b) 
 
 /* What one authority says of a path: the best its elements say, a place
  * before a failure of the system, that before a link with no target, that
- * before an element that names no place, and that before a refusal.  `any`
+ * before MDK_WALK_STRAYED, and that before MDK_WALK_OUTSIDE.  `any`
  * says an element admits every path, or is the path's own text, and so
  * names no place. */
 struct mdk_authority_said {
@@ -8235,9 +8759,9 @@ static int mdk_said_take(struct mdk_authority_said *said, enum mdk_walk walked,
     said->error = errno ? errno : EIO;
   }
   if (walked == MDK_WALK_DANGLING
-      && (said->best == MDK_WALK_OUTSIDE || said->best == MDK_WALK_UNRESOLVED))
+      && (said->best == MDK_WALK_OUTSIDE || said->best == MDK_WALK_STRAYED))
     said->best = walked;
-  if (walked == MDK_WALK_UNRESOLVED && said->best == MDK_WALK_OUTSIDE) said->best = walked;
+  if (walked == MDK_WALK_STRAYED && said->best == MDK_WALK_OUTSIDE) said->best = walked;
   return 0;
 }
 
@@ -8251,6 +8775,66 @@ static void mdk_bound_said(const struct mdk_file_bound *b, const char *text, int
     struct mdk_place place;
     if (mdk_said_take(said, mdk_element_place(f, text, entry, as_dir, writing, &place), &place))
       return;
+  }
+}
+
+/* Whether a walk that failed for the reason `error` stopped at a name the
+ * system stops at too, so that the path, resolved by the system, goes no
+ * further than the walk did.  Any other reason is the walk's own (the
+ * directories or the descriptors it may hold), and the system could go on
+ * from there, out of the bound. */
+static int mdk_walk_stopped(int error) {
+  return error == ENOENT || error == ENOTDIR || error == ELOOP || error == EACCES;
+}
+
+/* Whether a bound of `kind` in force refuses the path `text`, or cannot tell. */
+static int mdk_bounds_refuse(int kind, const char *text, int entry) {
+  struct mdk_authority_said said;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent) {
+    if (b->kind != kind) continue;
+    mdk_bound_said(b, text, entry, 0, kind, &said);
+    if (said.any) continue;
+    if (said.best == MDK_WALK_OK) mdk_place_drop(&said.place);
+    if (said.best == MDK_WALK_OUTSIDE || said.best == MDK_WALK_STRAYED
+        || (said.best == MDK_WALK_FAILED && !mdk_walk_stopped(said.error)))
+      return 1;
+  }
+  return 0;
+}
+
+/* Takes from the elements of a bound being entered the forms read on a way the
+ * bounds around it refuse.  The canonical form passes over that way: a link
+ * that leaves the bound around it and comes back has one or none by what
+ * stands outside.  An element with no such form names no place.  The bounds
+ * judge the element's text by their own walk, as they judge a call's path, so
+ * a link on their own spelling leads where they were fixed.  An element that
+ * is its own canonical form has no link on its way, and is not walked. */
+static void mdk_fixed_leave(struct mdk_fixed_element *fixed, int kind) {
+  int within = 0;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b && !within; b = b->parent)
+    within = b->kind == kind;
+  if (!within) return;
+  for (struct mdk_fixed_element *f = fixed; f->kind >= 0; f++) {
+    if (f->kind == 0 || (f->written && mdk_text_special(f->written))) continue;
+    const char *led = f->kind == 2 ? f->followed : f->dir;
+    if (f->written && led && strcmp(f->written, led) == 0) continue;
+    char text[PATH_MAX + NAME_MAX + 3];
+    int stemmed = f->kind == 1 && f->stem[0] != '\0';
+    /* A stem is judged as a name it begins: `.` and `..` are none. */
+    if (f->written)
+      snprintf(text, sizeof text, stemmed ? "%s/%s%s" : "%s", f->written, stemmed ? f->stem : "",
+               stemmed && f->stem[strspn(f->stem, ".")] == '\0' ? "x" : "");
+    int leaves = !f->written || mdk_bounds_refuse(kind, text, stemmed);
+    if (f->kind == 1 && leaves) f->named = f->dir = 0;
+    /* An exact element taken as an entry has a way of its own, its last name
+     * not followed. */
+    if (f->kind == 2 && f->named
+        && (f->followed && strcmp(f->named, f->followed) == 0
+                ? leaves
+                : !f->written || (strcmp(f->named, f->written) != 0
+                                  && mdk_bounds_refuse(kind, text, 1))))
+      f->named = 0;
+    if (leaves) f->followed = f->pointed = 0;
   }
 }
 
@@ -8294,13 +8878,18 @@ enum mdk_judged {
   MDK_JUDGED_PLAIN,    /* nothing holds the call to a place: it is made by its name */
   MDK_JUDGED_PLACED,   /* every authority admits the call, at the place given */
   MDK_JUDGED_REFUSED,
-  MDK_JUDGED_FAILED,   /* the system's reason is in errno */
+  MDK_JUDGED_FAILED,   /* the system's reason is in errno, and no line is in the log */
   MDK_JUDGED_CANONICAL /* a path mdk_text_special names: mdk_confine_canonical judges it */
 };
 
 /* Judges a file call: the grant made at the call first, then the bounds of
- * the kind from the innermost out, and the first to refuse is the one the
- * refusal names.  Each authority that names a place must name the same one.
+ * the kind from the innermost out.  Each authority that names a place must
+ * name the same one.
+ *
+ * The first authority that says MDK_WALK_OUTSIDE is the one the refusal
+ * names.  Where none does, it is the outermost of those that refuse.  An
+ * inner authority's answer otherwise can rest on what stands at a place an
+ * outer one does not admit, so it is not given when an outer one refuses.
  * `p` is the path judged, and `path` the one a refusal names: the call's
  * own, of which `p` can be a part. */
 static enum mdk_judged mdk_judge_text(long long path, const char *p, long long grant, int entry,
@@ -8310,7 +8899,8 @@ static enum mdk_judged mdk_judge_text(long long path, const char *p, long long g
   char cwd_text[PATH_MAX], text[PATH_MAX];
   const char *cwd = getcwd(cwd_text, sizeof cwd_text) ? cwd_text : 0;
   long long refusing = grant;
-  int resolved = 0, have = 0, failed = 0, as_dir = mdk_text_names_directory(p);
+  int resolved = 0, have = 0, failed = 0, canonical = 0, strayed = 0;
+  int as_dir = mdk_text_names_directory(p);
   struct mdk_place held = {-1, 0, {0}};
   struct mdk_authority_said said;
   struct mdk_file_bound *b = mdk_file_bounds;
@@ -8334,8 +8924,8 @@ static enum mdk_judged mdk_judge_text(long long path, const char *p, long long g
     }
     if (said.any) continue;
     if (said.best == MDK_WALK_CANONICAL) {
-      mdk_place_drop(&held);
-      return MDK_JUDGED_CANONICAL;
+      canonical = 1;
+      continue;
     }
     if (said.best == MDK_WALK_FAILED) {
       if (!failed) failed = said.error;
@@ -8353,19 +8943,23 @@ static enum mdk_judged mdk_judge_text(long long path, const char *p, long long g
       have = 1;
       continue;
     }
-    refusing = authority;
-    resolved = said.best != MDK_WALK_DANGLING && said.best != MDK_WALK_UNRESOLVED;
     if (said.best == MDK_WALK_OK) {
       int same = mdk_same_place(&held, &said.place);
       mdk_place_drop(&said.place);
       if (same) continue;
     }
-    goto refuse;
+    refusing = authority;
+    resolved = said.best != MDK_WALK_DANGLING;
+    if (said.best == MDK_WALK_OUTSIDE) goto refuse;
+    strayed = 1;
+  }
+  if (strayed) goto refuse;
+  if (canonical) {
+    mdk_place_drop(&held);
+    return MDK_JUDGED_CANONICAL;
   }
   if (failed) {
     mdk_place_drop(&held);
-    /* The call is not made, which is what the log's line says. */
-    mdk_performed_line("refused\n", 8);
     errno = failed;
     return MDK_JUDGED_FAILED;
   }
@@ -8489,15 +9083,23 @@ static int mdk_program_text_own(long long grant, const char *cwd, const char *na
  *
  * A path that climbs is refused before its canonical form is asked for, by
  * the first authority that does not leave it to that form, so the answer is
- * one whatever lies at the names the `..` passes. */
+ * one whatever lies at the names the `..` passes.
+ *
+ * Any other refusal names the outermost authority that refuses, and says the
+ * path cannot be resolved only where that authority admits the place the path
+ * stops at, or is fixed to that very path: an inner authority's answer, or a
+ * second wording, would tell whether a place outside it is there.  For the
+ * same reason a link that leaves the authority and comes back is spoken of only
+ * where its text alone says that it does. */
 enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
                                            int *error, long long *refusal) {
   if (!mdk_file_bounded(grant, MDK_BOUND_EXEC)) return MDK_PROGRAM_OPEN;
   const char *name = (const char *)program + 24;
-  char found[PATH_MAX];
+  char found[PATH_MAX], text[PATH_MAX];
   int resolved = 1, missing = 0;
+  text[0] = '\0';
   if (strchr(name, '/')) {
-    char cwd_text[PATH_MAX], text[PATH_MAX];
+    char cwd_text[PATH_MAX];
     const char *cwd = getcwd(cwd_text, sizeof cwd_text) ? cwd_text : 0;
     if (mdk_program_climbs(name, cwd, text)) {
       long long climbed = 0;
@@ -8513,22 +9115,53 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
     }
   }
   if (strchr(name, '/')) resolved = mdk_canon_path(name, 0, file);
-  else if (mdk_find_program(name, found)) resolved = mdk_canon_path(found, 0, file);
-  else { missing = 1; *error = errno; }
+  else if (mdk_find_program(name, found)) {
+    resolved = mdk_canon_path(found, 0, file);
+    mdk_program_placed(found);
+    if (found[0] == '/') strcpy(text, found);
+  } else { missing = 1; *error = errno; }
   /* A program is a file that has a name.  One held on a descriptor with no
    * name any more, or made in memory, is started under no bound. */
-  if (!missing && resolved && mdk_own_fd_link(file)) resolved = 0;
+  int unnamed = !missing && resolved && mdk_own_fd_link(file);
+  if (unnamed) resolved = 0;
   const char *canon = missing ? 0 : file;
+  struct mdk_way way = {0};
+  if (!missing && text[0] && !(resolved && strcmp(text, file) == 0))
+    mdk_program_way(text, 0, 0, 0, &way);
   long long refused = 0;
-  if (grant != mdk_nil()
-      && !(resolved && mdk_program_admits(mdk_fix_programs(grant), canon, name)))
-    refused = grant;
-  for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent)
-    if (b->kind == MDK_BOUND_EXEC
-        && !(resolved && mdk_program_admits(b->fixed, canon, name))) refused = b->grant;
+  int unresolved = 0, left = 0;
+  struct mdk_file_bound *b = mdk_file_bounds;
+  for (int asked_grant = 0;; asked_grant = 1) {
+    const struct mdk_fixed_element *forms;
+    long long authority = grant;
+    if (!asked_grant) {
+      if (grant == mdk_nil()) continue;
+      forms = mdk_fix_programs(grant, 0);
+    } else {
+      while (b && b->kind != MDK_BOUND_EXEC) b = b->parent;
+      if (!b) break;
+      forms = b->fixed;
+      authority = b->grant;
+      b = b->parent;
+    }
+    int leaves = 0, strays = way.returns && mdk_program_strays(forms, text, &leaves);
+    if (resolved && !strays && mdk_program_admits(forms, canon, name)) continue;
+    refused = authority;
+    left = leaves;
+    unresolved = !resolved && !strays && !leaves;
+    if (unresolved && !unnamed && way.at[0] && !mdk_program_admits(forms, way.at, name)) {
+      const struct mdk_fixed_element *own = forms;
+      while (own->kind >= 0 && !(own->kind == 2 && !own->followed && own->written
+                                 && strcmp(own->written, text) == 0)) own++;
+      unresolved = own->kind >= 0;
+    }
+  }
   if (refused) {
     mdk_performed_line("refused\n", 8);
-    *refusal = mdk_refusal(program, refused, resolved);
+    *refusal = mdk_refusal(program, refused, !unresolved);
+    if (left)
+      *refusal = mdk_string_append(*refusal, mdk_str_cstr(
+          ": a link on its way enters a directory that authority does not name and leaves it by `..`"));
     return MDK_PROGRAM_REFUSED;
   }
   if (!missing && mdk_spelled_as_directory(name)) {
@@ -8877,8 +9510,6 @@ static int mdk_name_has_nul(long long name) {
   return 1;
 }
 
-static int mdk_stream_grant_admits(const char *canonical, long long grant);
-
 /* What judging an open file by its own path found. */
 enum mdk_held_verdict {
   MDK_HELD_ADMITTED,
@@ -8935,20 +9566,14 @@ static int mdk_descriptor_path(int fd, const struct stat *held, char *out) {
 #endif
 }
 
-/* The authority that does not admit the canonical path, or 0 when the call's
- * grant and every bound in force of the kind do. */
+/* The outermost authority that does not admit the canonical path, or 0 when
+ * the call's grant and every bound in force of the kind do. */
 static long long mdk_held_refusing(const char *canonical, long long grant, int writing,
                                    int entry) {
-  int admitted = grant == mdk_nil();
-  for (long long g = grant; !admitted && g != mdk_nil(); g = ((const long long *)g)[2]) {
-    long long element = ((const long long *)g)[1];
-    admitted = mdk_element_admits((const char *)element + 24, ((const long long *)element)[1],
-                                  canonical, entry);
-  }
-  if (!admitted) return grant;
+  long long refusing = mdk_grant_admits(grant, canonical, entry) ? 0 : grant;
   for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->kind == writing && !mdk_file_bound_admits(b, canonical, entry)) return b->grant;
-  return 0;
+    if (b->kind == writing && !mdk_file_bound_admits(b, canonical, entry)) refusing = b->grant;
+  return refusing;
 }
 
 /* Judges the file `fd` holds, which the name `name` opened, by the authority
@@ -9043,6 +9668,14 @@ struct mdk_taken_place {
   struct mdk_place place;
 };
 
+/* The log's line for a call that is not made because its walk failed; errno is
+ * kept. */
+static void mdk_walk_unmade(void) {
+  int kept = errno;
+  mdk_performed_line("refused\n", 8);
+  errno = kept;
+}
+
 /* Judges the call, as one on an entry when `entry`, and keeps its place.  0,
  * or -1 with `*refused` the refusal when an authority does not admit the
  * path, and errno the reason otherwise.  The path's length is not asked
@@ -9054,6 +9687,7 @@ static int mdk_place_take_unmeasured(long long path, long long grant, int entry,
     *refused = mdk_confine_canonical(path, grant, entry, writing);
     if (*refused) taken->how = MDK_JUDGED_REFUSED;
   }
+  if (taken->how == MDK_JUDGED_FAILED) mdk_walk_unmade();
   return taken->how == MDK_JUDGED_REFUSED || taken->how == MDK_JUDGED_FAILED ? -1 : 0;
 }
 
@@ -9363,7 +9997,8 @@ static int mdk_entry_take(long long path, long long grant, int writing,
   case MDK_JUDGED_CANONICAL:
     *refused = mdk_confine_canonical(path, grant, 1, writing);
     return *refused ? -1 : mdk_entry_hold(path, grant, writing, at, refused);
-  default: return -1;
+  case MDK_JUDGED_FAILED: mdk_walk_unmade(); return -1;
+  case MDK_JUDGED_REFUSED: return -1;
   }
   at->placed = 1;
   if (mdk_place_unread(path, &place)) return -1;
@@ -11036,8 +11671,15 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     signal(SIGPIPE, SIG_DFL);
     if (run) execv(run, argv);
     else errno = unfound;
-    const char *msg = strerror(errno);
+    int failure = errno;
+    char why[2 * PATH_MAX + 512];
+    const char *msg = strerror(failure);
     write(STDERR_FILENO, msg, strlen(msg));
+    if (run && failure == EACCES
+        && mdk_start_refused(run, (const char *)prog_w + 24, why, sizeof why)) {
+      write(STDERR_FILENO, ": ", 2);
+      write(STDERR_FILENO, why, strlen(why));
+    }
     _exit(127);
   }
   if (c->out_path[0]) close(out_fd); else c->out_fd = out_fd;
@@ -12184,7 +12826,7 @@ __attribute__((constructor)) static void mdk_net_sigpipe_init(void) {
    earlier write (mdk_stdout_note_error).  The report is written without the
    recover path: nothing is left to resume. */
 static void mdk_stdout_report_at_exit(void) {
-  if (fflush(stdout) != 0) mdk_stdout_note_error();
+  mdk_stdout_sync();
   if (!mdk_stdout_errno && !ferror(stdout)) return;
   int failure = mdk_stdout_errno ? mdk_stdout_errno : EIO;
   const char *why = strerror(failure);
@@ -12229,6 +12871,7 @@ static void mdk_run_end_at_exit(void) {
  * process, after a total row counted from [since], or none when that is negative. */
 void medakaRunStarts(const char *lines, double since) {
   static int registered;
+  mdk_signal_end_interpreted();
   if (!registered) registered = !atexit(mdk_run_end_at_exit);
   free(mdk_run_end_lines);
   mdk_run_end_lines = strdup(lines);
@@ -12661,6 +13304,12 @@ long long mdk_net_set_timeout(long long fd_tagged, long long ms_tagged) {
  * When a signal arrives, every open watch that asked for it gets it; else an
  * open channel that holds it does; else it has its default effect.
  *
+ * The default effect of a SIGINT or SIGTERM here is that the process writes
+ * what it has printed and then dies of the signal (mdk_signal_end, below), so
+ * those two have this handler from the program's first step on, asked for or
+ * not.  A program with foreign code, and a process the runtime forks without an
+ * exec, have the system's own default.
+ *
  * Only a signal with its default effect is taken. One that is ignored stays
  * ignored, so `nohup` works, and is never reported. One that has another
  * handler in the process keeps that handler.
@@ -12742,7 +13391,7 @@ static long long mdk_signal_now_ms(void) {
   return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000 + 1;
 }
 
-static void mdk_signal_note(int sig);
+static void mdk_signal_note(int sig, siginfo_t *info, void *back);
 static void mdk_signal_set_default(int sig) {
   struct sigaction dfl;
   memset(&dfl, 0, sizeof dfl);
@@ -12750,15 +13399,143 @@ static void mdk_signal_set_default(int sig) {
   sigemptyset(&dfl.sa_mask);
   sigaction(sig, &dfl, NULL);
 }
+
+/* ── An end by SIGINT or SIGTERM ──
+ *
+ * One thread writes standard output: the program's, and before it starts and
+ * after it has returned the process's first (mdk_stdout_thread).  Only that
+ * thread ends the process, so that nothing is printed while the last of the
+ * output is written.  A handler on another thread passes the signal on.
+ *
+ * On that thread the handler has interrupted either the program, and then
+ * libc's record of the unwritten output can be read and is written here, or
+ * one of the runtime's libc calls on stdout, or the report of a fault.  Then the
+ * handler returns, and mdk_stdout_leave ends the process once the call is done,
+ * or the fault's report does.
+ *
+ * Each can wait on a full pipe for as long as its reader likes, so an alarm
+ * goes off a second after the signal and the process dies of the signal
+ * there, whatever it is doing: every byte has been given to write(2) once, in
+ * order, so a write cut off leaves the start of the output.
+ *
+ * SIGALRM is taken only now, when nothing of the program is to run again.  A
+ * program can be started with it blocked, so the handler unblocks it, for
+ * itself and for the code it returns to. */
+enum { MDK_SIGNAL_END_SECONDS = 1 };
+static _Atomic(pthread_t) mdk_stdout_thread;
+static volatile pid_t mdk_signal_end_process;
+static volatile int mdk_signal_end_set;
+/* The first such signal to arrive, or 0. */
+static atomic_int mdk_signal_end_asked;
+
+static _Noreturn void mdk_signal_die(int sig) {
+  sigset_t one;
+  mdk_signal_set_default(sig);
+  sigemptyset(&one);
+  sigaddset(&one, sig);
+  pthread_sigmask(SIG_UNBLOCK, &one, NULL);
+  raise(sig);
+  /* The first process of a container does not die of a signal. */
+  _exit(128 + sig);
+}
+
+static void mdk_signal_end_late(int alarm) {
+  (void)alarm;
+  mdk_signal_die(atomic_load(&mdk_signal_end_asked));
+}
+
+static void mdk_stdout_end_now(void) {
+  mdk_stdout_raw_all(1);
+  mdk_signal_die(atomic_load(&mdk_stdout_ending));
+}
+
+/* On the thread that writes standard output, once. */
+static void mdk_signal_end_here(int in_handler) {
+  int none = 0;
+  if (!atomic_compare_exchange_strong(&mdk_stdout_ending, &none, atomic_load(&mdk_signal_end_asked)))
+    return;
+  if (in_handler && (mdk_stdout_busy || mdk_stdout_taken)) return;
+  mdk_stdout_end_now();
+}
+
+/* `back` is the context the handler returns to. */
+static void mdk_signal_end(int sig, ucontext_t *back) {
+  int none = 0;
+  sigset_t alarm;
+  if (atomic_compare_exchange_strong(&mdk_signal_end_asked, &none, sig)) {
+    struct sigaction late;
+    struct itimerval once = {{0, 0}, {MDK_SIGNAL_END_SECONDS, 0}};
+    memset(&late, 0, sizeof late);
+    sigemptyset(&late.sa_mask);
+    /* An alarm that waits since before the signal is dropped. */
+    late.sa_handler = SIG_IGN;
+    sigaction(SIGALRM, &late, NULL);
+    late.sa_handler = mdk_signal_end_late;
+    sigaction(SIGALRM, &late, NULL);
+    setitimer(ITIMER_REAL, &once, NULL);
+  }
+  sigemptyset(&alarm);
+  sigaddset(&alarm, SIGALRM);
+  sigdelset(&back->uc_sigmask, SIGALRM);
+  pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
+  pthread_t writer = atomic_load(&mdk_stdout_thread);
+  if (pthread_equal(pthread_self(), writer)) mdk_signal_end_here(1);
+  else pthread_kill(writer, sig);
+}
+
+static int mdk_signal_present(int sig);
+static void mdk_signal_take(int set);
+
+/* Whether no foreign code can be running when a signal arrives.  The runtime
+ * does not see a call into foreign code, so the answer is the whole program's:
+ * the profile of a built binary has a line for it.  A binary with no profile
+ * (`--no-confine`) tells nothing.  An interpreter runs none, and says so itself
+ * (mdk_signal_end_interpreted). */
+static int mdk_signal_end_known(void) {
+  const char *profile = &mdk_program_profile[0];
+  return profile && &mdk_program_confine_hook && mdk_program_confine_hook
+         && !mdk_profile_has(profile, 'F');
+}
+
+/* Called by the program's thread before its first step, and by an interpreter
+ * before the first step of each program it runs. */
+static void mdk_signal_end_install(void) {
+  if (mdk_signal_end_process == getpid()) return;
+  atomic_store(&mdk_stdout_thread, pthread_self());
+  mdk_signal_end_process = getpid();
+  int set = 0;
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if ((mdk_signal_numbers[i] == SIGINT || mdk_signal_numbers[i] == SIGTERM)
+        && mdk_signal_present(mdk_signal_numbers[i]) == 0) set |= 1 << i;
+  mdk_signal_end_set = set;
+  mdk_signal_take(set);
+}
+
+void mdk_signal_end_interpreted(void) { mdk_signal_end_install(); }
+
+/* The program's thread has printed its last and hands the output to `next`.
+ * A signal passed to it since and not yet delivered would be lost with it. */
+static void mdk_signal_end_hand_over(pthread_t next) {
+  atomic_store(&mdk_stdout_thread, next);
+  if (atomic_load(&mdk_signal_end_asked)) mdk_signal_end_here(0);
+}
+
 /* In a handler the signal is blocked, so it ends the process on return. The
    default effect of SIGWINCH is none. */
-static void mdk_signal_default_effect(int sig) {
+static void mdk_signal_default_effect(int sig, ucontext_t *back) {
   if (sig == SIGWINCH) return;
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if (mdk_signal_numbers[i] == sig && (mdk_signal_end_set >> i & 1)
+        && getpid() == mdk_signal_end_process) {
+      mdk_signal_end(sig, back);
+      return;
+    }
   mdk_signal_set_default(sig);
   raise(sig);
 }
 
-static void mdk_signal_note(int sig) {
+static void mdk_signal_note(int sig, siginfo_t *info, void *back) {
+  (void)info;
   int saved = errno, bit = 0, seen = 0, insisted = 0;
   long long now = mdk_signal_now_ms();
   for (int i = 0; i < MDK_SIGNALS; i++)
@@ -12787,7 +13564,7 @@ static void mdk_signal_note(int sig) {
     if (atomic_compare_exchange_strong(&mdk_signal_channel_first, &first, now << 8 | sig) ||
         now - (first >> 8) < mdk_signal_grace_ms) seen = 1;
   }
-  if (!seen) mdk_signal_default_effect(sig);
+  if (!seen) mdk_signal_default_effect(sig, back);
   errno = saved;
 }
 
@@ -12796,18 +13573,17 @@ static void mdk_signal_note(int sig) {
 static int mdk_signal_present(int sig) {
   struct sigaction now;
   if (sigaction(sig, NULL, &now)) return 3;
-  if (now.sa_flags & SA_SIGINFO) return 3;
+  if (now.sa_flags & SA_SIGINFO) return now.sa_sigaction == mdk_signal_note ? 1 : 3;
   if (now.sa_handler == SIG_DFL) return 0;
-  if (now.sa_handler == mdk_signal_note) return 1;
   return now.sa_handler == SIG_IGN ? 2 : 3;
 }
 static void mdk_signal_take(int set) {
   struct sigaction ours;
   memset(&ours, 0, sizeof ours);
-  ours.sa_handler = mdk_signal_note;
+  ours.sa_sigaction = mdk_signal_note;
   sigemptyset(&ours.sa_mask);
   /* The runtime's own reads and writes do not expect to be cut short. */
-  ours.sa_flags = SA_RESTART;
+  ours.sa_flags = SA_RESTART | SA_SIGINFO;
   for (int i = 0; i < MDK_SIGNALS; i++)
     if ((set >> i & 1) && mdk_signal_present(mdk_signal_numbers[i]) == 0)
       sigaction(mdk_signal_numbers[i], &ours, NULL);
@@ -12815,6 +13591,7 @@ static void mdk_signal_take(int set) {
 /* Called once the one who leaves no longer asks for the signals of `set`. */
 static void mdk_signal_give_back(int set) {
   set &= ~atomic_load(&mdk_signal_channel_holds);
+  if (getpid() == mdk_signal_end_process) set &= ~mdk_signal_end_set;
   for (int i = 0; i < MDK_SIGNAL_WATCHES; i++)
     set &= ~MDK_WATCH_ASKED(atomic_load(&mdk_signal_watches[i].word));
   for (int i = 0; i < MDK_SIGNALS; i++)
@@ -14575,6 +15352,7 @@ struct mdk_main_args {
   int argc;
   char **argv;
   int ret;
+  pthread_t maker;
 };
 
 /* ---------------------------------------------------------------------------
@@ -14646,14 +15424,8 @@ static void mdk_chain_previous(int sig, siginfo_t *info, void *uctx) {
     return;
   }
   /* No previous handler: no silent death — print generic and exit nonzero.
-     mdk_flush_run_stdout_on_abort is async-signal-safe (word reads + write(2)
-     only, no allocation, no stdio) — see its definition near mdk_putstr.
-     mdk_flush_build_stdout_on_fatal_signal is its build-binary counterpart
-     (same discipline; see its definition near mdk_fwrite_str) — both are
-     no-ops unless the corresponding engine actually populated their buffer, so
-     calling both here is safe regardless of which engine is running. */
-  mdk_flush_run_stdout_on_abort();
-  mdk_flush_build_stdout_on_fatal_signal();
+     mdk_stdout_raw_all is async-signal-safe: word reads and write(2) alone. */
+  mdk_stdout_raw_all(0);
   mdk_abort_coded(0, "E-FATAL-SIGNAL", "fatal memory fault (segmentation fault)", 0, 0, 0);
   _exit(139);
 }
@@ -14689,8 +15461,7 @@ void mdk_session_withheld(const char *what, const char *instead) {
 
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
   if (mdk_fault_is_stack_overflow(info ? info->si_addr : NULL, uctx)) {
-    mdk_flush_run_stdout_on_abort();
-    mdk_flush_build_stdout_on_fatal_signal();
+    mdk_stdout_raw_all(0);
     /* No frame below this handler can be resumed. */
     mdk_active_recover = NULL;
     mdk_abort_coded(0, "E-STACK-OVERFLOW", "stack overflow (recursion too deep)", 0, 0, 0);
@@ -14781,7 +15552,9 @@ static pid_t mdk_unit_maker = 0;
 
 int64_t medakaUnitFork(void) {
   pid_t self = getpid();
+  mdk_stdout_enter();
   fflush(NULL);
+  mdk_stdout_leave();
   GC_atfork_prepare();
   pid_t pid = fork();
   if (pid == 0) {
@@ -14798,7 +15571,9 @@ int64_t medakaUnitFork(void) {
 }
 
 static int64_t mdk_unit_try(const char *said) {
+  mdk_stdout_enter();
   fflush(NULL);
+  mdk_stdout_leave();
   GC_atfork_prepare();
   pid_t pid = fork();
   if (pid == 0) {
@@ -14952,7 +15727,9 @@ static void *mdk_main_thread(void *p) {
   struct mdk_main_args *a = (struct mdk_main_args *)p;
   mdk_record_stack_bounds();
   mdk_install_fault_handler();
+  if (mdk_signal_end_known()) mdk_signal_end_install();
   a->ret = mdk_program_main(a->argc, a->argv);
+  mdk_signal_end_hand_over(a->maker);
   return NULL;
 }
 
@@ -14969,6 +15746,7 @@ int main(int argc, char **argv) {
   a.argc = argc;
   a.argv = argv;
   a.ret = 0;
+  a.maker = pthread_self();
 
   pthread_attr_t attr;
   if (pthread_attr_init(&attr) != 0) {
@@ -15193,25 +15971,44 @@ long long mdk_file_open_append(long long path, long long grant) {
 
 /* Compare the captured, already-resolved name directly. Resolving that name
  * again would allow a replaced target path to relabel the open descriptor. */
-static int mdk_stream_grant_admits(const char *canonical, long long grant) {
-  if (grant == mdk_nil()) return 1;
-  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
-    long long element = ((const long long *)g)[1];
-    if (mdk_element_admits((const char *)element + 24,
-                           ((const long long *)element)[1], canonical, 0))
-      return 1;
-  }
-  return 0;
-}
-
 static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing) {
   if (!canonical) return !mdk_file_bounded(grant, writing);
-  if (!mdk_stream_grant_admits(canonical, grant)) return 0;
+  if (!mdk_grant_admits(grant, canonical, 0)) return 0;
   for (struct mdk_file_bound *bound = mdk_file_bounds; bound; bound = bound->parent)
     if (bound->kind == writing && !mdk_file_bound_admits(bound, canonical, 0))
       return 0;
   return 1;
+}
+
+/* Judges the name of an open stream: 0, or the error value.  Its file is held,
+ * so nothing is opened by the name, and a name that is not there (a log
+ * renamed while it is read) ends no stream: such a name and one
+ * mdk_text_special names are judged by the canonical form.  The walk is asked
+ * first, since that form passes over a way out of the bound and back, and where
+ * it admits the name that is the answer, as it is for an open.  A path that is
+ * its own canonical form has no link and so no such way. */
+static long long mdk_stream_name_judged(long long path, long long grant, int writing) {
+  if (!mdk_file_bounded(grant, writing)) return 0;
+  const char *p = (const char *)path + 24;
+  char canon[PATH_MAX], cwd[PATH_MAX], text[PATH_MAX];
+  long long refused = 0;
+  int formed = mdk_canon_path(p, 0, canon);
+  if (!(formed && getcwd(cwd, sizeof cwd) && mdk_path_text(cwd, p, text)
+        && strcmp(text, canon) == 0)) {
+    struct mdk_place place;
+    enum mdk_judged how = mdk_judge(path, grant, 0, writing, &place, &refused);
+    if (how == MDK_JUDGED_PLACED) {
+      mdk_place_drop(&place);
+      return 0;
+    }
+    if (how == MDK_JUDGED_FAILED && !mdk_walk_stopped(errno)) {
+      mdk_walk_unmade();
+      return mdk_file_error(errno);
+    }
+  }
+  if (!refused) refused = mdk_confine_form(path, grant, formed ? canon : 0, 0, writing);
+  return refused ? mdk_file_error_message(MDK_NOT_CAPABLE, refused) : 0;
 }
 
 /* Check the current authority on every operation. The supplied spelling must
@@ -15219,10 +16016,8 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
 static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
                                        long long grant, int writing) {
   if (mdk_name_has_nul(path)) return mdk_file_error(EINVAL);
-  /* An open stream keeps the canonical check: its file is already held, and
-   * what is judged is the path it had when it was opened. */
-  long long refused = mdk_confine_canonical(path, grant, 0, writing);
-  if (refused) return mdk_file_error_message(MDK_NOT_CAPABLE, refused);
+  long long refused = mdk_stream_name_judged(path, grant, writing);
+  if (refused) return refused;
   if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {
     /* The refusal names the path the stream was opened by: where that led
      * is outside the bound now in force, and is not told. */

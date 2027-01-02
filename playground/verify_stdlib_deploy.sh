@@ -29,13 +29,13 @@
 #   1. the bare /stdlib/ route serves a page at all (a static host serves a
 #      directory URL from index.html or not at all)
 #   2. that page is the GENERATED library index — it carries exactly as many
-#      entry links as docs/stdlib/index.md has entries, not the 28-item
+#      entry links as docs/stdlib/all-names.md has entries, not the 28-item
 #      synthetic chapter list that once silently replaced it
 #   3. every module page docs/stdlib names is live, and the hand-written design
 #      notes build_stdlib_docs.sh excludes are NOT published
 #   4. EVERY entry link resolves — target page 200 AND the #anchor is a real
 #      heading id on that page. The whole set, one fetch per distinct page.
-#   5. the stylesheet and the "<- Playground" back link resolve
+#   5. the stylesheets and the link home resolve
 #
 # Exit 0 = every check passed. Exit 1 = at least one failed, and each failure is
 # named individually above the summary. Exit 2 = the origin was unreachable, or
@@ -51,7 +51,7 @@ DOCS="$ROOT/docs/stdlib"
 MAX_REPORT="${MAX_REPORT:-25}"   # per-category cap on NAMED failures; the COUNT is always exact
 
 command -v curl >/dev/null 2>&1 || { echo "ERROR: curl not found." >&2; exit 2; }
-[ -f "$DOCS/index.md" ] || { echo "ERROR: $DOCS/index.md missing — no expectations to derive." >&2; exit 2; }
+[ -f "$DOCS/all-names.md" ] || { echo "ERROR: $DOCS/index.md missing — no expectations to derive." >&2; exit 2; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -102,47 +102,50 @@ if [ "$status" != "200" ]; then
 fi
 pass "$BASE/stdlib/ -> 200"
 
-# -- 2. it is the GENERATED index, not the synthetic chapter list -------------
+# -- 2. the generated index, and the names page with the per-name links --------
 echo
-echo "2. the served index is the generated library index"
-want_entries="$(grep -cE '^ *- \[' "$DOCS/index.md" || true)"
-# Entry links as render_docs.mjs emits them: <li><a href="mod.html#anchor">.
-grep -oE '<li><a href="[^":#]+\.html#[^"]*"' "$idx" | sed -E 's/^<li><a href="//; s/"$//' > "$WORK/links.txt" || true
+echo "2. the served index and names page are the generated ones"
+if grep -q 'chapter-index' "$idx"; then
+  fail "$BASE/stdlib/ is the SYNTHETIC chapter list, not index.md's own render"
+fi
+names="$WORK/names.html"
+st="$(fetch "$BASE/stdlib/all-names" "$names")"
+[ "$st" = "200" ] || fail "$BASE/stdlib/all-names -> HTTP $st (expected 200)"
+want_entries="$({ grep -oE '\]\([a-z0-9_.]+\.md#[^)]+\)' "$DOCS/all-names.md" || true; } | wc -l | tr -d ' ')"
+# Entry links as render_docs.mjs emits them: <a href="mod#anchor">.
+grep -oE '<a href="[a-z0-9_.]+#[^"]*"' "$names" | sed -E 's/^<a href="//; s/"$//' > "$WORK/links.txt" || true
 got_entries="$(wc -l < "$WORK/links.txt" | tr -d ' ')"
 if [ "$got_entries" = "$want_entries" ]; then
-  pass "$got_entries entry links served == $want_entries entries in docs/stdlib/index.md"
+  pass "$got_entries entry links served == $want_entries entries in docs/stdlib/all-names.md"
 else
-  fail "entry-link count MISMATCH: origin serves $got_entries, docs/stdlib/index.md has $want_entries"
-  if grep -q 'chapter-index' "$idx"; then
-    echo "        the served page is the SYNTHETIC chapter list, not index.md's own render"
-  fi
+  fail "entry-link count MISMATCH: origin serves $got_entries, docs/stdlib/all-names.md has $want_entries"
 fi
 
 # A matching COUNT is not a matching SET — a stale served page can serve the
 # right number of links while pointing at the wrong mod#anchor targets (a
 # count-preserving rename). Derive the WANT set directly from
-# docs/stdlib/index.md's own `- [`name`](mod.md#anchor)` lines and diff it
+# docs/stdlib/all-names.md's own `- [`name`](mod.md#anchor)` lines and diff it
 # against the served set as multisets (sorted comparison; duplicates in
-# index.md, e.g. two names sharing one anchor, are expected and must match
+# all-names.md, e.g. two names sharing one anchor, are expected and must match
 # on both sides, not just be deduped away).
-grep -E '^ *- \[' "$DOCS/index.md" | grep -oE '\]\([^)]+\)' \
-  | sed -E 's/^\]\(//; s/\)$//; s/\.md#/.html#/' | sort > "$WORK/want_links.txt"
+grep -oE '\]\([a-z0-9_.]+\.md#[^)]+\)' "$DOCS/all-names.md" \
+  | sed -E 's/^\]\(//; s/\)$//; s/\.md#/#/' | sort > "$WORK/want_links.txt"
 sort "$WORK/links.txt" > "$WORK/got_links.txt"
 added=0; missing_links=0
 while IFS= read -r l; do
   [ -n "$l" ] || continue
   added=$((added + 1))
-  [ "$added" -le "$MAX_REPORT" ] && fail "served link not in docs/stdlib/index.md: $l"
+  [ "$added" -le "$MAX_REPORT" ] && fail "served link not in docs/stdlib/all-names.md: $l"
 done < <(comm -13 "$WORK/want_links.txt" "$WORK/got_links.txt")
 while IFS= read -r l; do
   [ -n "$l" ] || continue
   missing_links=$((missing_links + 1))
-  [ "$missing_links" -le "$MAX_REPORT" ] && fail "docs/stdlib/index.md link not served: $l"
+  [ "$missing_links" -le "$MAX_REPORT" ] && fail "docs/stdlib/all-names.md link not served: $l"
 done < <(comm -23 "$WORK/want_links.txt" "$WORK/got_links.txt")
 [ "$added" -gt "$MAX_REPORT" ] && echo "        ... and $((added - MAX_REPORT)) more added link(s) not listed"
 [ "$missing_links" -gt "$MAX_REPORT" ] && echo "        ... and $((missing_links - MAX_REPORT)) more missing link(s) not listed"
 if [ "$added" = 0 ] && [ "$missing_links" = 0 ]; then
-  pass "served link set == docs/stdlib/index.md link set ($want_entries entries)"
+  pass "served link set == docs/stdlib/all-names.md link set ($want_entries entries)"
 else
   echo "  ----  $added added, $missing_links missing (link-set mismatch, see above)"
 fi
@@ -229,15 +232,17 @@ fi
 
 # -- 5. stylesheet + back link -----------------------------------------------
 echo
-echo "5. stylesheet and back-to-playground link"
-css="$(sed -n 's/.*<link rel="stylesheet" href="\([^"]*\)".*/\1/p' "$idx" | head -1)"
-css="${css:-guide.css}"
-st="$(fetch "$BASE/stdlib/$css" /dev/null)"
-if [ "$st" = "200" ]; then pass "stylesheet /stdlib/$css -> 200"; else fail "stylesheet /stdlib/$css -> HTTP $st"; fi
+echo "5. stylesheets and the link home"
+sheets="$(sed -n 's/.*<link rel="stylesheet" href="\([^"]*\)".*/\1/p' "$idx")"
+[ -n "$sheets" ] || fail "the served index links no stylesheet"
+for css in $sheets; do
+  st="$(fetch "$BASE/stdlib/$css" /dev/null)"
+  if [ "$st" = "200" ]; then pass "stylesheet /stdlib/$css -> 200"; else fail "stylesheet /stdlib/$css -> HTTP $st"; fi
+done
 
-back="$(sed -n 's/.*class="site-nav-back" href="\([^"]*\)".*/\1/p' "$idx" | head -1)"
+back="$(sed -n 's/.*class="site-home" href="\([^"]*\)".*/\1/p' "$idx" | head -1)"
 if [ -z "$back" ]; then
-  fail "the served index has no \"<- Playground\" back link"
+  fail "the served index has no link home"
 else
   case "$back" in
     http*) burl="$back" ;;
@@ -246,7 +251,7 @@ else
     *)     burl="$BASE/stdlib/$back" ;;
   esac
   st="$(fetch "$burl" /dev/null)"
-  if [ "$st" = "200" ]; then pass "back link $back -> $burl -> 200"; else fail "back link $back -> $burl -> HTTP $st"; fi
+  if [ "$st" = "200" ]; then pass "link home $back -> $burl -> 200"; else fail "link home $back -> $burl -> HTTP $st"; fi
 fi
 
 # -- verdict -----------------------------------------------------------------

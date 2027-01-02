@@ -140,7 +140,7 @@ test "a callback stored in a module-level Ref is refused only where a pure funct
     "check"
     [fixture "module_ref_callback_reject.mdk"]
     1
-    "error: \{fixture "module_ref_callback_reject.mdk"}:8:14: performs <Stdout> where only <> is allowed\n  |\n8 |   Some g => g ()\n  |               ^\n"
+    "error: \{fixture "module_ref_callback_reject.mdk"}:8:14: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]\n  |\n8 |   Some g => g ()\n  |               ^\n"
     []
 
 test "a manifest names the files a callback stored in a module-level Ref reads" =
@@ -195,12 +195,12 @@ test "a pattern written with a `..` holds no path with another `..`, directory o
     "own_dotdot_pattern_reject.mdk:5:20: performs <FileRead \"cfg/../a/../x\"> where only <FileRead \"cfg/../*\"> is allowed; a `..` after a named directory is not resolved",
     "own_dotdot_pattern_reject.mdk:8:20: performs <FileRead \"etc/../x\"> where only <FileRead \"cfg/../*\"> is allowed",
     "own_dotdot_pattern_reject.mdk:11:20: performs <FileRead \"x\"> where only <FileRead \"cfg/../*\"> is allowed",
-    "own_dotdot_pattern_reject.mdk:14:22: performs <FileRead \"cfg/../*\"> where only <FileRead \"cfg/../sub/*\"> is allowed\n",
-    "own_dotdot_pattern_reject.mdk:17:19: performs <FileRead \"cfg/../b\"> where only <FileRead \"cfg/../a*\"> is allowed\n",
+    "own_dotdot_pattern_reject.mdk:14:22: performs <FileRead \"cfg/../*\"> where only <FileRead \"cfg/../sub/*\"> is allowed [T-EFFECT-LEAK]\n",
+    "own_dotdot_pattern_reject.mdk:17:19: performs <FileRead \"cfg/../b\"> where only <FileRead \"cfg/../a*\"> is allowed [T-EFFECT-LEAK]\n",
     "own_dotdot_pattern_reject.mdk:20:44: performs <Exec \"sub/../bin/../tool\"> where only <Exec \"sub/../bin/*\"> is allowed; a `..` after a named directory is not resolved",
     "own_dotdot_pattern_reject.mdk:23:20: performs <FileRead \"cfg/../..\"> where only <FileRead \"cfg/../*\"> is allowed; a `..` after a named directory is not resolved",
-    "own_dotdot_pattern_reject.mdk:26:22: performs <FileRead \"cfg/../s2/x\"> where only <FileRead \"cfg/../s1/*\"> is allowed\n",
-    "> where only <Exec \"s/../bin/*\", Exec \"zz/*\"> is allowed\n",
+    "own_dotdot_pattern_reject.mdk:26:22: performs <FileRead \"cfg/../s2/x\"> where only <FileRead \"cfg/../s1/*\"> is allowed [T-EFFECT-LEAK]\n",
+    "> where only <Exec \"s/../bin/*\", Exec \"zz/*\"> is allowed [T-EFFECT-LEAK]\n",
   ]
 
 test "`.` and empty components keep a FileWrite path under its directory" =
@@ -1445,13 +1445,15 @@ test "a text element is held to a path or a program bound wherever the two meet"
       "a text appended to a value read through a path or a program bound",
       expectCheckReject (fixture "order_append_bound_reject.mdk") [
         "order_append_bound_reject.mdk:22:10: `sibling` reaches \"a*\" where its declared bound admits only \"a/*\"; stay within the bound, or widen it; a path with no `/` after the directory's name may be a sibling of the directory",
-        "order_append_bound_reject.mdk:25:9: `longer` reaches \"a/x*\" where its declared bound admits only \"a/xy\"; stay within the bound, or widen it\n",
+        "order_append_bound_reject.mdk:25:9: `longer` reaches \"a/x*\" where its declared bound admits only \"a/xy\"; stay within the bound, or widen it [T-AUTHORITY]\n",
         "order_append_bound_reject.mdk:28:18: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed; a path with no `/` after the directory's name may be a sibling of the directory",
         "order_append_bound_reject.mdk:31:20: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed",
-        "order_append_bound_reject.mdk:34:14: `ranged` reaches the whole domain where only d is admitted, a pattern-ranging authority the caller chooses; build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`",
+        "order_append_bound_reject.mdk:34:14: `ranged` reaches the whole domain where only d is admitted, a pattern-ranging authority the caller chooses [T-AUTHORITY]",
+        "help: build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`",
         "order_append_bound_reject.mdk:37:25: `held` reaches the whole domain where only d is admitted",
         "order_append_bound_reject.mdk:40:12: performs <Exec \"./bin*\"> where only <Exec \"bin/*\", Stdout> is allowed",
-        "order_append_bound_reject.mdk:43:15: `anyTool` reaches the whole domain where only d is admitted, a pattern-ranging authority the caller chooses; use the named argument as it is",
+        "order_append_bound_reject.mdk:43:15: `anyTool` reaches the whole domain where only d is admitted, a pattern-ranging authority the caller chooses [T-AUTHORITY]",
+        "help: use the named argument as it is",
         "order_append_bound_reject.mdk:46:17: `belowTool` reaches the whole domain where only d is admitted",
         "order_append_bound_reject.mdk:55:9: `upward` reaches the whole domain where its declared bound admits only \"..*\"",
         "order_append_bound_reject.mdk:61:9: `asName` reaches \"./bin*\" where its declared bound admits only \"bin*\"",
@@ -1901,15 +1903,84 @@ test "the bound an alias gives a method is held" = expectCheckReject
     "alias_authority_method_reject.mdk:21:17: `under` reaches \"elsewhere/x\" where only d is admitted",
     "alias_authority_method_reject.mdk:22:12: `named` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"",
     "alias_authority_method_reject.mdk:26:12: performs <FileRead \"cfg/*\", FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
-    "alias_authority_method_reject.mdk:34:37: the alias `Reads` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:35:15: the alias `Under` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:47:40: the alias `Reads` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:48:15: the alias `Held` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:58:30: the alias `Under` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:61:34: the alias `Reads` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
-    "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:34:20: authority `e` is used at a label that compares paths and at one that compares program names",
+    "alias_authority_method_reject.mdk:35:21: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+    "alias_authority_method_reject.mdk:48:20: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+    "alias_authority_method_reject.mdk:64:8: impl head writes `String @*`, but an instance",
+    "alias_authority_method_reject.mdk:69:23: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
   ]
+
+test "a method takes each argument a function takes for an alias's authority parameter" = expectAll
+  [
+    expectCheckAccept (fixture "alias_authority_argument_accept.mdk"),
+    expectVerbExitStartsWith
+      "run"
+      [fixture "alias_authority_argument_accept.mdk"]
+      0
+      "no cfg/load\nno cfg/held\nno cfg/arrow\nno cfg/same\nno cfg/later\nno cfg/loader\nno cfg/both\n8\n",
+    expectVerbExitStartsWith
+      "manifest"
+      [fixture "alias_authority_argument_accept.mdk"]
+      0
+      "[package.capabilities]\nFileRead = \"cfg/*\"\nStdout = true\n",
+  ]
+
+test "each bound an alias's argument gives a method is held, in the body and at the call" = expectCheckReject
+  (fixture "alias_authority_argument_reject.mdk")
+  [
+    "alias_authority_argument_reject.mdk:32:21: `show2` reaches q where its declared bound admits only \"cfg/*\"",
+    "alias_authority_argument_reject.mdk:38:13: `same` reaches \"etc/same\" where only d is admitted",
+    "alias_authority_argument_reject.mdk:39:16: performs <FileRead \"etc/load\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:40:17: `held` reaches \"etc/held\" where the value's type has the index \"cfg/*\"",
+    "alias_authority_argument_reject.mdk:41:16: `later` reaches \"etc/later\" where only d is admitted",
+    "alias_authority_argument_reject.mdk:42:18: performs <FileRead \"etc/loader\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:44:15: performs <FileRead \"etc/both\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:46:19: `nothing` reaches \"etc/nothing\" where only q is admitted",
+    "alias_authority_argument_reject.mdk:47:21: `other` reaches d where only e is admitted",
+    "alias_authority_argument_reject.mdk:50:16: performs <FileRead> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:53:23: `viaLoader` reaches \"etc/given\" where its declared bound admits only \"cfg/*\"",
+  ]
+
+test "what is wrong with an alias's argument is refused wherever the alias is written, kept or dropped" = expectCheckReject
+  (fixture "alias_argument_dropped_row_reject.mdk")
+  [
+    "alias_argument_dropped_row_reject.mdk:13:22: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:14:20: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:15:21: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:16:20: invalid effect parameter on <FileRead>: element \"cfg/**bad\"",
+    "alias_argument_dropped_row_reject.mdk:18:16: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:21:18: the row <Stdout> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:24:22: the row <Stdout> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:27:39: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:31:29: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:33:28: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:37:22: the row <Stdout> leads an impl's head",
+  ]
+
+test "an alias of a joined authority carries neither term in a public constructor" = expectCheckReject
+  (fixture "alias_phantom_export_reject.mdk")
+  [
+    "alias_phantom_export_reject.mdk:8:51: constructor `Half` of public type `Half` carries its authority parameter `p` in no field",
+    "alias_phantom_export_reject.mdk:10:50: constructor `Lit` of public type `Lit` carries its authority parameter `p` in no field",
+  ]
+
+test "a local function is held to the type it is written under" = expectAll [
+  expectCheckReject (fixture "local_written_row_reject.mdk") [
+    "local_written_row_reject.mdk:10:6: `g` reaches \"out\" where only r is admitted",
+    "local_written_row_reject.mdk:16:6: `g` reaches the whole domain where only r is admitted",
+    "local_written_row_reject.mdk:21:49: `g` reaches the whole domain where only p is admitted",
+    "local_written_row_reject.mdk:26:50: `g` reaches \"out\" where only r is admitted",
+    "local_written_row_reject.mdk:32:6: `g` performs <Stdout> on a caller-chosen row <r>",
+    "local_written_row_reject.mdk:40:6: `g` performs <FileRead \"a\"> on a caller-chosen row <Stdout | r>",
+    "local_written_row_reject.mdk:49:6: `go` reaches \"out\" where only r is admitted",
+    "local_written_row_reject.mdk:56:6: `go` reaches the whole domain where only r is admitted",
+  ],
+  expectVerbExitStartsWith
+    "run"
+    [fixture "local_written_row_accept.mdk"]
+    0
+    "k\nfree\n4\n",
+]
 
 test "an alias parameter at labels of two orders is reported once, at the row" = expectCheckRejectLine
   (fixture "alias_two_orders_reject.mdk")
@@ -1925,16 +1996,14 @@ test "an order mismatch of one name at two labels makes up no second name" = exp
     "authority index mismatch: p is used at a label that compares text and at one that compares paths;",
   ]
 
-test "a report through an alias of another module is placed where the alias is used" = expectCheckReject
+test "a wrong argument of an imported alias is placed at the use, and the alias's own mistake in its file" = expectCheckReject
   (fixture "alias_imported_reject.mdk")
   [
-    "alias_imported_reject.mdk:6:15: the alias `Under` cannot take this argument for its parameter `p`",
+    "alias_imported_reject.mdk:6:21: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
     "alias_imported_reject.mdk:10:30: performs <FileRead \"etc/passwd\"> where only <FileRead \"cfg/*\"> is allowed",
     "alias_imported_lib.mdk:36:21: invalid effect parameter on <Net>: element \"/etc/*/x\"",
-    "alias_imported_reject.mdk:19:17: invalid effect parameter on <Net>: element \"/etc/*/x\"",
     "alias_imported_lib.mdk:38:29: invalid effect parameter on <Net>: element \"/etc/*/y\"",
-    "alias_imported_reject.mdk:24:17: invalid effect parameter on <Net>: element \"/etc/*/y\"",
-    "alias_imported_reject.mdk:25:10: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+    "alias_imported_lib.mdk:42:33: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
   ]
 
 test "a mismatch inside an argument built for a bounded parameter names the parameter" = expectCheckReject

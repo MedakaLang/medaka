@@ -1,5 +1,5 @@
 # META
-source_lines=753
+source_lines=832
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_error_text.mdk - what a resolve error prints: its
@@ -10,9 +10,10 @@ import support.diag_codes.{DiagCode(..)}
 import string as S
 import support.foreign_names.{
   foreignCtorAliases, foreignValueAliases, haskellCtorAliases,
-  haskellTypeAliases, haskellValueAliases
+  haskellTypeAliases, haskellValueAliases, lowerTypeHelp, suggestionNote
 }
-import frontend.ast.{locLine, Loc(..)}
+import frontend.ast.{locLine, Loc(..), Ns(..)}
+import frontend.name_scope.{spellingNs}
 import list.{take, unique}
 import support.util.{
   contains, listLen, joinWith, lookupAssoc, reverseL, filterList, anyList,
@@ -22,8 +23,9 @@ import frontend.visibility.{TypeDeclKind(..)}
 import frontend.import_qualifier.{moduleQualifier}
 import frontend.resolve_builtins.{builtInEffects, builtinTypeNames}
 import frontend.resolve_error.{
-  AmbigDecl(..), ResError(..), OwnDecl(..), resErrorDidYouMean, resErrorName,
-  mistakeOf, resErrorLoc, ContextPlace(..), locKey
+  AmbigDecl(..), ErrorContext(..), ModuleMember(..), ResError(..), OwnDecl(..),
+  resErrorDidYouMean, resErrorName, mistakeOf, resErrorLoc, ContextPlace(..),
+  locKey
 }
 import frontend.resolve_trust.{TrustClass(..)}
 
@@ -36,7 +38,15 @@ export
 resErrorHelp : ResError -> Option String
 resErrorHelp e = match resErrorDidYouMean e
   Some (bad, sug) =>
-    Some ("did you mean `\{sug}`?" ++ resSuggestionAdvice (mistakeOf e) bad sug)
+    let advice = resSuggestionAdvice (mistakeOf e) bad sug
+    let separator = if advice == "" then " " else "; "
+    let note =
+      optionOr
+        ""
+        (map
+          (separator ++ _)
+          (suggestionNote (dottedBare bad) (dottedBare sug)))
+    Some "did you mean `\{sug}`?\{advice}\{note}"
   None => resImportHelp e
 
 -- The imports that would bind a name a module the file does not import
@@ -49,6 +59,8 @@ resImportHelp (Repeated (first@(UnboundVariableExported n ms _)) others) =
 resImportHelp (Repeated (first@(UnknownTypeExported n ms _)) others) =
   importHelp (n :: otherNames first others) ms
 resImportHelp (Repeated e _) = resImportHelp e
+resImportHelp (Within (CalledElsewhere call) _) = Some call
+resImportHelp (Within _ e) = resImportHelp e
 resImportHelp (UnboundQualifier q ms _) = match filter isImportSpelling ms
   [] => None
   importable =>
@@ -116,13 +128,24 @@ resErrorText e = match resErrorHelp e
 
 resSuggestionAdvice : ResError -> String -> String -> String
 resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
-  optionOr "" (map (" add " ++ _) (importChoices sug ms))
+  let choices =
+    if spellingNs sug == NsCtor || S.contains "." sug then
+      moduleImportChoices ms
+    else
+      importChoices sug ms
+  optionOr "" (map (" add " ++ _) choices)
 resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownConstructor _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (PrivateNameAccess _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownInterface _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice _ _ _ = ""
+
+-- [written]: the type [q] and its [member] as the program joins them.
+typeAsQualifierText : String -> String -> String -> Bool -> String
+typeAsQualifierText written q member inPattern =
+  let what = if inPattern then "unknown constructor" else "unbound variable"
+  "\{what} `\{written}`: `\{q}` is a type, not a module; write `\{member}` alone"
 
 -- "`A` context" for one interface, "`A`, `B` context" for more.
 contextPhrase : List String -> String
@@ -231,6 +254,10 @@ foreignKeywordNotes = [
   ("self", "a method's value is a parameter of its own, as in `area s = ...`"),
   ("this", "a method's value is a parameter of its own, as in `area s = ...`"),
   (
+    "await",
+    "a call does its I/O where it stands and returns its result, so drop `await`; `import async.{await}` is for a started `Task`",
+  ),
+  (
     "assert",
     "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`",
   ),
@@ -282,6 +309,12 @@ resErrorDedupKey e =
 backticked : String -> String
 backticked s = "`" ++ s ++ "`"
 
+-- The imports of the modules [ms] whole, which bind their qualifiers.
+moduleImportChoices : List String -> Option String
+moduleImportChoices ms = match filter isImportSpelling ms
+  [] => None
+  importable => Some (orChoices (map (m => "`import \{m}`") importable))
+
 -- None when no import can write any of the modules.
 importChoices : String -> List String -> Option String
 importChoices n ms = match filter isImportSpelling ms
@@ -301,6 +334,7 @@ export
 spellImports : (String -> String) -> ResError -> ResError
 spellImports spellingOf (UnboundVariableExported n ms l) =
   UnboundVariableExported n (map spellingOf ms) l
+spellImports spellingOf (Within c e) = Within c (spellImports spellingOf e)
 spellImports spellingOf (UnboundVariableRenamed n sug ms l) =
   UnboundVariableRenamed n sug (map spellingOf ms) l
 spellImports spellingOf (UnknownTypeExported n ms l) =
@@ -375,12 +409,29 @@ ppResError (UnboundVariable n _ s) = match s
   None => match lookupAssoc n foreignKeywordNotes
     Some note => "unbound variable `\{n}`: \{note}"
     None => "unbound variable `\{n}`"
+ppResError (Within InLibrary e) =
+  optionOrElse (_ => ppResError e) (libraryError e)
+ppResError (Within ColonPath (TypeAsQualifier q member inPattern _)) =
+  typeAsQualifierText "\{q}::\{member}" q member inPattern
+ppResError (Within _ e) = ppResError e
+ppResError (TypeAsValue n inPattern _) =
+  let what = if inPattern then "unknown constructor" else "unbound variable"
+  let spelling = if n == "Unit" then "; its value is written `()`" else ""
+  "\{what} `\{n}`: `\{n}` is a type, not a value\{spelling}"
 ppResError (UnboundVariableExported n _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableRenamed n _ _ _) = "unbound variable `\{n}`"
-ppResError (UnboundVariableIsModule n _) =
-  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; a name of it is written `\{moduleQualifier n}.name`, or bound by `import \{n}.{name}`"
+ppResError (UnboundVariableIsModule n member _) =
+  let advice = match member
+    QualifiedMember name | ScopedMember name => "write `\{name}`"
+    NoMember =>
+      "a name of it is written `\{moduleQualifier n}.name`, or bound by `import \{n}.{name}`"
+  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; \{advice}"
 ppResError (UnboundVariableIsField n _ _) = "unbound variable `\{n}`"
-ppResError (UnboundVariableIsUnimportedModule n ms _) =
+ppResError (UnboundVariableIsUnimportedModule n _ (ScopedMember name) _) =
+  "unbound variable `\{n}`: `\{n}` is a module, not a value, and does not define `\{name}`; write `\{name}` alone"
+ppResError (UnboundVariableIsUnimportedModule n _ (QualifiedMember name) _) =
+  "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}` and `\{name}`, or `import \{n}.{\{dottedBare name}}` to bind the name alone"
+ppResError (UnboundVariableIsUnimportedModule n ms NoMember _) =
   let valueNote = match ms
     [] => ""
     _ =>
@@ -393,8 +444,7 @@ ppResError (UnboundQualifiedElsewhere n a b _) =
 ppResError (UnboundQualifiedMember n m b _ _) =
   "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
 ppResError (TypeAsQualifier q member inPattern _) =
-  let what = if inPattern then "unknown constructor" else "unbound variable"
-  "\{what} `\{q}.\{member}`: `\{q}` is a type, not a module; write `\{member}` alone"
+  typeAsQualifierText "\{q}.\{member}" q member inPattern
 ppResError (UnknownConstructor n _ _ _) = "unknown constructor `\{n}`"
 ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
 ppResError (UnboundQualifier _ _ e) = ppResError e
@@ -544,7 +594,11 @@ ppResError (UnboundAuthority n _) =
 ppResError (UnboundSuperVariable iface v params _) =
   "`\{v}` in the `requires` clause of interface `\{iface}` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here \{S.join ", " (map (p => "`\{p}`") params)})"
 ppResError (UnboundHeadVariable keyword name params v _) =
-  "type variable `\{v}` is not a parameter of `\{name}`; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ [v])} = ...`"
+  let remedy =
+    optionOr
+      "declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ [v])} = ...`"
+      (lowerTypeHelp v)
+  "type variable `\{v}` is not a parameter of `\{name}`; \{remedy}"
 ppResError (UnboundHeadRow keyword name params v _) =
   "effect row variable `\{v}` is not a parameter of `\{name}`, so the row it ends would be read as closed; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ ["(\{v} : Effect)"])} = ...`, or write the row without it"
 ppResError (UnboundRequireVariable req iface v _) =
@@ -581,6 +635,28 @@ ppResError (ReassignImmutable n _) =
 ppResError (AssignUnbound n _) =
   "no `\{n}` is defined here to assign to; a definition inside a block starts with `let`, as in `let \{n} = ...`"
 ppResError (ForeignCall _ _ message _) = message
+
+-- The message of an error about a type that a library module exports abstractly.  Its
+-- declaration is not the program's to change.
+libraryError : ResError -> Option String
+libraryError (AbstractCtorUnbound n m _) =
+  Some
+    "unknown constructor `\{n}`: `\{dottedBare n}` is exported abstractly by `\{m}`, so \{throughModule m}"
+libraryError (AbstractCtorImport n t m _) =
+  Some
+    "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly, so \{throughModule m}"
+libraryError (AbstractFieldUse n t m _) =
+  Some
+    "`\{n}` is a field of `\{t}`, which module `\{m}` exports abstractly, so \{throughModule m}"
+libraryError (NoExportedConstructors n m _ (Some (_, DeclAbstractData))) =
+  Some
+    "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)`"
+-- lint-disable-next-line rule-walker-wildcard
+libraryError _ = None
+
+throughModule : String -> String
+throughModule m =
+  "a value of it is made and read by the functions of `\{m}` alone"
 
 -- Where else the mistake that [e] reports shows: the lines of the same name, then the
 -- other names, each with its first line.
@@ -641,9 +717,12 @@ resErrorCode : ResError -> DiagCode
 resErrorCode (UnboundVariable _ _ _) = RUnbound
 resErrorCode (UnboundVariableExported _ _ _) = RUnbound
 resErrorCode (UnboundVariableRenamed _ _ _ _) = RUnbound
-resErrorCode (UnboundVariableIsModule _ _) = RUnbound
+resErrorCode (UnboundVariableIsModule _ _ _) = RUnbound
+resErrorCode (Within _ e) = resErrorCode e
+resErrorCode (TypeAsValue _ inPattern _) =
+  if inPattern then RUnknownCtor else RUnbound
 resErrorCode (UnboundVariableIsField _ _ _) = RUnbound
-resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
+resErrorCode (UnboundVariableIsUnimportedModule _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
 resErrorCode (TypeAsQualifier _ _ inPattern _) =
@@ -759,23 +838,26 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("support" "foreign_names") ((mem "foreignCtorAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Loc" true))))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "foreignCtorAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "lowerTypeHelp" false) (mem "suggestionNote" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Loc" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "TypeDeclKind" true))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "resolve_builtins") ((mem "builtInEffects" false) (mem "builtinTypeNames" false))))
-(DUse false (UseGroup ("frontend" "resolve_error") ((mem "AmbigDecl" true) (mem "ResError" true) (mem "OwnDecl" true) (mem "resErrorDidYouMean" false) (mem "resErrorName" false) (mem "mistakeOf" false) (mem "resErrorLoc" false) (mem "ContextPlace" true) (mem "locKey" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "AmbigDecl" true) (mem "ErrorContext" true) (mem "ModuleMember" true) (mem "ResError" true) (mem "OwnDecl" true) (mem "resErrorDidYouMean" false) (mem "resErrorName" false) (mem "mistakeOf" false) (mem "resErrorLoc" false) (mem "ContextPlace" true) (mem "locKey" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClass" true))))
 (DTypeSig true "resErrorHelp" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "resErrorHelp" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EApp (EVar "resSuggestionAdvice") (EApp (EVar "mistakeOf") (EVar "e"))) (EVar "bad")) (EVar "sug"))))) (arm (PCon "None") () (EApp (EVar "resImportHelp") (EVar "e")))))
+(DFunDef false "resErrorHelp" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "advice") (EApp (EApp (EApp (EVar "resSuggestionAdvice") (EApp (EVar "mistakeOf") (EVar "e"))) (EVar "bad")) (EVar "sug"))) (DoLet false false (PVar "separator") (EIf (EBinOp "==" (EVar "advice") (ELit (LString ""))) (ELit (LString " ")) (ELit (LString "; ")))) (DoLet false false (PVar "note") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "separator") (EVar "$sec$s")))) (EApp (EApp (EVar "suggestionNote") (EApp (EVar "dottedBare") (EVar "bad"))) (EApp (EVar "dottedBare") (EVar "sug")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))))) (arm (PCon "None") () (EApp (EVar "resImportHelp") (EVar "e")))))
 (DTypeSig false "resImportHelp" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "resImportHelp" ((PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (EApp (EApp (EVar "importHelp") (EListLit (EVar "n"))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "UnknownTypeExported" (PVar "n") (PVar "ms") PWild)) (EApp (EApp (EVar "importHelp") (EListLit (EVar "n"))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "Repeated" (PAs "first" (PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (PVar "others"))) (EApp (EApp (EVar "importHelp") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "otherNames") (EVar "first")) (EVar "others")))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "Repeated" (PAs "first" (PCon "UnknownTypeExported" (PVar "n") (PVar "ms") PWild)) (PVar "others"))) (EApp (EApp (EVar "importHelp") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "otherNames") (EVar "first")) (EVar "others")))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "Repeated" (PVar "e") PWild)) (EApp (EVar "resImportHelp") (EVar "e")))
+(DFunDef false "resImportHelp" ((PCon "Within" (PCon "CalledElsewhere" (PVar "call")) PWild)) (EApp (EVar "Some") (EVar "call")))
+(DFunDef false "resImportHelp" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "resImportHelp") (EVar "e")))
 (DFunDef false "resImportHelp" ((PCon "UnboundQualifier" (PVar "q") (PVar "ms") PWild)) (EMatch (EApp (EApp (EVar "filter") (EVar "isImportSpelling")) (EVar "ms")) (arm (PList) () (EVar "None")) (arm (PVar "importable") () (EBlock (DoLet false false (PVar "choices") (EApp (EVar "orChoices") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EVar "backticked") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))) (EVar "importable")))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add ")) (EApp (EVar "$core.display") (EVar "choices"))) (ELit (LString ", which binds the qualifier `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "`")))))))))
 (DFunDef false "resImportHelp" ((PCon "UnboundVariableIsField" (PVar "n") (PVar "owner") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a field of `"))) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`, and a field is read from its record, as in `x."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))))
 (DFunDef false "resImportHelp" ((PCon "UnknownField" PWild (PVar "help") PWild)) (EVar "help"))
@@ -796,13 +878,15 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DTypeSig true "resErrorText" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resErrorText" ((PVar "e")) (EMatch (EApp (EVar "resErrorHelp") (EVar "e")) (arm (PCon "Some" (PVar "h")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "\n  help: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "")))) (arm (PCon "None") () (EApp (EVar "ppResError") (EVar "e")))))
 (DTypeSig false "resSuggestionAdvice" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "resSuggestionAdvice" ((PCon "UnboundVariableRenamed" PWild PWild (PVar "ms") PWild) PWild (PVar "sug")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString " add ")) (EVar "$sec$s")))) (EApp (EApp (EVar "importChoices") (EVar "sug")) (EVar "ms")))))
+(DFunDef false "resSuggestionAdvice" ((PCon "UnboundVariableRenamed" PWild PWild (PVar "ms") PWild) PWild (PVar "sug")) (EBlock (DoLet false false (PVar "choices") (EIf (EBinOp "||" (EBinOp "==" (EApp (EVar "spellingNs") (EVar "sug")) (EVar "NsCtor")) (EApp (EApp (EVar "S.contains") (ELit (LString "."))) (EVar "sug"))) (EApp (EVar "moduleImportChoices") (EVar "ms")) (EApp (EApp (EVar "importChoices") (EVar "sug")) (EVar "ms")))) (DoExpr (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString " add ")) (EVar "$sec$s")))) (EVar "choices"))))))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnboundVariable" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownConstructor" PWild PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownType" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "PrivateNameAccess" PWild PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownInterface" PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" (PWild PWild PWild) (ELit (LString "")))
+(DTypeSig false "typeAsQualifierText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String"))))))
+(DFunDef false "typeAsQualifierText" ((PVar "written") (PVar "q") (PVar "member") (PVar "inPattern")) (EBlock (DoLet false false (PVar "what") (EIf (EVar "inPattern") (ELit (LString "unknown constructor")) (ELit (LString "unbound variable")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "` is a type, not a module; write `"))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "` alone"))))))
 (DTypeSig false "contextPhrase" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "contextPhrase" ((PVar "ifaces")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces"))))) (ELit (LString " context"))))
 (DTypeSig false "ctorImport" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))
@@ -826,7 +910,7 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DTypeSig false "placeholderNote" (TyCon "String"))
 (DFunDef false "placeholderNote" () (ELit (LString "`_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`")))
 (DTypeSig true "foreignKeywordNotes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function"))) (ETuple (ELit (LString "return")) (ELit (LString "a body's value is its last expression, so drop `return`; inside a `do` block write `pure`"))) (ETuple (ELit (LString "null")) (EVar "noNullNote")) (ETuple (ELit (LString "nil")) (EVar "noNullNote")) (ETuple (ELit (LString "undefined")) (ELit (LString "there is no undefined value; stop the program with `panic \"...\"`, or return an `Option`"))) (ETuple (ELit (LString "try")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "catch")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "raise")) (EVar "raiseNote")) (ETuple (ELit (LString "throw")) (EVar "raiseNote")) (ETuple (ELit (LString "is")) (ELit (LString "compare with `==`, or take an `Option` apart with `match`"))) (ETuple (ELit (LString "console")) (ELit (LString "print a line with `println`"))) (ETuple (ELit (LString "printf")) (EVar "interpolationNote")) (ETuple (ELit (LString "sprintf")) (EVar "interpolationNote")) (ETuple (ELit (LString "format")) (EVar "interpolationNote")) (ETuple (ELit (LString "switch")) (ELit (LString "Medaka has no `switch`; write `match e` with indented `pattern => body` arms"))) (ETuple (ELit (LString "new")) (ELit (LString "Medaka has no `new`; a value is built by its constructor, as in `Point 1 2`"))) (ETuple (ELit (LString "self")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "this")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "assert")) (ELit (LString "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`")))))
+(DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function"))) (ETuple (ELit (LString "return")) (ELit (LString "a body's value is its last expression, so drop `return`; inside a `do` block write `pure`"))) (ETuple (ELit (LString "null")) (EVar "noNullNote")) (ETuple (ELit (LString "nil")) (EVar "noNullNote")) (ETuple (ELit (LString "undefined")) (ELit (LString "there is no undefined value; stop the program with `panic \"...\"`, or return an `Option`"))) (ETuple (ELit (LString "try")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "catch")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "raise")) (EVar "raiseNote")) (ETuple (ELit (LString "throw")) (EVar "raiseNote")) (ETuple (ELit (LString "is")) (ELit (LString "compare with `==`, or take an `Option` apart with `match`"))) (ETuple (ELit (LString "console")) (ELit (LString "print a line with `println`"))) (ETuple (ELit (LString "printf")) (EVar "interpolationNote")) (ETuple (ELit (LString "sprintf")) (EVar "interpolationNote")) (ETuple (ELit (LString "format")) (EVar "interpolationNote")) (ETuple (ELit (LString "switch")) (ELit (LString "Medaka has no `switch`; write `match e` with indented `pattern => body` arms"))) (ETuple (ELit (LString "new")) (ELit (LString "Medaka has no `new`; a value is built by its constructor, as in `Point 1 2`"))) (ETuple (ELit (LString "self")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "this")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "await")) (ELit (LString "a call does its I/O where it stands and returns its result, so drop `await`; `import async.{await}` is for a started `Task`"))) (ETuple (ELit (LString "assert")) (ELit (LString "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`")))))
 (DTypeSig false "noNullNote" (TyCon "String"))
 (DFunDef false "noNullNote" () (ELit (LString "Medaka has no null; a value that may be missing is an `Option`, `None` or `Some x`, and a container is tested with `isEmpty`")))
 (DTypeSig false "noExceptionsNote" (TyCon "String"))
@@ -841,12 +925,15 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "resErrorDedupKey" ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "resErrorCode") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EApp (EVar "resErrorLoc") (EVar "e"))))) (ELit (LString ""))))
 (DTypeSig false "backticked" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "backticked" ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "s")) (ELit (LString "`"))))
+(DTypeSig false "moduleImportChoices" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "moduleImportChoices" ((PVar "ms")) (EMatch (EApp (EApp (EVar "filter") (EVar "isImportSpelling")) (EVar "ms")) (arm (PList) () (EVar "None")) (arm (PVar "importable") () (EApp (EVar "Some") (EApp (EVar "orChoices") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EBinOp "++" (EBinOp "++" (ELit (LString "`import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))) (EVar "importable")))))))
 (DTypeSig false "importChoices" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "importChoices" ((PVar "n") (PVar "ms")) (EMatch (EApp (EApp (EVar "filter") (EVar "isImportSpelling")) (EVar "ms")) (arm (PList) () (EVar "None")) (arm (PVar "importable") () (EApp (EVar "Some") (EApp (EVar "orChoices") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "}`"))))) (EVar "importable")))))))
 (DTypeSig false "isImportSpelling" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isImportSpelling" ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "S.contains") (ELit (LString "/"))) (EVar "m"))))
 (DTypeSig true "spellImports" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "ResError") (TyCon "ResError"))))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnboundVariableExported" (PVar "n") (PVar "ms") (PVar "l"))) (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EApp (EApp (EVar "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "l")))
+(DFunDef false "spellImports" ((PVar "spellingOf") (PCon "Within" (PVar "c") (PVar "e"))) (EApp (EApp (EVar "Within") (EVar "c")) (EApp (EApp (EVar "spellImports") (EVar "spellingOf")) (EVar "e"))))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnboundVariableRenamed" (PVar "n") (PVar "sug") (PVar "ms") (PVar "l"))) (EApp (EApp (EApp (EApp (EVar "UnboundVariableRenamed") (EVar "n")) (EVar "sug")) (EApp (EApp (EVar "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "l")))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnknownTypeExported" (PVar "n") (PVar "ms") (PVar "l"))) (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EApp (EApp (EVar "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "l")))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnboundQualifier" (PVar "q") (PVar "ms") (PVar "e"))) (EApp (EApp (EApp (EVar "UnboundQualifier") (EVar "q")) (EApp (EApp (EVar "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "e")))
@@ -877,14 +964,20 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PLit (LString "_")) PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `_`: ")) (EApp (EVar "$core.display") (EVar "placeholderNote"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PVar "n") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes")) (arm (PCon "Some" (PVar "note")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))))
+(DFunDef false "ppResError" ((PCon "Within" (PCon "InLibrary") (PVar "e"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "ppResError") (EVar "e")))) (EApp (EVar "libraryError") (EVar "e"))))
+(DFunDef false "ppResError" ((PCon "Within" (PCon "ColonPath") (PCon "TypeAsQualifier" (PVar "q") (PVar "member") (PVar "inPattern") PWild))) (EApp (EApp (EApp (EApp (EVar "typeAsQualifierText") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "")))) (EVar "q")) (EVar "member")) (EVar "inPattern")))
+(DFunDef false "ppResError" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "ppResError") (EVar "e")))
+(DFunDef false "ppResError" ((PCon "TypeAsValue" (PVar "n") (PVar "inPattern") PWild)) (EBlock (DoLet false false (PVar "what") (EIf (EVar "inPattern") (ELit (LString "unknown constructor")) (ELit (LString "unbound variable")))) (DoLet false false (PVar "spelling") (EIf (EBinOp "==" (EVar "n") (ELit (LString "Unit"))) (ELit (LString "; its value is written `()`")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type, not a value"))) (EApp (EVar "$core.display") (EVar "spelling"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableExported" (PVar "n") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableRenamed" (PVar "n") PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
-(DFunDef false "ppResError" ((PCon "UnboundVariableIsModule" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an imported module, not a value; a name of it is written `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or bound by `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}`"))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsModule" (PVar "n") (PVar "member") PWild)) (EBlock (DoLet false false (PVar "advice") (EMatch (EVar "member") (arm (POr (PCon "QualifiedMember" (PVar "name")) (PCon "ScopedMember" (PVar "name"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "write `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))) (arm (PCon "NoMember") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a name of it is written `")) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or bound by `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}`")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an imported module, not a value; "))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableIsField" (PVar "n") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
-(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") (PVar "ms") PWild)) (EBlock (DoLet false false (PVar "valueNote") (EMatch (EVar "ms") (arm (PList) () (ELit (LString ""))) (arm PWild () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; for a value named `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, add "))) (EVar "$sec$s")))) (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module this file does not import; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}` to bind a name of it"))) (EApp (EVar "$core.display") (EVar "valueNote"))) (ELit (LString ""))))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") PWild (PCon "ScopedMember" (PVar "name")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module, not a value, and does not define `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; write `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` alone"))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") PWild (PCon "QualifiedMember" (PVar "name")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module this file does not import; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, or `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EVar "dottedBare") (EVar "name")))) (ELit (LString "}` to bind the name alone"))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") (PVar "ms") (PCon "NoMember") PWild)) (EBlock (DoLet false false (PVar "valueNote") (EMatch (EVar "ms") (arm (PList) () (ELit (LString ""))) (arm PWild () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; for a value named `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, add "))) (EVar "$sec$s")))) (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module this file does not import; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}` to bind a name of it"))) (EApp (EVar "$core.display") (EVar "valueNote"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundQualifiedElsewhere" (PVar "n") (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: the module that `"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "` names does not define `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`; write `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "` unqualified"))))
 (DFunDef false "ppResError" ((PCon "UnboundQualifiedMember" (PVar "n") (PVar "m") (PVar "b") PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` has no export `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`"))))
-(DFunDef false "ppResError" ((PCon "TypeAsQualifier" (PVar "q") (PVar "member") (PVar "inPattern") PWild)) (EBlock (DoLet false false (PVar "what") (EIf (EVar "inPattern") (ELit (LString "unknown constructor")) (ELit (LString "unbound variable")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "` is a type, not a module; write `"))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "` alone"))))))
+(DFunDef false "ppResError" ((PCon "TypeAsQualifier" (PVar "q") (PVar "member") (PVar "inPattern") PWild)) (EApp (EApp (EApp (EApp (EVar "typeAsQualifierText") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "")))) (EVar "q")) (EVar "member")) (EVar "inPattern")))
 (DFunDef false "ppResError" ((PCon "UnknownConstructor" (PVar "n") PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnknownTypeExported" (PVar "n") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown type `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnboundQualifier" PWild PWild (PVar "e"))) (EApp (EVar "ppResError") (EVar "e")))
@@ -944,7 +1037,7 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "ppResError" ((PCon "AmbiguousType" (PVar "n") (PVar "mods") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous type: `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is brought into scope by "))) (EApp (EVar "$core.display") (EApp (EVar "ambigModPhrase") (EVar "mods")))) (ELit (LString "; qualify it with a module alias, `import <mod> as <alias>` then `<alias>."))) (EApp (EVar "$core.display") (EApp (EVar "dottedBare") (EVar "n")))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnboundAuthority" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown authority `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: an authority name must be bound to its left in the same signature, such as `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) -> <FileRead "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ">`; bind it there or write the label bare"))))
 (DFunDef false "ppResError" ((PCon "UnboundSuperVariable" (PVar "iface") (PVar "v") (PVar "params") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` in the `requires` clause of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "`"))))) (EVar "params"))))) (ELit (LString ")"))))
-(DFunDef false "ppResError" ((PCon "UnboundHeadVariable" (PVar "keyword") (PVar "name") (PVar "params") (PVar "v") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` is not a parameter of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; declare it on the head, `"))) (EApp (EVar "$core.display") (EVar "keyword"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EBinOp "++" (EVar "params") (EListLit (EVar "v"))))))) (ELit (LString " = ...`"))))
+(DFunDef false "ppResError" ((PCon "UnboundHeadVariable" (PVar "keyword") (PVar "name") (PVar "params") (PVar "v") PWild)) (EBlock (DoLet false false (PVar "remedy") (EApp (EApp (EVar "optionOr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "declare it on the head, `")) (EApp (EVar "$core.display") (EVar "keyword"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EBinOp "++" (EVar "params") (EListLit (EVar "v"))))))) (ELit (LString " = ...`")))) (EApp (EVar "lowerTypeHelp") (EVar "v")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` is not a parameter of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundHeadRow" (PVar "keyword") (PVar "name") (PVar "params") (PVar "v") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect row variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` is not a parameter of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, so the row it ends would be read as closed; declare it on the head, `"))) (EApp (EVar "$core.display") (EVar "keyword"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EBinOp "++" (EVar "params") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString " : Effect)"))))))))) (ELit (LString " = ...`, or write the row without it"))))
 (DFunDef false "ppResError" ((PCon "UnboundRequireVariable" (PVar "req") (PVar "iface") (PVar "v") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` of `requires "))) (EApp (EVar "$core.display") (EVar "req"))) (ELit (LString "` is not in the head of this `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`; a `requires` clause can only name the head's type variables"))))
 (DFunDef false "ppResError" ((PCon "MisplacedAuthorityBinder" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "a named argument `(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : ...)` can only be the argument of an arrow; move it to an arrow's argument position or drop the name"))))
@@ -962,6 +1055,14 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "ppResError" ((PCon "ReassignImmutable" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot reassign `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: bindings are immutable; shadow it with `let "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = ...`, or make it a `Ref` and write `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " := ...`"))))
 (DFunDef false "ppResError" ((PCon "AssignUnbound" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is defined here to assign to; a definition inside a block starts with `let`, as in `let "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = ...`"))))
 (DFunDef false "ppResError" ((PCon "ForeignCall" PWild PWild (PVar "message") PWild)) (EVar "message"))
+(DTypeSig false "libraryError" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "libraryError" ((PCon "AbstractCtorUnbound" (PVar "n") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EApp (EVar "dottedBare") (EVar "n")))) (ELit (LString "` is exported abstractly by `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, so "))) (EApp (EVar "$core.display") (EApp (EVar "throughModule") (EVar "m")))) (ELit (LString "")))))
+(DFunDef false "libraryError" ((PCon "AbstractCtorImport" (PVar "n") (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a constructor of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`, which module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` exports abstractly, so "))) (EApp (EVar "$core.display") (EApp (EVar "throughModule") (EVar "m")))) (ELit (LString "")))))
+(DFunDef false "libraryError" ((PCon "AbstractFieldUse" (PVar "n") (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a field of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`, which module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` exports abstractly, so "))) (EApp (EVar "$core.display") (EApp (EVar "throughModule") (EVar "m")))) (ELit (LString "")))))
+(DFunDef false "libraryError" ((PCon "NoExportedConstructors" (PVar "n") (PVar "m") PWild (PCon "Some" (PTuple PWild (PCon "DeclAbstractData"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors from module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, which exports it abstractly; remove `(..)`")))))
+(DFunDef false "libraryError" (PWild) (EVar "None"))
+(DTypeSig false "throughModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "throughModule" ((PVar "m")) (EBinOp "++" (EBinOp "++" (ELit (LString "a value of it is made and read by the functions of `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` alone"))))
 (DTypeSig true "otherPlaces" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "otherPlaces" ((PCon "Repeated" (PVar "first") (PVar "others"))) (EApp (EApp (EVar "otherPlacesOf") (EVar "first")) (EVar "others")))
 (DFunDef false "otherPlaces" (PWild) (ELit (LString "")))
@@ -977,9 +1078,11 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "resErrorCode" ((PCon "UnboundVariable" PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundVariableExported" PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundVariableRenamed" PWild PWild PWild PWild)) (EVar "RUnbound"))
-(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsModule" PWild PWild)) (EVar "RUnbound"))
+(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsModule" PWild PWild PWild)) (EVar "RUnbound"))
+(DFunDef false "resErrorCode" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "resErrorCode") (EVar "e")))
+(DFunDef false "resErrorCode" ((PCon "TypeAsValue" PWild (PVar "inPattern") PWild)) (EIf (EVar "inPattern") (EVar "RUnknownCtor") (EVar "RUnbound")))
 (DFunDef false "resErrorCode" ((PCon "UnboundVariableIsField" PWild PWild PWild)) (EVar "RUnbound"))
-(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild)) (EVar "RUnbound"))
+(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundQualifiedElsewhere" PWild PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundQualifiedMember" PWild PWild PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "TypeAsQualifier" PWild PWild (PVar "inPattern") PWild)) (EIf (EVar "inPattern") (EVar "RUnknownCtor") (EVar "RUnbound")))
@@ -1067,23 +1170,26 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("support" "foreign_names") ((mem "foreignCtorAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Loc" true))))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "foreignCtorAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "lowerTypeHelp" false) (mem "suggestionNote" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Loc" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "TypeDeclKind" true))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "resolve_builtins") ((mem "builtInEffects" false) (mem "builtinTypeNames" false))))
-(DUse false (UseGroup ("frontend" "resolve_error") ((mem "AmbigDecl" true) (mem "ResError" true) (mem "OwnDecl" true) (mem "resErrorDidYouMean" false) (mem "resErrorName" false) (mem "mistakeOf" false) (mem "resErrorLoc" false) (mem "ContextPlace" true) (mem "locKey" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "AmbigDecl" true) (mem "ErrorContext" true) (mem "ModuleMember" true) (mem "ResError" true) (mem "OwnDecl" true) (mem "resErrorDidYouMean" false) (mem "resErrorName" false) (mem "mistakeOf" false) (mem "resErrorLoc" false) (mem "ContextPlace" true) (mem "locKey" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClass" true))))
 (DTypeSig true "resErrorHelp" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "resErrorHelp" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EApp (EVar "resSuggestionAdvice") (EApp (EVar "mistakeOf") (EVar "e"))) (EVar "bad")) (EVar "sug"))))) (arm (PCon "None") () (EApp (EVar "resImportHelp") (EVar "e")))))
+(DFunDef false "resErrorHelp" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "advice") (EApp (EApp (EApp (EVar "resSuggestionAdvice") (EApp (EVar "mistakeOf") (EVar "e"))) (EVar "bad")) (EVar "sug"))) (DoLet false false (PVar "separator") (EIf (EBinOp "==" (EVar "advice") (ELit (LString ""))) (ELit (LString " ")) (ELit (LString "; ")))) (DoLet false false (PVar "note") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "separator") (EVar "$sec$s")))) (EApp (EApp (EVar "suggestionNote") (EApp (EVar "dottedBare") (EVar "bad"))) (EApp (EVar "dottedBare") (EVar "sug")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))))) (arm (PCon "None") () (EApp (EVar "resImportHelp") (EVar "e")))))
 (DTypeSig false "resImportHelp" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "resImportHelp" ((PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (EApp (EApp (EVar "importHelp") (EListLit (EVar "n"))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "UnknownTypeExported" (PVar "n") (PVar "ms") PWild)) (EApp (EApp (EVar "importHelp") (EListLit (EVar "n"))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "Repeated" (PAs "first" (PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (PVar "others"))) (EApp (EApp (EVar "importHelp") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "otherNames") (EVar "first")) (EVar "others")))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "Repeated" (PAs "first" (PCon "UnknownTypeExported" (PVar "n") (PVar "ms") PWild)) (PVar "others"))) (EApp (EApp (EVar "importHelp") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "otherNames") (EVar "first")) (EVar "others")))) (EVar "ms")))
 (DFunDef false "resImportHelp" ((PCon "Repeated" (PVar "e") PWild)) (EApp (EVar "resImportHelp") (EVar "e")))
+(DFunDef false "resImportHelp" ((PCon "Within" (PCon "CalledElsewhere" (PVar "call")) PWild)) (EApp (EVar "Some") (EVar "call")))
+(DFunDef false "resImportHelp" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "resImportHelp") (EVar "e")))
 (DFunDef false "resImportHelp" ((PCon "UnboundQualifier" (PVar "q") (PVar "ms") PWild)) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "isImportSpelling")) (EVar "ms")) (arm (PList) () (EVar "None")) (arm (PVar "importable") () (EBlock (DoLet false false (PVar "choices") (EApp (EVar "orChoices") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EVar "backticked") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))) (EVar "importable")))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add ")) (EApp (EVar "$core.display") (EVar "choices"))) (ELit (LString ", which binds the qualifier `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "`")))))))))
 (DFunDef false "resImportHelp" ((PCon "UnboundVariableIsField" (PVar "n") (PVar "owner") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a field of `"))) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`, and a field is read from its record, as in `x."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))))
 (DFunDef false "resImportHelp" ((PCon "UnknownField" PWild (PVar "help") PWild)) (EVar "help"))
@@ -1104,13 +1210,15 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DTypeSig true "resErrorText" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resErrorText" ((PVar "e")) (EMatch (EApp (EVar "resErrorHelp") (EVar "e")) (arm (PCon "Some" (PVar "h")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "\n  help: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "")))) (arm (PCon "None") () (EApp (EVar "ppResError") (EVar "e")))))
 (DTypeSig false "resSuggestionAdvice" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "resSuggestionAdvice" ((PCon "UnboundVariableRenamed" PWild PWild (PVar "ms") PWild) PWild (PVar "sug")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString " add ")) (EVar "$sec$s")))) (EApp (EApp (EVar "importChoices") (EVar "sug")) (EVar "ms")))))
+(DFunDef false "resSuggestionAdvice" ((PCon "UnboundVariableRenamed" PWild PWild (PVar "ms") PWild) PWild (PVar "sug")) (EBlock (DoLet false false (PVar "choices") (EIf (EBinOp "||" (EBinOp "==" (EApp (EVar "spellingNs") (EVar "sug")) (EVar "NsCtor")) (EApp (EApp (EVar "S.contains") (ELit (LString "."))) (EVar "sug"))) (EApp (EVar "moduleImportChoices") (EVar "ms")) (EApp (EApp (EVar "importChoices") (EVar "sug")) (EVar "ms")))) (DoExpr (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString " add ")) (EVar "$sec$s")))) (EVar "choices"))))))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnboundVariable" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownConstructor" PWild PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownType" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "PrivateNameAccess" PWild PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownInterface" PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" (PWild PWild PWild) (ELit (LString "")))
+(DTypeSig false "typeAsQualifierText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String"))))))
+(DFunDef false "typeAsQualifierText" ((PVar "written") (PVar "q") (PVar "member") (PVar "inPattern")) (EBlock (DoLet false false (PVar "what") (EIf (EVar "inPattern") (ELit (LString "unknown constructor")) (ELit (LString "unbound variable")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "` is a type, not a module; write `"))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "` alone"))))))
 (DTypeSig false "contextPhrase" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "contextPhrase" ((PVar "ifaces")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces"))))) (ELit (LString " context"))))
 (DTypeSig false "ctorImport" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))
@@ -1134,7 +1242,7 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DTypeSig false "placeholderNote" (TyCon "String"))
 (DFunDef false "placeholderNote" () (ELit (LString "`_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`")))
 (DTypeSig true "foreignKeywordNotes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function"))) (ETuple (ELit (LString "return")) (ELit (LString "a body's value is its last expression, so drop `return`; inside a `do` block write `pure`"))) (ETuple (ELit (LString "null")) (EVar "noNullNote")) (ETuple (ELit (LString "nil")) (EVar "noNullNote")) (ETuple (ELit (LString "undefined")) (ELit (LString "there is no undefined value; stop the program with `panic \"...\"`, or return an `Option`"))) (ETuple (ELit (LString "try")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "catch")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "raise")) (EVar "raiseNote")) (ETuple (ELit (LString "throw")) (EVar "raiseNote")) (ETuple (ELit (LString "is")) (ELit (LString "compare with `==`, or take an `Option` apart with `match`"))) (ETuple (ELit (LString "console")) (ELit (LString "print a line with `println`"))) (ETuple (ELit (LString "printf")) (EVar "interpolationNote")) (ETuple (ELit (LString "sprintf")) (EVar "interpolationNote")) (ETuple (ELit (LString "format")) (EVar "interpolationNote")) (ETuple (ELit (LString "switch")) (ELit (LString "Medaka has no `switch`; write `match e` with indented `pattern => body` arms"))) (ETuple (ELit (LString "new")) (ELit (LString "Medaka has no `new`; a value is built by its constructor, as in `Point 1 2`"))) (ETuple (ELit (LString "self")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "this")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "assert")) (ELit (LString "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`")))))
+(DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function"))) (ETuple (ELit (LString "return")) (ELit (LString "a body's value is its last expression, so drop `return`; inside a `do` block write `pure`"))) (ETuple (ELit (LString "null")) (EVar "noNullNote")) (ETuple (ELit (LString "nil")) (EVar "noNullNote")) (ETuple (ELit (LString "undefined")) (ELit (LString "there is no undefined value; stop the program with `panic \"...\"`, or return an `Option`"))) (ETuple (ELit (LString "try")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "catch")) (EVar "noExceptionsNote")) (ETuple (ELit (LString "raise")) (EVar "raiseNote")) (ETuple (ELit (LString "throw")) (EVar "raiseNote")) (ETuple (ELit (LString "is")) (ELit (LString "compare with `==`, or take an `Option` apart with `match`"))) (ETuple (ELit (LString "console")) (ELit (LString "print a line with `println`"))) (ETuple (ELit (LString "printf")) (EVar "interpolationNote")) (ETuple (ELit (LString "sprintf")) (EVar "interpolationNote")) (ETuple (ELit (LString "format")) (EVar "interpolationNote")) (ETuple (ELit (LString "switch")) (ELit (LString "Medaka has no `switch`; write `match e` with indented `pattern => body` arms"))) (ETuple (ELit (LString "new")) (ELit (LString "Medaka has no `new`; a value is built by its constructor, as in `Point 1 2`"))) (ETuple (ELit (LString "self")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "this")) (ELit (LString "a method's value is a parameter of its own, as in `area s = ...`"))) (ETuple (ELit (LString "await")) (ELit (LString "a call does its I/O where it stands and returns its result, so drop `await`; `import async.{await}` is for a started `Task`"))) (ETuple (ELit (LString "assert")) (ELit (LString "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`")))))
 (DTypeSig false "noNullNote" (TyCon "String"))
 (DFunDef false "noNullNote" () (ELit (LString "Medaka has no null; a value that may be missing is an `Option`, `None` or `Some x`, and a container is tested with `isEmpty`")))
 (DTypeSig false "noExceptionsNote" (TyCon "String"))
@@ -1149,12 +1257,15 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "resErrorDedupKey" ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "resErrorCode") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EApp (EVar "resErrorLoc") (EVar "e"))))) (ELit (LString ""))))
 (DTypeSig false "backticked" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "backticked" ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "s")) (ELit (LString "`"))))
+(DTypeSig false "moduleImportChoices" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "moduleImportChoices" ((PVar "ms")) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "isImportSpelling")) (EVar "ms")) (arm (PList) () (EVar "None")) (arm (PVar "importable") () (EApp (EVar "Some") (EApp (EVar "orChoices") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EBinOp "++" (EBinOp "++" (ELit (LString "`import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))) (EVar "importable")))))))
 (DTypeSig false "importChoices" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "importChoices" ((PVar "n") (PVar "ms")) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "isImportSpelling")) (EVar "ms")) (arm (PList) () (EVar "None")) (arm (PVar "importable") () (EApp (EVar "Some") (EApp (EVar "orChoices") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "}`"))))) (EVar "importable")))))))
 (DTypeSig false "isImportSpelling" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isImportSpelling" ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "S.contains") (ELit (LString "/"))) (EVar "m"))))
 (DTypeSig true "spellImports" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "ResError") (TyCon "ResError"))))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnboundVariableExported" (PVar "n") (PVar "ms") (PVar "l"))) (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "l")))
+(DFunDef false "spellImports" ((PVar "spellingOf") (PCon "Within" (PVar "c") (PVar "e"))) (EApp (EApp (EVar "Within") (EVar "c")) (EApp (EApp (EVar "spellImports") (EVar "spellingOf")) (EVar "e"))))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnboundVariableRenamed" (PVar "n") (PVar "sug") (PVar "ms") (PVar "l"))) (EApp (EApp (EApp (EApp (EVar "UnboundVariableRenamed") (EVar "n")) (EVar "sug")) (EApp (EApp (EMethodRef "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "l")))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnknownTypeExported" (PVar "n") (PVar "ms") (PVar "l"))) (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "l")))
 (DFunDef false "spellImports" ((PVar "spellingOf") (PCon "UnboundQualifier" (PVar "q") (PVar "ms") (PVar "e"))) (EApp (EApp (EApp (EVar "UnboundQualifier") (EVar "q")) (EApp (EApp (EMethodRef "map") (EVar "spellingOf")) (EVar "ms"))) (EVar "e")))
@@ -1185,14 +1296,20 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PLit (LString "_")) PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `_`: ")) (EApp (EVar "$core.display") (EVar "placeholderNote"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PVar "n") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes")) (arm (PCon "Some" (PVar "note")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))))
+(DFunDef false "ppResError" ((PCon "Within" (PCon "InLibrary") (PVar "e"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "ppResError") (EVar "e")))) (EApp (EVar "libraryError") (EVar "e"))))
+(DFunDef false "ppResError" ((PCon "Within" (PCon "ColonPath") (PCon "TypeAsQualifier" (PVar "q") (PVar "member") (PVar "inPattern") PWild))) (EApp (EApp (EApp (EApp (EVar "typeAsQualifierText") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "")))) (EVar "q")) (EVar "member")) (EVar "inPattern")))
+(DFunDef false "ppResError" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "ppResError") (EVar "e")))
+(DFunDef false "ppResError" ((PCon "TypeAsValue" (PVar "n") (PVar "inPattern") PWild)) (EBlock (DoLet false false (PVar "what") (EIf (EVar "inPattern") (ELit (LString "unknown constructor")) (ELit (LString "unbound variable")))) (DoLet false false (PVar "spelling") (EIf (EBinOp "==" (EVar "n") (ELit (LString "Unit"))) (ELit (LString "; its value is written `()`")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type, not a value"))) (EApp (EVar "$core.display") (EVar "spelling"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableExported" (PVar "n") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableRenamed" (PVar "n") PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
-(DFunDef false "ppResError" ((PCon "UnboundVariableIsModule" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an imported module, not a value; a name of it is written `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or bound by `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}`"))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsModule" (PVar "n") (PVar "member") PWild)) (EBlock (DoLet false false (PVar "advice") (EMatch (EVar "member") (arm (POr (PCon "QualifiedMember" (PVar "name")) (PCon "ScopedMember" (PVar "name"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "write `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))) (arm (PCon "NoMember") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a name of it is written `")) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or bound by `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}`")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an imported module, not a value; "))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableIsField" (PVar "n") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
-(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") (PVar "ms") PWild)) (EBlock (DoLet false false (PVar "valueNote") (EMatch (EVar "ms") (arm (PList) () (ELit (LString ""))) (arm PWild () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; for a value named `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, add "))) (EVar "$sec$s")))) (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module this file does not import; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}` to bind a name of it"))) (EApp (EVar "$core.display") (EVar "valueNote"))) (ELit (LString ""))))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") PWild (PCon "ScopedMember" (PVar "name")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module, not a value, and does not define `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; write `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` alone"))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") PWild (PCon "QualifiedMember" (PVar "name")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module this file does not import; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, or `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EVar "dottedBare") (EVar "name")))) (ELit (LString "}` to bind the name alone"))))
+(DFunDef false "ppResError" ((PCon "UnboundVariableIsUnimportedModule" (PVar "n") (PVar "ms") (PCon "NoMember") PWild)) (EBlock (DoLet false false (PVar "valueNote") (EMatch (EVar "ms") (arm (PList) () (ELit (LString ""))) (arm PWild () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; for a value named `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, add "))) (EVar "$sec$s")))) (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a module this file does not import; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "n")))) (ELit (LString ".name`, or `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}` to bind a name of it"))) (EApp (EVar "$core.display") (EVar "valueNote"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundQualifiedElsewhere" (PVar "n") (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: the module that `"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "` names does not define `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`; write `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "` unqualified"))))
 (DFunDef false "ppResError" ((PCon "UnboundQualifiedMember" (PVar "n") (PVar "m") (PVar "b") PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` has no export `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`"))))
-(DFunDef false "ppResError" ((PCon "TypeAsQualifier" (PVar "q") (PVar "member") (PVar "inPattern") PWild)) (EBlock (DoLet false false (PVar "what") (EIf (EVar "inPattern") (ELit (LString "unknown constructor")) (ELit (LString "unbound variable")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "` is a type, not a module; write `"))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "` alone"))))))
+(DFunDef false "ppResError" ((PCon "TypeAsQualifier" (PVar "q") (PVar "member") (PVar "inPattern") PWild)) (EApp (EApp (EApp (EApp (EVar "typeAsQualifierText") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "")))) (EVar "q")) (EVar "member")) (EVar "inPattern")))
 (DFunDef false "ppResError" ((PCon "UnknownConstructor" (PVar "n") PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnknownTypeExported" (PVar "n") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown type `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnboundQualifier" PWild PWild (PVar "e"))) (EApp (EVar "ppResError") (EVar "e")))
@@ -1252,7 +1369,7 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "ppResError" ((PCon "AmbiguousType" (PVar "n") (PVar "mods") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous type: `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is brought into scope by "))) (EApp (EVar "$core.display") (EApp (EVar "ambigModPhrase") (EVar "mods")))) (ELit (LString "; qualify it with a module alias, `import <mod> as <alias>` then `<alias>."))) (EApp (EVar "$core.display") (EApp (EVar "dottedBare") (EVar "n")))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "UnboundAuthority" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown authority `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: an authority name must be bound to its left in the same signature, such as `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) -> <FileRead "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ">`; bind it there or write the label bare"))))
 (DFunDef false "ppResError" ((PCon "UnboundSuperVariable" (PVar "iface") (PVar "v") (PVar "params") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` in the `requires` clause of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "`"))))) (EVar "params"))))) (ELit (LString ")"))))
-(DFunDef false "ppResError" ((PCon "UnboundHeadVariable" (PVar "keyword") (PVar "name") (PVar "params") (PVar "v") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` is not a parameter of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; declare it on the head, `"))) (EApp (EVar "$core.display") (EVar "keyword"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EBinOp "++" (EVar "params") (EListLit (EVar "v"))))))) (ELit (LString " = ...`"))))
+(DFunDef false "ppResError" ((PCon "UnboundHeadVariable" (PVar "keyword") (PVar "name") (PVar "params") (PVar "v") PWild)) (EBlock (DoLet false false (PVar "remedy") (EApp (EApp (EVar "optionOr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "declare it on the head, `")) (EApp (EVar "$core.display") (EVar "keyword"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EBinOp "++" (EVar "params") (EListLit (EVar "v"))))))) (ELit (LString " = ...`")))) (EApp (EVar "lowerTypeHelp") (EVar "v")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` is not a parameter of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DFunDef false "ppResError" ((PCon "UnboundHeadRow" (PVar "keyword") (PVar "name") (PVar "params") (PVar "v") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect row variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` is not a parameter of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, so the row it ends would be read as closed; declare it on the head, `"))) (EApp (EVar "$core.display") (EVar "keyword"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EBinOp "++" (EVar "params") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString " : Effect)"))))))))) (ELit (LString " = ...`, or write the row without it"))))
 (DFunDef false "ppResError" ((PCon "UnboundRequireVariable" (PVar "req") (PVar "iface") (PVar "v") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "` of `requires "))) (EApp (EVar "$core.display") (EVar "req"))) (ELit (LString "` is not in the head of this `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`; a `requires` clause can only name the head's type variables"))))
 (DFunDef false "ppResError" ((PCon "MisplacedAuthorityBinder" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "a named argument `(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : ...)` can only be the argument of an arrow; move it to an arrow's argument position or drop the name"))))
@@ -1270,6 +1387,14 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "ppResError" ((PCon "ReassignImmutable" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot reassign `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: bindings are immutable; shadow it with `let "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = ...`, or make it a `Ref` and write `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " := ...`"))))
 (DFunDef false "ppResError" ((PCon "AssignUnbound" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is defined here to assign to; a definition inside a block starts with `let`, as in `let "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = ...`"))))
 (DFunDef false "ppResError" ((PCon "ForeignCall" PWild PWild (PVar "message") PWild)) (EVar "message"))
+(DTypeSig false "libraryError" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "libraryError" ((PCon "AbstractCtorUnbound" (PVar "n") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EApp (EVar "dottedBare") (EVar "n")))) (ELit (LString "` is exported abstractly by `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, so "))) (EApp (EVar "$core.display") (EApp (EVar "throughModule") (EVar "m")))) (ELit (LString "")))))
+(DFunDef false "libraryError" ((PCon "AbstractCtorImport" (PVar "n") (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a constructor of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`, which module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` exports abstractly, so "))) (EApp (EVar "$core.display") (EApp (EVar "throughModule") (EVar "m")))) (ELit (LString "")))))
+(DFunDef false "libraryError" ((PCon "AbstractFieldUse" (PVar "n") (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a field of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`, which module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` exports abstractly, so "))) (EApp (EVar "$core.display") (EApp (EVar "throughModule") (EVar "m")))) (ELit (LString "")))))
+(DFunDef false "libraryError" ((PCon "NoExportedConstructors" (PVar "n") (PVar "m") PWild (PCon "Some" (PTuple PWild (PCon "DeclAbstractData"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors from module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, which exports it abstractly; remove `(..)`")))))
+(DFunDef false "libraryError" (PWild) (EVar "None"))
+(DTypeSig false "throughModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "throughModule" ((PVar "m")) (EBinOp "++" (EBinOp "++" (ELit (LString "a value of it is made and read by the functions of `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` alone"))))
 (DTypeSig true "otherPlaces" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "otherPlaces" ((PCon "Repeated" (PVar "first") (PVar "others"))) (EApp (EApp (EVar "otherPlacesOf") (EVar "first")) (EVar "others")))
 (DFunDef false "otherPlaces" (PWild) (ELit (LString "")))
@@ -1285,9 +1410,11 @@ ownDeclText (Some (OwnCtorOf t l)) =
 (DFunDef false "resErrorCode" ((PCon "UnboundVariable" PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundVariableExported" PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundVariableRenamed" PWild PWild PWild PWild)) (EVar "RUnbound"))
-(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsModule" PWild PWild)) (EVar "RUnbound"))
+(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsModule" PWild PWild PWild)) (EVar "RUnbound"))
+(DFunDef false "resErrorCode" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "resErrorCode") (EVar "e")))
+(DFunDef false "resErrorCode" ((PCon "TypeAsValue" PWild (PVar "inPattern") PWild)) (EIf (EVar "inPattern") (EVar "RUnknownCtor") (EVar "RUnbound")))
 (DFunDef false "resErrorCode" ((PCon "UnboundVariableIsField" PWild PWild PWild)) (EVar "RUnbound"))
-(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild)) (EVar "RUnbound"))
+(DFunDef false "resErrorCode" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundQualifiedElsewhere" PWild PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "UnboundQualifiedMember" PWild PWild PWild PWild PWild)) (EVar "RUnbound"))
 (DFunDef false "resErrorCode" ((PCon "TypeAsQualifier" PWild PWild (PVar "inPattern") PWild)) (EIf (EVar "inPattern") (EVar "RUnknownCtor") (EVar "RUnbound")))

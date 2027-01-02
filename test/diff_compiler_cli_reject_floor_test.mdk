@@ -76,6 +76,27 @@ shArgs dir = [
   medakaBin (),
 ]
 
+test "a subcommand answers --help on stdout with exit 0" = withScratchDir
+  (dir =>
+    let asked =
+      map
+          (sub => ["gate", sub, "--help"])
+          [
+            "list", "run", "verify", "explain", "reach", "ci", "balance",
+            "budget"
+          ]
+        ++ [
+          ["gate", "balance", "--check", "-h"],
+          ["interface", "write", "--help"],
+          ["codemod", "effect-labels", "--help"],
+        ]
+    expectNoFailures
+      (filterMap
+        (argv => match probe dir argv
+          (0, out, "") if S.contains "Usage:" out => None
+          (code, _, err) => Some "\{S.unwords argv}: exit \{code}, \{err}")
+        asked))
+
 -- stdout of `medaka help`; a failing `help` yields no text, so the verb-count
 -- floors below are red rather than judging an error message as a usage block.
 helpOut : String -> <Exec, IO, FileRead, FileWrite> String

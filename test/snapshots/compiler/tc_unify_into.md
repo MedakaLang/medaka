@@ -1,5 +1,5 @@
 # META
-source_lines=280
+source_lines=285
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify_into: unification with a direction: a value flowing into a place of another type,
@@ -10,6 +10,7 @@ stages=DESUGAR,MARK
 --
 -- Closure rule: this module may not import `tc_scheme` or a module above it.
 
+import types.tc_authority_report.{labelHere}
 import types.tc_diag_text.{orderRefusal, orderRefusalMsg}
 import types.tc_unify.{unifyIn, bindVar, bindFrom, flowSides}
 import types.tc_types.{DynCtx(..), ModuleCtx}
@@ -21,7 +22,7 @@ import types.tc_mono.{
   monoHasPackedArrow, monoHasQualifier, spineHeadsClash, tyvarId
 }
 import types.tc_joins.{valueJoinOps}
-import types.tc_unify_authority.{wantAuthority, unifyIndex}
+import types.tc_unify_authority.{wantAuthority, wantAuthorityFrom, unifyIndex}
 import types.tc_held.{JoinContext(..)}
 import types.tc_vars.{
   freshAuthvar, occursAdjust, optionOrFresh, tyvarLevel, freshInferenceEffvar,
@@ -54,9 +55,13 @@ wantSlotAuthority mctx xt lower q = match slotOrderRefusal xt lower q
       (orderRefusalMsg
         mctx.mcCells.currentFn.value
         (ppAuthority (Ref noTypeNames) (Ref 0) q)
+        (labelHere mctx p)
         bound
         p)
-  None => wantAuthority mctx lower q
+  None => match normalize xt
+    TQual _ own if authIsTop lower =>
+      wantAuthorityFrom mctx None (Some own) False lower q
+    _ => wantAuthority mctx lower q
 
 -- A value whose type nothing has fixed yet takes the slot's underlying type
 -- [d] at an authority of its own, which the slot's judgment then holds under
@@ -283,6 +288,7 @@ unifySourceDomains dyn meeting arity owned actual =
       unifySourceDomains dyn later (arity - 1) result body
     _ => unifyIn dyn owned actual
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_authority_report") ((mem "labelHere" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "orderRefusal" false) (mem "orderRefusalMsg" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false) (mem "bindVar" false) (mem "bindFrom" false) (mem "flowSides" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" true) (mem "ModuleCtx" false))))
@@ -292,7 +298,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "tc_slot_variance") ((mem "SlotVariance" true) (mem "slotVariance" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "spineHeadsClash" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_joins") ((mem "valueJoinOps" false))))
-(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "wantAuthority" false) (mem "unifyIndex" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "wantAuthority" false) (mem "wantAuthorityFrom" false) (mem "unifyIndex" false))))
 (DUse false (UseGroup ("types" "tc_held") ((mem "JoinContext" true))))
 (DUse false (UseGroup ("types" "tc_vars") ((mem "freshAuthvar" false) (mem "occursAdjust" false) (mem "optionOrFresh" false) (mem "tyvarLevel" false) (mem "freshInferenceEffvar" false) (mem "openRow" false) (mem "freshVar" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -304,7 +310,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "effect_infer") ((mem "typeAuthority" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DTypeSig true "wantSlotAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
-(DFunDef false "wantSlotAuthority" ((PVar "mctx") (PVar "xt") (PVar "lower") (PVar "q")) (EMatch (EApp (EApp (EApp (EVar "slotOrderRefusal") (EVar "xt")) (EVar "lower")) (EVar "q")) (arm (PCon "Some" (PTuple (PVar "p") (PVar "bound"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EVar "orderRefusalMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EApp (EApp (EVar "ppAuthority") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "q"))) (EVar "bound")) (EVar "p")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "lower")) (EVar "q")))))
+(DFunDef false "wantSlotAuthority" ((PVar "mctx") (PVar "xt") (PVar "lower") (PVar "q")) (EMatch (EApp (EApp (EApp (EVar "slotOrderRefusal") (EVar "xt")) (EVar "lower")) (EVar "q")) (arm (PCon "Some" (PTuple (PVar "p") (PVar "bound"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EVar "orderRefusalMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EApp (EApp (EVar "ppAuthority") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "q"))) (EApp (EApp (EVar "labelHere") (EVar "mctx")) (EVar "p"))) (EVar "bound")) (EVar "p")))) (arm (PCon "None") () (EMatch (EApp (EVar "normalize") (EVar "xt")) (arm (PCon "TQual" PWild (PVar "own")) ((GBool (EApp (EVar "authIsTop") (EVar "lower")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EVar "None")) (EApp (EVar "Some") (EVar "own"))) (EVar "False")) (EVar "lower")) (EVar "q"))) (arm PWild () (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "lower")) (EVar "q")))))))
 (DTypeSig true "unknownAtSlot" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
 (DFunDef false "unknownAtSlot" ((PVar "dyn") (PVar "xt") (PVar "d") (PVar "q")) (EMatch (EApp (EVar "normalize") (EVar "xt")) (arm (PCon "TVar" PWild) () (EBlock (DoLet false false (PVar "own") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshAuthvar") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "None")))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "xt")) (EApp (EApp (EVar "TQual") (EVar "d")) (EVar "own")))))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "slotOrderRefusal" (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "Param") (TyCon "Param")))))))
@@ -350,6 +356,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "unifySourceDomains" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Mono") (TyCon "DynCtx"))) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))))
 (DFunDef false "unifySourceDomains" ((PVar "dyn") (PVar "meeting") (PVar "arity") (PVar "owned") (PVar "actual")) (EIf (EBinOp "<=" (EVar "arity") (ELit (LInt 0))) (ELit LUnit) (EMatch (ETuple (EApp (EVar "normalize") (EVar "owned")) (EApp (EVar "normalize") (EVar "actual"))) (arm (PTuple (PCon "TFun" (PVar "domain") PWild (PVar "result")) (PCon "TFun" (PVar "param") PWild (PVar "body"))) () (EBlock (DoLet false false (PTuple (PVar "here") (PVar "later")) (EMatch (EVar "meeting") (arm (PCons (PVar "at") (PVar "rest")) () (ETuple (EApp (EVar "at") (EVar "domain")) (EVar "rest"))) (arm (PList) () (ETuple (EVar "dyn") (EListLit))))) (DoLet false false (PTuple (PVar "taken") (PVar "given")) (EApp (EApp (EApp (EVar "flowSides") (EVar "here")) (EVar "param")) (EVar "domain"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "here")) (EVar "given")) (EVar "taken"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifySourceDomains") (EVar "dyn")) (EVar "later")) (EBinOp "-" (EVar "arity") (ELit (LInt 1)))) (EVar "result")) (EVar "body"))))) (arm PWild () (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "owned")) (EVar "actual"))))))
 # MARK
+(DUse false (UseGroup ("types" "tc_authority_report") ((mem "labelHere" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "orderRefusal" false) (mem "orderRefusalMsg" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false) (mem "bindVar" false) (mem "bindFrom" false) (mem "flowSides" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" true) (mem "ModuleCtx" false))))
@@ -359,7 +366,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "tc_slot_variance") ((mem "SlotVariance" true) (mem "slotVariance" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "spineHeadsClash" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_joins") ((mem "valueJoinOps" false))))
-(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "wantAuthority" false) (mem "unifyIndex" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "wantAuthority" false) (mem "wantAuthorityFrom" false) (mem "unifyIndex" false))))
 (DUse false (UseGroup ("types" "tc_held") ((mem "JoinContext" true))))
 (DUse false (UseGroup ("types" "tc_vars") ((mem "freshAuthvar" false) (mem "occursAdjust" false) (mem "optionOrFresh" false) (mem "tyvarLevel" false) (mem "freshInferenceEffvar" false) (mem "openRow" false) (mem "freshVar" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -371,7 +378,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "effect_infer") ((mem "typeAuthority" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DTypeSig true "wantSlotAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
-(DFunDef false "wantSlotAuthority" ((PVar "mctx") (PVar "xt") (PVar "lower") (PVar "q")) (EMatch (EApp (EApp (EApp (EVar "slotOrderRefusal") (EVar "xt")) (EVar "lower")) (EVar "q")) (arm (PCon "Some" (PTuple (PVar "p") (PVar "bound"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EVar "orderRefusalMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EApp (EApp (EVar "ppAuthority") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "q"))) (EVar "bound")) (EVar "p")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "lower")) (EVar "q")))))
+(DFunDef false "wantSlotAuthority" ((PVar "mctx") (PVar "xt") (PVar "lower") (PVar "q")) (EMatch (EApp (EApp (EApp (EVar "slotOrderRefusal") (EVar "xt")) (EVar "lower")) (EVar "q")) (arm (PCon "Some" (PTuple (PVar "p") (PVar "bound"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EVar "orderRefusalMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EApp (EApp (EVar "ppAuthority") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "q"))) (EApp (EApp (EVar "labelHere") (EVar "mctx")) (EVar "p"))) (EVar "bound")) (EVar "p")))) (arm (PCon "None") () (EMatch (EApp (EVar "normalize") (EVar "xt")) (arm (PCon "TQual" PWild (PVar "own")) ((GBool (EApp (EVar "authIsTop") (EVar "lower")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EVar "None")) (EApp (EVar "Some") (EVar "own"))) (EVar "False")) (EVar "lower")) (EVar "q"))) (arm PWild () (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "lower")) (EVar "q")))))))
 (DTypeSig true "unknownAtSlot" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
 (DFunDef false "unknownAtSlot" ((PVar "dyn") (PVar "xt") (PVar "d") (PVar "q")) (EMatch (EApp (EVar "normalize") (EVar "xt")) (arm (PCon "TVar" PWild) () (EBlock (DoLet false false (PVar "own") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshAuthvar") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "None")))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "xt")) (EApp (EApp (EVar "TQual") (EVar "d")) (EVar "own")))))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "slotOrderRefusal" (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "Param") (TyCon "Param")))))))

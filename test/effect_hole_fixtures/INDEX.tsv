@@ -26,9 +26,9 @@
 3502	misapplied	yes	h3502	T-EFFECT-LEAK	an unbound authority variable was solved to an exact element after an append
 3523	misapplied	yes	h3523	T-EFFECT-LEAK	a repeated variable in an impl head matched whatever its rows and authorities
 3544	misapplied	awaits:domains	-	-	two Product labels were taken for one domain
-3564	wrong-rule	awaits:paths	-	-	a .. segment walked out of a prefix bound
+3564	wrong-rule	yes	h3564	run:ENOTCAPABLE	a .. segment walked out of a prefix bound
 3626	misapplied	awaits:kinds	-	-	an alias of a row-wrapped type gave no row where it was used
-3636	wrong-rule	awaits:paths	-	-	the prefix order was textual, so data/../x lay within data/*
+3636	wrong-rule	yes	h3636	T-EFFECT-LEAK	the prefix order was textual, so data/../x lay within data/*
 4828	misapplied	awaits:kinds	-	-	an effect-kinded interface variable was accepted at the wrong arity
 5292	misapplied	yes	h5292	T-EFFECT-LEAK	an impl was chosen without comparing the arrow rows of its head
 5293	misapplied	yes	h5293	T-EFFECT-LAUNDER	an impl head's row variable was not rigid in the method body
@@ -36,5 +36,6 @@
 5318	misapplied	yes	h5318	T-AUTHORITY	an instance at an unqualified type answered a goal at a qualified one
 5926	wrong-rule	awaits:domains	-	-	a path authority reached a text label of the same spelling under a constructor
 5944	wrong-rule	awaits:externs	-	-	an extern's binding ran on a host its row did not name
-6027	wrong-rule	awaits:paths	-	-	an append took a declared bound's spelling for the value's
-6170	wrong-rule	awaits:paths	-	-	a Net pattern ending in ..* admitted dot segments
+6027	wrong-rule	yes	h6027	T-EFFECT-LEAK	an append took a declared bound's spelling for the value's
+6170	wrong-rule	awaits:net-paths	-	-	a Net pattern ending in ..* admitted dot segments
+6326	guard	yes	h6326	T-AUTHORITY	an instance whose interface gives its parameter back, at a goal at a narrower text (never accepted: the limit of the rule that lets an instance serve such a goal)

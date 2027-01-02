@@ -49,7 +49,8 @@ import driver.module_trust.{
   EntryTrust(..), entryTrust, projectTrust, stdlibOwnership
 }
 import driver.load_records.{LoadedDecls(..), idAndDecls}
-import driver.load_error.{loadErrorMessage}
+import driver.load_error.{codedLoadErrorMessage}
+import driver.parse_diag_adapter.{codedParseError}
 import driver.loader.{
   JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
 }
@@ -245,7 +246,7 @@ importedModules roots parsed source =
       stdinEntry
       roots
   match load.jlResult
-    Err fault => Err (loadErrorMessage fault)
+    Err fault => Err (codedLoadErrorMessage fault)
     Ok (modules, _) => Ok (
       filter (m => m.path /= stdinEntry && m.modId /= "core") modules,
       load.jlSources,
@@ -380,8 +381,8 @@ printParseErr prefix e =
   let line = parseErrorLine e
   let col = parseErrorCol e
   let adjusted = if line == 1 then max 0 (col - prefix) else col
-  ePutStrLn
-    "<repl>:\{intToString line}:\{intToString adjusted}: \{parseErrorMessage e}"
+  let said = codedParseError e (parseErrorMessage e)
+  ePutStrLn "<repl>:\{intToString line}:\{intToString adjusted}: \{said}"
 
 -- ── Process a declaration input ───────────────────────────────────────────
 -- A top-level value binding is initialised when the program starts, and an

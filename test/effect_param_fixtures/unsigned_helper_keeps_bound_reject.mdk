@@ -1,0 +1,17 @@
+-- `mk` has no signature, so its map's keys are at the bound of the one key it puts
+-- in: hashing a key takes it in and asks for no wider type.  `main` then puts in a
+-- key outside that bound.
+import hash_map.{HashMap}
+
+cfg : String @FileRead "cfg/*"
+cfg = "cfg/a"
+
+mk _ =
+  let m = HashMap.new ()
+  HashMap.insertInPlace cfg 1 m
+  m
+
+main =
+  let m = mk ()
+  HashMap.insertInPlace "b" 2 m
+  println (HashMap.size m)

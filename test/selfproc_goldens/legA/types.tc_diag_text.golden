@@ -148,6 +148,7 @@ implTupleHeadKindMsg : String -> Int -> List Kind -> String
 indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : String -> List Atom -> List Atom -> String
 indexedKindClause : List Kind -> String
+insideText : String -> String
 instanceHeadDiffersMsg : String -> List Mono -> List Mono -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
@@ -160,6 +161,7 @@ isTupleTyName : String -> Bool
 joinAnd : List String -> String
 joinDomainMsg : List String -> String
 joinMismatchMsg : String -> String -> String
+joinedStatementText : String -> Int -> String
 kindDomainName : Kind -> String
 kindName : Kind -> String
 labelOriginPhrase : String -> Atom -> String
@@ -172,7 +174,6 @@ locKey : Option Loc -> String
 locWithin : Loc -> Loc -> Bool
 localCyclicValueMsg : String -> List String -> List String -> String
 lowerTypeNote : List String -> String
-lowerTypes : List (String, String)
 mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
@@ -205,7 +206,8 @@ optionOfOtherHint : Mono -> Mono -> Option String
 optionResultHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
 orderRefusal : Authority -> Authority -> Option Param
-orderRefusalMsg : String -> String -> Param -> Param -> String
+orderRefusalMsg : String -> String -> Option String -> Param -> Param -> String
+orderRemedy : Option String -> Param -> String
 orderWord : String -> String
 ordinalSentinelMsg : String
 ordinalWord : Int -> String
@@ -218,6 +220,7 @@ paramVarianceMismatchMsg : String -> List Atom -> List Atom -> String
 parameterCount : Int -> String
 parserHead : HeadKey
 partialExistentialUpdateMsg : String -> List String -> String
+pastRootHelp : String -> String
 pathRefusalClause : List Atom -> List Atom -> String
 pathRefusalText : PathRefusal -> String
 patternArityMsg : String -> Int -> Int -> String
@@ -226,6 +229,7 @@ patternIndexMsg : Authority -> String
 performingLocalHelp : String -> String
 phantomExportMsg : String -> String -> String -> Bool -> String
 pinsTyvarMsg : String -> Ty -> List String -> String
+plainDoHelp : String
 ppHeadArg : Ty -> String
 preludeHeadIs : String -> Mono -> Bool
 prependConflict : Option String -> List TcDiag -> List TcDiag
@@ -249,12 +253,15 @@ repeatedFieldMsg : String -> String -> String
 repeatedPatFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
 residualFailureMsg : String -> String -> String -> String
+residualOrderMsg : String -> String -> Option String -> Param -> Param -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
+rowLeakMsg : RowLeak -> String
 rowText : String -> String
 rowUnderRowMsg : ShownRow -> ShownRow -> String
 sameBinderName : Authority -> Authority -> Bool
 sameSpelledTypes : Mono -> Mono -> Option HeadClash
 sameSpellingHint : String -> Mono -> Mono -> Option String
+selfCallNote : String -> String -> String
 sequencingIfaceOf : String -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
@@ -267,7 +274,7 @@ sigOverExpansiveMsg : String -> Ty -> Option String -> String
 sigTooGeneralMsg : String -> Ty -> String
 sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> String -> Bool -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
-signatureRowHelp : String -> String -> List Atom -> List Atom -> Option String -> String
+signatureRowHelp : String -> String -> List Atom -> List Atom -> Option String -> Option (String, String) -> String
 starSpelling : String -> Option String -> String
 startKey : Loc -> Int
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
@@ -277,6 +284,7 @@ stringCharsHelp : String
 stringContainerHint : Mono -> Mono -> Option String
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String
+swappedArgumentsHelp : Option String -> Bool -> String
 takesRow : List Kind -> Bool
 tcDiagGoalKey : (String, TcDiag) -> String
 thenableArgHint : String -> String
@@ -302,16 +310,15 @@ undecidedPredicateMsg : String -> List (Int, String) -> String -> List (List Mon
 undeclaredFieldMsg : String -> Option String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String
+unitTwinText : String -> Option String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String
 unknownValueClause : List Atom -> List Atom -> String
-unplacedParam : String -> String -> String
-unplacedParamMsg : String -> String -> String
-unplacedParamProblem : String -> Option String
 unqualified : Mono -> Mono
 unreachableAltWarning : DeadAlt -> String
 unreachableArmWarning : String
+unreadResultNote : String -> String -> String
 updateMultiCtorMsg : String -> String -> String -> List String -> List String -> String
 variantUpdateBaseHelp : Option String -> String -> Option String -> String
 variantUpdateBaseMsg : Option String -> String -> String -> List String -> String

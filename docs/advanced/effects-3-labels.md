@@ -41,17 +41,17 @@ that. `Audit` above is pure Medaka, and it still tracks: a function that calls
 `audit` without declaring `Audit` is refused,
 
 ```
-error: labels.mdk:8:8: performs <Audit> where only <Stdout> is allowed
+error: labels.mdk:8:8: performs <Audit> where only <Stdout> is allowed [T-EFFECT-LEAK]
   |
 8 |   audit "transfer \{amount}"
   |         ^
-  help: `transfer`'s signature declares <Stdout>, and a signature names every effect its body performs
+  help: `transfer`'s signature declares <Stdout>, and a signature names every effect its body performs; `Audit` comes from `audit`
 ```
 
 and so is a row that mentions a label nobody declared:
 
 ```
-error: labels.mdk:1:19: unknown effect `Audit`
+error: labels.mdk:1:19: unknown effect `Audit` [R-UNKNOWN-EFFECT]
   |
 1 | audit : String -> <Audit> Unit
   |                    ^
@@ -62,7 +62,7 @@ twelve, unless a target narrows it) and nothing else, so a function that calls `
 refused the same way:
 
 ```
-error: labels.mdk:8:8: performs <Audit> where only <IO> is allowed
+error: labels.mdk:8:8: performs <Audit> where only <IO> is allowed [T-EFFECT-LEAK]
   |
 8 |   audit "x"
   |         ^
@@ -105,7 +105,7 @@ declare an `Audit` have declared two different labels. Import both and a row tha
 says `<Audit>` is refused rather than guessed at:
 
 ```
-error: labels.mdk:4:18: ambiguous effect label: `Audit` is declared by both `a` and `b`, and both are in scope; name the one you mean in one import, `import a.{Audit}` or `import b.{Audit}`, and in no other
+error: labels.mdk:4:18: ambiguous effect label: `Audit` is declared by both `a` and `b`, and both are in scope; name the one you mean in one import, `import a.{Audit}` or `import b.{Audit}`, and in no other [R-AMBIGUOUS-EFFECT]
   |
 4 | both : String -> <Audit> Unit
   |                   ^
@@ -294,7 +294,7 @@ An `extern` you declare yourself is a call into C, and the compiler makes you sa
 so. The row must name `FFI`:
 
 ```
-error: ffi.mdk:1:14: foreign declaration `cAbs` does not name the `FFI` effect in its result row; write `<FFI "c">` joined with whatever else the row names, such as `<FFI "c", Net "a.com/*">`
+error: ffi.mdk:1:14: foreign declaration `cAbs` does not name the `FFI` effect in its result row; write `<FFI "c">` joined with whatever else the row names, such as `<FFI "c", Net "a.com/*">` [T-FFI-UNLABELLED]
   |
 1 | extern cAbs : Int -> Int
   |               ^
@@ -340,7 +340,7 @@ type.
 function:
 
 ```
-error: ffi.mdk:4:17: performs <FFI "c"> where only <IO> is allowed
+error: ffi.mdk:4:17: performs <FFI "c"> where only <IO> is allowed [T-EFFECT-LEAK]
   |
 4 | wrapped n = cAbs n
   |                  ^
@@ -360,7 +360,7 @@ is a foreign function of your own, even when it is spelled like a catalog extern
 so it must name `FFI` like any other:
 
 ```
-error: ffi.mdk:1:18: foreign declaration `putStrLn` does not name the `FFI` effect in its result row; write `<FFI "c">` joined with whatever else the row names, such as `<FFI "c", Net "a.com/*">`
+error: ffi.mdk:1:18: foreign declaration `putStrLn` does not name the `FFI` effect in its result row; write `<FFI "c">` joined with whatever else the row names, such as `<FFI "c", Net "a.com/*">` [T-FFI-UNLABELLED]
   |
 1 | extern putStrLn : String -> <> Unit
   |                   ^

@@ -1,17 +1,18 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_slot.mdk:4:32: type mismatch: a Unit vs Unit
+error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_slot.mdk:4:32: type mismatch: a Unit vs Unit [T-TYPE-MISMATCH]
   |
 4 | main = println (f (x => forEach (y => println y) [x]))
   |                                 ^
-  help: `a Unit` is a value whose type implements `Thenable`, and `Unit` is not
-error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_slot.mdk:4:18: type mismatch: Unit vs a Unit
+  help: `forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`
+error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_slot.mdk:4:18: type mismatch: Unit vs a Unit [T-TYPE-MISMATCH]
   |
 4 | main = println (f (x => forEach (y => println y) [x]))
   |                   ^
   help: `a Unit` is a value whose type implements `Thenable`, and `Unit` is not
-error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_slot.mdk:4:46: performs <Stdout> where only <> is allowed
+error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_slot.mdk:4:46: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 4 | main = println (f (x => forEach (y => println y) [x]))
   |                                               ^
+  help: `Stdout` comes from `println`

@@ -104,9 +104,19 @@ verbatim.
   `MEDAKA_SEED`); one worked example per task class (file edit, repo census,
   run-and-compare, JSON report); the first-round-trip facts (plain block, `Result`
   statements, effect rows, imports, floats, regex, `replaceFirst`, `lines`); what
-  `medaka run` cannot do (no tail calls, no `runCommand`); a Python/shell → Medaka
-  cheat sheet of the thirty most frequent idioms.
+  `medaka run` cannot do (no tail calls, no `runCommand`).
 - Defer: the exec policy for `run`, and the standard library reference (link).
+
+## Pages outside the sequence
+- `one-page.md`: syntax, everyday names, effect labels and foreign habits, at most
+  16,000 bytes. Its whole program is `test/guide_scripts/active.mdk`.
+- `install.md`: building from source, and editors.
+- `from-python.md`: the table of Python and shell idioms, held to
+  `test/guide_scripts/cheat.mdk` and `cheat_proc.mdk`.
+- `recipes.md`: ten complete programs for common jobs that chapter 11 does not cover.
+- `from-rust.md`, `from-typescript.md`: what differs for those readers, and a table of
+  idioms held to `test/guide_scripts/rust_idioms.mdk` and `ts_idioms.mdk`.
+- `haskell-ocaml-delta.md`: what differs for Haskell and OCaml readers.
 
 ---
 

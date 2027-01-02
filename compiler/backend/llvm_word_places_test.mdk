@@ -1,0 +1,129 @@
+-- No native function takes an argument on the stack (backend/llvm_word_places.mdk).
+
+import backend.llvm_emit_test_support_test.{llWithEvidence}
+import backend.llvm_symbols.{LlvmParam(..)}
+import backend.llvm_word_places.{WordPlace(..), placeWords, placedParams}
+import list.{replicate, take, zip}
+import string.{contains, lines, split}
+import test.{expectAll, expectEach, expectEqual, expectTrue}
+
+words : Int -> List String
+words n = replicate n "i64"
+
+doubles : Int -> List String
+doubles n = replicate n "double"
+
+test "six words keep their registers and the next eight take floating-point ones" = expectEach
+  [
+    ("six", expectEqual (replicate 6 OwnRegister) (placeWords (words 6))),
+    (
+      "fourteen",
+      expectEqual
+        (replicate 6 OwnRegister ++ replicate 8 FloatRegister)
+        (placeWords (words 14)),
+    ),
+    (
+      "fifteen, one integer register of which holds the spill cell",
+      expectEqual
+        (replicate 5 OwnRegister
+          ++ replicate 8 FloatRegister
+          ++ [SpillCell 1, SpillCell 2])
+        (placeWords (words 15)),
+    ),
+  ]
+
+test "a word moves only to a register no double needs" = expectEach [
+  (
+    "two words past six before seven doubles",
+    expectEqual
+      (replicate 5 OwnRegister
+        ++ [FloatRegister, SpillCell 1, SpillCell 2]
+        ++ replicate 7 OwnRegister)
+      (placeWords (words 8 ++ doubles 7)),
+  ),
+  (
+    "nine doubles",
+    expectEqual
+      (replicate 8 OwnRegister ++ [SpillCell 1])
+      (placeWords (doubles 9)),
+  ),
+]
+
+test "a narrow integer keeps its register before any word" =
+  expectEqual
+    (replicate 5 OwnRegister ++ [FloatRegister, OwnRegister])
+    (placeWords (words 6 ++ ["i32"]))
+
+-- How many arguments of these types x86-64 passes on the stack.
+stackArguments : List String -> Int
+stackArguments types =
+  let floats = count (== "double") types
+  max 0 (floats - 8) + max 0 (length types - floats - 6)
+
+-- The types a function of [types] is written with.
+writtenTypes : List String -> List String
+writtenTypes types =
+  let params =
+    map
+      ((ty, i) => LlvmParam ty "%p\{intToString i}")
+      (zip types [0..length types])
+  map ((LlvmParam ty _) => ty) (fst (placedParams params))
+
+prop "no mix of argument types is passed on the stack" (kinds : List Int) =
+  stackArguments (writtenTypes (map typeOf kinds)) == 0
+
+typeOf : Int -> String
+typeOf kind = match kind % 4
+  0 => "double"
+  1 => "i32"
+  _ => "i64"
+
+test "a moved word reaches its name through memory" =
+  let params = map (i => LlvmParam "i64" "%a\{intToString i}") [0..7]
+  expectEqual
+    (
+      take 6 params ++ [LlvmParam "double" "%a6.moved"],
+      [
+        "  %a6.at = alloca double",
+        "  store double %a6.moved, ptr %a6.at",
+        "  %a6 = load i64, ptr %a6.at",
+      ],
+    )
+    (placedParams params)
+
+wideSrc : String
+wideSrc =
+  """
+seven : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int
+seven a b c d e f g = if a <= 0 then g else two (a - 1) (b + c + d + e + f)
+
+two : Int -> Int -> Int
+two a b = sixteen a b 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+
+sixteen : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int
+sixteen a b c d e f g h i j k l m n o p = seven (a + h + i + j + k + l + m) b c d e f (g + n + o + p)
+
+pick : (Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int) -> Int -> Int
+pick f x = f x 1 2 3 4 5 6
+
+main = pick seven 3
+"""
+
+-- The argument types on [line] after `tailcc`, a define's or a call's.
+nativeTypes : String -> Option (List String)
+nativeTypes line = match split " tailcc " line
+  [_, rest] => match split "(" rest
+    _ :: args :: _ => Some (flatMap firstWord (split ", " args))
+    _ => None
+  _ => None
+  where
+    firstWord arg = take 1 (split " " arg)
+
+test "no define and no call of an emitted module passes an argument on the stack" =
+  let ll = llWithEvidence wideSrc
+  let native = filterMap nativeTypes (lines ll)
+  expectAll [
+    expectTrue (any (types => length types == 7) native),
+    expectTrue (contains "@mdk_alloc_fields(i64 32)" ll),
+    expectEqual [] (filter (types => stackArguments types > 0) native),
+  ]

@@ -9,34 +9,49 @@ ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
 checkEffect : Option Loc -> Env -> String -> List ResError
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
+containerMember : Env -> Scope -> String -> Option String
 ctorHomeIn : Env -> String -> String -> List (String, String)
 ctorHomes : Env -> String -> List (String, String)
 ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
 declaresCtor : Env -> String -> (String, TypeDeclKind) -> Bool
+exportFor : String -> List String -> String -> Option String
 exportedTypeNames : List Decl -> List String
 exportedValueNames : List Decl -> List String
+foreignQualifier : Env -> String -> String -> Option String
+foreignQualifierHint : String -> Option Loc -> String -> String -> (String, List String) -> Option ResError
 hintFromExports : List (String, List String) -> ResError -> ResError
 hintableName : ResError -> List String
 hintableUnboundNames : List ResError -> List String
+importedMember : Env -> String -> (String, List String) -> Option String
 importsNewtypeCtor : Env -> String -> Bool
 internalAccessError : Env -> String -> Option Loc -> ResError
 isImportedModuleName : Env -> String -> Bool
+isMeantIn : Option (List String) -> String -> Bool
 isModId : String -> (String, List String) -> Bool
+joinedMember : String -> String -> Option String
 lowerFirst : String -> String
 matchesExport : String -> (String, List String) -> List String
 memberAfter : String -> String -> Option String
 memberGuesses : String -> List String
+memberHome : String -> (String, List String) -> Option (String, String)
+memberOf : String -> ModuleExports -> String -> Option String
 memberSuggestion : Env -> Scope -> ModuleExports -> String -> String -> Option String
 missingMember : Env -> Scope -> ModuleExports -> String -> String -> String -> Option Loc -> ResError
 modulesExportingName : Env -> String -> List String
+nearName : Option Loc -> Env -> Scope -> String -> ResError
 preludeAlias : Env -> Scope -> String -> Option String
 publicTwin : List (String, List String) -> String -> Option (String, String)
 qualifiedParts : String -> Option (String, String)
+qualifierHere : Env -> String -> String
 readsTypeAsModule : Env -> Scope -> String -> String -> Bool
+receiverError : Env -> Scope -> String -> ResError -> ResError
+receiverHint : List (String, List String) -> String -> Option String -> ResError -> ResError
 refusedCtorOccurrence : Env -> String -> Bool
-renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
+renamedHint : List (String, List String) -> String -> Option Loc -> Option ResError
 renamedIn : Env -> String -> Option (String, List String)
 repeatShared : Env -> String -> List String -> List String
+resErrorReceiver : ResError -> Option String
+scopedMember : Env -> Scope -> String -> Option String
 surfaceBindsAlone : Env -> String -> String -> Bool
 tailGuesses : List Char -> List String
 twinIn : String -> (String, List String) -> Option (String, String)
@@ -45,8 +60,11 @@ typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundReceiver : Env -> Scope -> String -> String -> Option Loc -> Option String -> ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
+withCallElsewhere : String -> String -> ResError -> ResError
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withheldCtorOf : Env -> String -> Option (String, String)
+withheldType : ResError -> Option (String, String)

@@ -2,6 +2,13 @@
 
 A calendar date, with no time of day.
 
+Import it in either form:
+
+```
+import time.date                   -- Date.parseIso
+import time.date.{Date, parseIso}  -- parseIso
+```
+
 A `Date` is always a day the proleptic Gregorian calendar has, in a year
 from -999999 to 999999; year 0 is the year before year 1. `fromYmd` builds
 one from a year, a month and a day and answers `None` for a day that does
@@ -27,6 +34,8 @@ Dates compare in chronological order.
 
 Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-date)
 
+[Source of `Date`](../../stdlib/time/date.mdk#L29)
+
 ## `Weekday`
 
 ```
@@ -43,6 +52,8 @@ data Weekday
 A day of the week, in ISO 8601 order: Monday first, Sunday last.
 
 Instances: `Eq`, `Ord`, `Debug`
+
+[Source of `Weekday`](../../stdlib/time/date.mdk#L36)
 
 ## `isLeapYear`
 
@@ -62,12 +73,16 @@ False
 True
 ```
 
+[Source of `isLeapYear`](../../stdlib/time/date.mdk#L92)
+
 ## `fromYmd`
 
 ```
 fromYmd : Int -> Int -> Int -> Option Date
 fromYmd y m d
 ```
+
+Types: [`Option`](core.md#option)
 
 The date with this year, month and day, or `None` when there is none.
 
@@ -83,6 +98,8 @@ None
 None
 ```
 
+[Source of `fromYmd`](../../stdlib/time/date.mdk#L114)
+
 ## `year`
 
 ```
@@ -96,6 +113,8 @@ The year of the date. Year 0 is the year before year 1.
 > year (fromEpochDays 0)
 1970
 ```
+
+[Source of `year`](../../stdlib/time/date.mdk#L131)
 
 ## `month`
 
@@ -111,6 +130,8 @@ The month of the date, from 1 for January to 12.
 2
 ```
 
+[Source of `month`](../../stdlib/time/date.mdk#L139)
+
 ## `day`
 
 ```
@@ -124,6 +145,8 @@ The day of the month, from 1.
 > day (fromEpochDays 31)
 1
 ```
+
+[Source of `day`](../../stdlib/time/date.mdk#L147)
 
 ## `fromEpochDays`
 
@@ -146,6 +169,8 @@ Panics when the date is outside the years -999999 to 999999.
 "1969-12-31"
 ```
 
+[Source of `fromEpochDays`](../../stdlib/time/date.mdk#L168)
+
 ## `toEpochDays`
 
 ```
@@ -160,6 +185,8 @@ inverse of `fromEpochDays`.
 > map toEpochDays (fromYmd 2024 2 29)
 Some 19782
 ```
+
+[Source of `toEpochDays`](../../stdlib/time/date.mdk#L181)
 
 ## `addDays`
 
@@ -179,6 +206,8 @@ Some "2024-02-29"
 > map (d => formatIso (addDays (0 - 1) d)) (fromYmd 2024 1 1)
 Some "2023-12-31"
 ```
+
+[Source of `addDays`](../../stdlib/time/date.mdk#L194)
 
 ## `addMonths`
 
@@ -202,6 +231,8 @@ Some "2024-02-29"
 Some "2023-11-15"
 ```
 
+[Source of `addMonths`](../../stdlib/time/date.mdk#L219)
+
 ## `addYears`
 
 ```
@@ -224,6 +255,8 @@ Some "2025-02-28"
 Some "2028-02-29"
 ```
 
+[Source of `addYears`](../../stdlib/time/date.mdk#L241)
+
 ## `daysBetween`
 
 ```
@@ -241,12 +274,16 @@ earlier.
 365
 ```
 
+[Source of `daysBetween`](../../stdlib/time/date.mdk#L256)
+
 ## `weekday`
 
 ```
 weekday : Date -> Weekday
 weekday d
 ```
+
+Types: [`Weekday`](#weekday)
 
 The day of the week of the date.
 
@@ -256,6 +293,8 @@ Thursday
 > map weekday (fromYmd 2000 2 29)
 Some Tuesday
 ```
+
+[Source of `weekday`](../../stdlib/time/date.mdk#L266)
 
 ## `dayOfYear`
 
@@ -274,6 +313,8 @@ on December 31st of a leap year.
 Some 366
 ```
 
+[Source of `dayOfYear`](../../stdlib/time/date.mdk#L284)
+
 ## `daysInMonth`
 
 ```
@@ -289,6 +330,8 @@ Some 29
 > map daysInMonth (fromYmd 2023 2 1)
 Some 28
 ```
+
+[Source of `daysInMonth`](../../stdlib/time/date.mdk#L294)
 
 ## `formatIso`
 
@@ -311,12 +354,16 @@ Some "-0044-03-15"
 Some "+12345-01-01"
 ```
 
+[Source of `formatIso`](../../stdlib/time/date.mdk#L320)
+
 ## `parseIso`
 
 ```
 parseIso : String -> Option Date
 parseIso s
 ```
+
+Types: [`Option`](core.md#option)
 
 The date written in ISO 8601 form, `YYYY-MM-DD`, or `None`.
 
@@ -336,6 +383,8 @@ None
 None
 ```
 
+[Source of `parseIso`](../../stdlib/time/date.mdk#L343)
+
 ## `today`
 
 ```
@@ -345,6 +394,14 @@ today u
 
 Today's date in UTC.
 
+```medaka
+import time.date.{addDays, formatIso, today}
+
+main = println "due on \{formatIso (addDays 14 (today ()))}"
+```
+
+[Source of `today`](../../stdlib/time/date.mdk#L367)
+
 ## Instances
 
 ### `Display Date`
@@ -353,5 +410,9 @@ Today's date in UTC.
 impl Display Date
 ```
 
+Types: [`Display`](core.md#display)
+
 `display` renders a date in ISO 8601 form, like `formatIso`.
+
+[Source of `Display Date`](../../stdlib/time/date.mdk#L357)
 

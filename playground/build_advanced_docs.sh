@@ -38,13 +38,18 @@ exec node "$SCRIPT_DIR/render_docs.mjs" \
   --out "$OUT" \
   --title "Medaka: Advanced Topics" \
   --repo-root "$REPO_ROOT" \
-  --nav-link "Guide=../guide/index.html" \
-  --nav-link "Stdlib=../stdlib/index.html" \
-  --nav-link "Blog=../blog/index.html" \
-  --nav-link "GitHub=https://github.com/MedakaLang/medaka" \
+  --description "Chapters that each cover one part of Medaka in depth, for readers who have finished the guide." \
+  --sidebar-group "Start here=00-about" \
+  --sidebar-group "Effects=effects-1-rows,effects-2-polymorphism,effects-3-labels,effects-4-authority,effects-5-data,effects-6-indexed,effects-7-reference,effects-8-threat-model,effects-9-kernel-backstop" \
+  --sidebar-group "Interfaces=interfaces-1-selection,interfaces-2-shapes,interfaces-3-thenable" \
+  --sidebar-group "Concurrency=concurrency-1-tasks,concurrency-2-sockets,concurrency-3-processes" \
+  --sidebar-group "Other topics=*" \
   --site-url "https://medaka-lang.dev/advanced" \
   --og-image "https://medaka-lang.dev/og-card.png" \
   --og-image-alt "Medaka, a practical functional language." \
+  --route "docs/spec/SYNTAX.md=../reference/syntax" \
+  --route "docs/reference/errors.md=../reference/errors" \
+  --route "docs/reference/lint-rules.md=../reference/lint-rules" \
   --sibling "guide=../guide" \
   --sibling-exclude "guide=OUTLINE.md" \
   --sibling "stdlib=../stdlib" \

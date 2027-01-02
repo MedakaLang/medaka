@@ -72,6 +72,7 @@ import types.tc_env.{
   sameIfaceDecl, builtinClassOfMethod, builtinIfaceRef, oblIfaceKey
 }
 import types.tc_decls.{ImplHeadVars(..), implHeadScope}
+import types.tc_slot_variance.{goalsAsServed}
 import types.tc_walks.{
   EntailKind(..), GoalReach(..), HeadScope(..), HeadUse(..), QualifierDebt(..),
   ReqStep(..), RouteWalkEntry(..), Undetermined(..), WalkMemo(..), ReqWalk(..)
@@ -1113,23 +1114,26 @@ reportHeadDiffers sx iface tys goals = match implHeadScope sx.sxModule tys
 -- authority: a type it writes is unqualified, which is the type at its
 -- domain's top, and a variable it writes takes the goal's type whole.  The
 -- head at [subst] is therefore the type the instance's dictionary was built
--- at, and the goal owes it `qualifierDebtsOf`.  A goal with no qualifier owes
--- nothing, so the head is not elaborated for it.
+-- at, and the goal owes it `qualifierDebtsOf`, less what the dictionary covers
+-- (`goalsAsServed`).  A goal with no qualifier owes nothing, so the head is not
+-- elaborated for it.
 headQualifierDebts : ModuleCtx ->
+  IfaceRef ->
   List Ty ->
   List (String, Mono) ->
   List Mono ->
   List QualifierDebt
-headQualifierDebts mctx tys subst goals =
+headQualifierDebts mctx iface tys subst goals =
   if anyList monoHasQualifier goals then
-    qualifierDebtsOf (map (reqTyToMono mctx subst) tys) goals
+    let heads = map (reqTyToMono mctx subst) tys
+    qualifierDebtsOf heads (goalsAsServed mctx iface heads goals)
   else
     []
 
 -- A selected instance's qualifier debts, judged where the checker holds its
 -- head.  Every authority is solved by then, so a debt still unpaid is an error
 -- at the use: the instance was checked at its head's type, and a value it
--- returns is bounded by nothing.
+-- gives back is bounded by nothing.
 export
 reportHeadQualifiers : SiteCtx ->
   IfaceRef ->
@@ -1138,7 +1142,7 @@ reportHeadQualifiers : SiteCtx ->
   List Mono ->
   Unit
 reportHeadQualifiers sx iface tys subst goals =
-  let debts = headQualifierDebts sx.sxModule tys subst goals
+  let debts = headQualifierDebts sx.sxModule iface tys subst goals
   if not (allList qualifierDebtHolds debts) then
     let heads = (implHeadScope sx.sxModule tys).types
     pushTypeErrorOnceAt
@@ -1152,8 +1156,8 @@ reportHeadQualifiers sx iface tys subst goals =
 -- requires.  A value that reaches a method through an argument has a qualifier
 -- the scope chose (an allowance above the value's authority), and the evidence
 -- holds only at its own type: so the allowance rises to the top where an
--- instance head writes a type, and to the given's qualifier where a given
--- answers.  Where the context holds the predicate at several authorities, the
+-- instance head writes a type its interface gives back, and to the given's
+-- qualifier where a given answers.  Where the context holds the predicate at several authorities, the
 -- value's own is what picks between them, so the least solution is left to stand.
 -- That is the forgetting a function over the unqualified type does
 -- to its argument, and a result of the method then carries no qualifier.
@@ -1206,7 +1210,8 @@ settleRowQualifiers sx scope met depth goals row =
   let rigidIds = mctx.mcCells.declaredSigVarIds.value
   match headsUnifier mctx.mcGraph rigidIds goals heads
     Some unifier =>
-      wantQualifierDebts sx (qualifierDebtsThrough unifier heads goals)
+      let owing = goalsAsServed mctx (ieRowIface row) heads goals
+      wantQualifierDebts sx (qualifierDebtsThrough unifier heads owing)
       each
         ((iface, vec) =>
           settleQualifiersWithin sx scope met (depth - 1) iface vec)
@@ -2577,7 +2582,9 @@ headQualifiersHold : ModuleCtx ->
   List Mono ->
   Bool
 headQualifiersHold mctx row subst args =
-  allList qualifierDebtHolds (headQualifierDebts mctx (ieRowTys row) subst args)
+  allList
+    qualifierDebtHolds
+    (headQualifierDebts mctx (ieRowIface row) (ieRowTys row) subst args)
 
 firstReqMatch : HeadUse ->
   SiteCtx ->

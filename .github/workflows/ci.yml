@@ -178,7 +178,7 @@ jobs:
       # workflow. Unlike the four above it is also scoped on `merge_group`: the
       # script reads nothing else, so a queue entry that touches none of these
       # cannot change its result. `true` wherever the diff was not read. Consumed
-      # ONLY by `formal`.
+      # by `formal`, and by `formal-agreement` beside `compiler_touched`.
       formal_touched: ${{ steps.classify.outputs.formal_touched }}
       narrow: ${{ steps.gateset.outputs.narrow }}
       gates: ${{ steps.gateset.outputs.gates }}
@@ -337,7 +337,7 @@ jobs:
             formal_touched=false
             while IFS= read -r f; do
               case "$f" in
-                formal/*|test/formal_effect_core.sh|test/effect_hole_fixtures/INDEX.tsv) formal_touched=true ;;
+                formal/*|test/formal_effect_core.sh|test/formal_agreement.sh|test/effect_hole_fixtures/INDEX.tsv) formal_touched=true ;;
                 .github/workflows/*|.github/actions/*) formal_touched=true ;;
               esac
             done < "$RUNNER_TEMP/formal-changed.txt"
@@ -396,7 +396,7 @@ jobs:
               docs/ops/LINT-RULES.md) nondoc "$f" ;;
 
               docs/guide/*.md) nondoc "$f" ;;
-              docs/advanced/*.md) nondoc "$f" ;;
+              docs/advanced/*.md|docs/reference/*.md) nondoc "$f" ;;
 
               docs/*) : ;;
               LICENSE|LICENSE.*) : ;;
@@ -452,11 +452,11 @@ jobs:
             # compiler/ and stdlib/ files, already covered by compiler_touched, except
             # that some of those tests read a fixture directory under test/ that no gate
             # reads (test/preflight.sh finds the readers and does not widen for it).
-            # The guide page and its programs, the generated lint rules page, and the
+            # The guide pages and their programs, the generated lint rules page, and the
             # native tests the Makefile's test: target names for them, are not under
             # compiler_touched, so they are listed here too.
             case "$f" in
-              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk|test/effect_hole_corpus_test.mdk|test/effect_hole_fixtures/*)
+              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/guide/from-*.md|docs/guide/one-page.md|docs/guide/recipes.md|docs/ops/LINT-RULES.md|docs/reference/*.md|test/error_page_test.mdk|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk|test/effect_hole_corpus_test.mdk|test/effect_hole_fixtures/*|scripts/release_notes.mdk|scripts/release_notes_test.mdk|scripts/release_section.sh)
                 inlang_corpora=true ;;
             esac
 
@@ -1180,7 +1180,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'diff_compiler_prose_classifier' 'pds/test/atsyntax_vectors' 'pds/test/constant_time_public_key' 'pds/test/protocol_all_engines' 'diff_compiler_stdlib_conventions' 'diff_compiler_engines_part1' 'diff_compiler_eval_scaling' 'diff_compiler_import_order' 'wasm_jsffi' 'wasm_edge_loader' 'diff_compiler_rejection_parity' 'diff_compiler_selfproc' 'wasm_host_probes' 'native_fixtures/run' 'diff_compiler_guide_render' 'diff_compiler_mcp_collector' 'diff_compiler_package_identity'"
+            pattern: "'diff_compiler_prose_classifier' 'pds/test/atsyntax_vectors' 'pds/test/constant_time_public_key' 'pds/test/protocol_all_engines' 'diff_compiler_stdlib_conventions' 'diff_compiler_engines_part1' 'diff_compiler_eval_scaling' 'diff_compiler_import_order' 'wasm_jsffi' 'wasm_edge_loader' 'diff_compiler_rejection_parity' 'wasm_host_probes' 'native_fixtures/run' 'diff_compiler_guide_render' 'diff_compiler_mcp_collector' 'diff_compiler_package_identity'"
             wasm_arm: "1"
             oracle_job: "1"
           - name: gates_3
@@ -1210,7 +1210,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'pds/test/constant_time_parity' 'pds/test/field_vectors' 'pds/test/lexjson_vectors' 'pds/test/opaque_field_scalar' 'pds/test/repo_vectors' 'pds/test/signing_parity' 'pds/test/trust_boundary_guards' 'pds/test/vector_provenance' 'diff_compiler_check' 'diff_compiler_engines_part2' 'diff_compiler_let_refute' 'diff_compiler_ported' 'diff_compiler_wasm_single_traversal' 'diff_compiler_tmc_parity' 'wasm_host_profile_agreement' 'diff_native_stack' 'diff_async'"
+            pattern: "'pds/test/constant_time_parity' 'pds/test/field_vectors' 'pds/test/lexjson_vectors' 'pds/test/opaque_field_scalar' 'pds/test/repo_vectors' 'pds/test/signing_parity' 'pds/test/trust_boundary_guards' 'pds/test/vector_provenance' 'diff_compiler_check' 'diff_compiler_engines_part2' 'diff_compiler_let_refute' 'diff_compiler_ported' 'diff_compiler_selfproc' 'diff_compiler_wasm_single_traversal' 'wasm_host_profile_agreement' 'diff_native_stack' 'diff_net' 'diff_async'"
             wasm_arm: "1"
             oracle_job: "1"
           - name: gates_5
@@ -1233,7 +1233,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'build_cmd' 'pds/test/secp256k1_point_vectors' 'pds/test/secp256k1_public_key' 'pds/test/sha256_vectors' 'bootstrap_eval' 'bootstrap_lex' 'bootstrap_resolve' 'diff_compiler_vm_split' 'diff_compiler_vm_parity' 'diff_compiler_check_policy' 'diff_compiler_eval' 'diff_compiler_fixture_corpus_coverage' 'diff_compiler_flat_vs_onemodule' 'diff_compiler_fmt_roundtrip' 'diff_compiler_fmt' 'diff_compiler_lint_multi' 'diff_compiler_llvm_ffi' 'diff_compiler_llvm_modules' 'diff_compiler_llvm' 'diff_compiler_references_scaling' 'diff_compiler_run_entry_subdir' 'diff_compiler_source_bytes' 'diff_compiler_emitted_code_floor' 'diff_compiler_partition_edits' 'stage_counts'"
+            pattern: "'build_cmd' 'agent_service/test/check' 'pds/test/secp256k1_point_vectors' 'pds/test/secp256k1_public_key' 'pds/test/sha256_vectors' 'bootstrap_eval' 'bootstrap_lex' 'bootstrap_resolve' 'diff_compiler_vm_split' 'diff_compiler_check_policy' 'diff_compiler_eval' 'diff_compiler_fixture_corpus_coverage' 'diff_compiler_flat_vs_onemodule' 'diff_compiler_fmt_roundtrip' 'diff_compiler_lint_multi' 'diff_compiler_llvm_modules' 'diff_compiler_llvm' 'diff_compiler_references_scaling' 'diff_compiler_run_entry_subdir' 'diff_compiler_shadow_semantics' 'diff_compiler_source_bytes' 'diff_compiler_tmc_parity' 'diff_compiler_emitted_code_floor' 'diff_compiler_partition_edits' 'stage_counts'"
             oracle_job: "1"
           - name: gates_8
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
@@ -1258,7 +1258,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'pds/test/car_vectors' 'pds/test/constant_time_reductions' 'pds/test/dagcbor_cid_vectors' 'pds/test/did_key_all_engines' 'pds/test/mst_vectors' 'pds/test/read_routes_all_engines' 'pds/test/scalar_vectors' 'bootstrap_typecheck' 'diff_compiler_core_ir_typed_modules' 'diff_compiler_engines_part3' 'diff_compiler_lint_cache' 'diff_compiler_llvm_symbol_collision' 'diff_compiler_llvm_typed_ir' 'diff_compiler_llvm_typed' 'diff_compiler_os_entropy' 'diff_compiler_perf_stage_census' 'diff_compiler_verified_tree' 'diff_net' 'stdlib_wasm_suite'"
+            pattern: "'pds/test/car_vectors' 'pds/test/constant_time_reductions' 'pds/test/dagcbor_cid_vectors' 'pds/test/did_key_all_engines' 'pds/test/mst_vectors' 'pds/test/read_routes_all_engines' 'pds/test/scalar_vectors' 'bootstrap_typecheck' 'diff_compiler_core_ir_typed_modules' 'diff_compiler_engines_part3' 'diff_compiler_fmt' 'diff_compiler_lint_cache' 'diff_compiler_llvm_symbol_collision' 'diff_compiler_llvm_typed_ir' 'diff_compiler_llvm_typed' 'diff_compiler_os_entropy' 'diff_compiler_perf_stage_census' 'diff_compiler_verified_tree' 'stdlib_wasm_suite'"
             wasm_arm: "1"
             oracle_job: "1"
           # GENERATED:END gates-matrix
@@ -1779,7 +1779,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'diff_compiler_ci_shard_coverage' 'gzip/test/inflate_oracle' 'pds/test/constant_time_signing' 'pds/test/hmac_vectors' 'pds/test/store_persistence' 'sqlite3/test/demo' 'sqlite3/test/raw' 'sqlite3/test/lib' 'sqlite3/test/value_gen' 'cross_project_deps' 'diff_compiler_check_cli_modules' 'diff_compiler_codemod' 'diff_compiler_dict_semantics_ir' 'diff_compiler_doc_stdlib_reference' 'diff_compiler_effect_polarity' 'diff_compiler_index' 'diff_compiler_ir_scaling' 'diff_compiler_lint_baseline' 'diff_compiler_bytes_census' 'diff_compiler_preflight_base' 'diff_compiler_project_enrolment' 'diff_compiler_run_check_agreement' 'diff_compiler_run_stdout_flush' 'diff_compiler_snapshot_frontend' 'diff_compiler_test_native' 'effect_containment' 'run_command_sigchld' 'pds/test/lib_boundary' 'diff_compiler_catch_all_census'"
+            pattern: "'diff_compiler_ci_shard_coverage' 'gzip/test/inflate_oracle' 'pds/test/constant_time_signing' 'pds/test/hmac_vectors' 'pds/test/store_persistence' 'sqlite3/test/demo' 'sqlite3/test/differential' 'sqlite3/test/raw' 'sqlite3/test/lib' 'sqlite3/test/value_gen' 'cross_project_deps' 'diff_compiler_vm_parity' 'target_fixtures' 'diff_compiler_codemod' 'diff_compiler_dict_semantics' 'diff_compiler_dict_semantics_ir' 'diff_compiler_dict_semantics_permute' 'diff_compiler_doc_stdlib_reference' 'diff_compiler_effect_polarity' 'diff_compiler_index' 'diff_compiler_bytes_census' 'diff_compiler_preflight_base' 'diff_compiler_project_enrolment' 'diff_compiler_run_stdout_flush' 'diff_compiler_snapshot_frontend' 'run_command_sigchld' 'manifest_emit' 'pds/test/lib_boundary' 'diff_compiler_catch_all_census' 'diff_compiler_gc_stress'"
           - name: gates_4
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and
@@ -1801,7 +1801,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'lsp_harness' 'agent_service/test/check' 'pds/test/ecdsa_vectors' 'pds/test/inlang_test_oracle' 'pds/test/signing_corpus' 'sqlite/test/inlang_test_oracle' 'sqlite/test/overflow_oracle' 'sqlite3/test/db_open' 'diff_compiler_build' 'diff_compiler_check_json' 'diff_compiler_ci_guard_failsafe' 'diff_compiler_fmt_write_safety' 'diff_compiler_index_oob' 'diff_compiler_ir_size' 'diff_compiler_mcp' 'diff_compiler_references_tool' 'stdio_async_runtime' 'diff_compiler_shadow_semantics' 'diff_compiler_stack_overflow' 'diff_native_cli' 'effect_builtin_param_domain' 'effect_product_domain' 'effect_set_domain' 'manifest_emit' 'diff_compiler_cli_help_conformance' 'diff_compiler_partition_stability' 'diff_interface_onoff'"
+            pattern: "'lsp_harness' 'pds/test/ecdsa_vectors' 'pds/test/inlang_test_oracle' 'pds/test/signing_corpus' 'sqlite/test/inlang_test_oracle' 'sqlite/test/overflow_oracle' 'sqlite3/test/db_open' 'diff_compiler_build' 'diff_compiler_check_cli_modules' 'diff_compiler_check_json' 'diff_compiler_ci_guard_failsafe' 'diff_compiler_fmt_write_safety' 'diff_compiler_index_oob' 'diff_compiler_ir_size' 'diff_compiler_lint_baseline' 'diff_compiler_llvm_ffi' 'diff_compiler_mcp' 'diff_compiler_references_tool' 'stdio_async_runtime' 'diff_compiler_stack_overflow' 'diff_native_cli' 'effect_builtin_param_domain' 'effect_product_domain' 'effect_set_domain' 'diff_compiler_cli_help_conformance' 'diff_compiler_partition_stability' 'diff_interface_onoff'"
           - name: gates_6
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and
@@ -1823,7 +1823,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'sqlite/test/dml_oracle' 'sqlite/test/sql_oracle' 'sqlite/test/writer_oracle' 'build_construct_coverage' 'diff_compiler_call_arity' 'diff_compiler_capability_matrix' 'stdlib_import_profiles' 'diff_compiler_check_wrapper_callers' 'diff_compiler_dict_semantics' 'diff_compiler_dict_semantics_permute' 'diff_compiler_dispatch_shape' 'diff_compiler_doc' 'diff_compiler_error_quality_baseline' 'diff_compiler_variant_update' 'diff_compiler_lint_cache_soundness' 'diff_compiler_comment_shout_diff' 'diff_compiler_reach_fail_open' 'process_runtime' 'diff_compiler_rt_obj' 'diff_compiler_snapshot_bless' 'diff_compiler_snapshot_wasm_input' 'effect_param_domain' 'selfcompile_build_fixpoint' 'diff_compiler_gate_registry' 'diff_compiler_closure_alloc' 'diff_compiler_check_ir_floor' 'emit_identity_selftest' 'pds/test/deploy_config_lint'"
+            pattern: "'sqlite/test/dml_oracle' 'sqlite/test/sql_oracle' 'sqlite/test/writer_oracle' 'build_construct_coverage' 'diff_compiler_call_arity' 'diff_compiler_capability_matrix' 'diff_compiler_check_wrapper_callers' 'diff_compiler_dispatch_shape' 'diff_compiler_doc' 'diff_compiler_error_quality_baseline' 'diff_compiler_ir_scaling' 'diff_compiler_variant_update' 'diff_compiler_lint_cache_soundness' 'diff_compiler_comment_shout_diff' 'diff_compiler_prelude_shadow_census' 'diff_compiler_reach_fail_open' 'diff_compiler_runtime_c_abi' 'process_runtime' 'diff_compiler_rt_obj' 'diff_compiler_run_check_agreement' 'diff_compiler_snapshot_bless' 'diff_compiler_snapshot_wasm_input' 'effect_param_domain' 'selfcompile_build_fixpoint' 'diff_compiler_gate_registry' 'diff_compiler_closure_alloc' 'diff_compiler_check_ir_floor' 'emit_identity_selftest' 'pds/test/deploy_config_lint'"
           - name: gates_7
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and
@@ -1845,7 +1845,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'gzip/test/deflate_oracle' 'pds/test/encodings_vectors' 'pds/test/pbkdf2' 'pds/test/rfc6979_vectors' 'sqlite/test/index_write_oracle' 'sqlite/test/oracle' 'sqlite3/test/db_query' 'sqlite3/test/differential' 'check_build_oracles_for_consistency' 'check_syntax_examples' 'target_fixtures' 'diff_compiler_argtag_matrix' 'diff_compiler_eval_json' 'diff_compiler_iface_order' 'diff_compiler_internal_extern' 'diff_compiler_lint_rule_fixtures' 'diff_compiler_lsp' 'diff_compiler_parse_error_loc' 'diff_compiler_prelude_obj' 'diff_compiler_prelude_shadow_census' 'diff_compiler_runtime_c_abi' 'diff_compiler_slice_oob' 'diff_compiler_test_typecheck' 'pr_helper_test' 'diff_compiler_tier_drift' 'diff_compiler_cli_reject_floor' 'pds/test/serve_e2e' 'dist_install_smoke' 'arch_boundaries' 'diff_compiler_gc_stress'"
+            pattern: "'gzip/test/deflate_oracle' 'pds/test/encodings_vectors' 'pds/test/pbkdf2' 'pds/test/rfc6979_vectors' 'sqlite/test/index_write_oracle' 'sqlite/test/oracle' 'sqlite3/test/db_query' 'check_build_oracles_for_consistency' 'check_syntax_examples' 'stdlib_import_profiles' 'diff_compiler_argtag_matrix' 'diff_compiler_eval_json' 'diff_compiler_iface_order' 'diff_compiler_internal_extern' 'diff_compiler_lint_rule_fixtures' 'diff_compiler_lsp' 'diff_compiler_parse_error_loc' 'diff_compiler_prelude_obj' 'diff_compiler_slice_oob' 'diff_compiler_test_native' 'effect_containment' 'diff_compiler_test_typecheck' 'pr_helper_test' 'diff_compiler_tier_drift' 'diff_compiler_cli_reject_floor' 'pds/test/serve_e2e' 'dist_install_smoke' 'arch_boundaries'"
           # GENERATED:END early-gates-matrix
     name: ${{ matrix.name }}
     steps: *gate_row_steps
@@ -2065,6 +2065,12 @@ jobs:
             exit 1
           fi
 
+      # Unguarded: a pull request that only touches editors/ or changes/ is
+      # graded too. It needs git and the full history above, and no build.
+      - name: Changelog entry (changes/)
+        if: ${{ !cancelled() }}
+        run: sh test/changelog_check.sh
+
   # The required context for the seed. The check itself is the `seed` step of
   # `build`, which says `pass` through that job's `seed` output; this job runs
   # nothing of its own and reads it. `!cancelled()` because a plain `needs:` would
@@ -2077,7 +2083,7 @@ jobs:
   # fails when one rests on an axiom outside Lean's standard three (an unfinished
   # proof is one), and fails when the model's checker accepts a historical hole
   # or refuses its control. `test/formal_effect_core.sh` is the whole check; this
-  # job only gives it the toolchain, which no other job has.
+  # job only gives it the toolchain.
   #
   # A required context (ruleset 18885875), and written as a required job must
   # be: no job-level `if:` that can skip it, every step
@@ -2112,6 +2118,54 @@ jobs:
       - name: Effect Core builds (theorems, their axioms, the hole corpus)
         if: needs.detect.result != 'success' || needs.detect.outputs.formal_touched == 'true'
         run: sh test/formal_effect_core.sh
+
+  # ── The compiler against that model, on generated programs ──────────────────
+  # `test/formal_agreement.sh` on 2,000 programs from fixed seeds, so the same
+  # tree gives the same answer. nightly.yml runs it on 20,000 from new seeds.
+  #
+  # ⚠️ NOT a required context: it tells the author of a pull request that the
+  # compiler and the model answer differently before the night does, and which of
+  # the two is wrong is a question for a reader. It runs on `pull_request` alone.
+  # Elsewhere the job passes without work, and not as skipped, because
+  # `verified-tree` records a tree only when every job succeeded.
+  formal-agreement:
+    needs: [detect, build]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Whether this change reaches the compiler or the model
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BUILD: ${{ needs.build.result }}
+          DOCS_ONLY: ${{ needs.detect.outputs.docs_only }}
+          COMPILER: ${{ needs.detect.outputs.compiler_touched }}
+          FORMAL: ${{ needs.detect.outputs.formal_touched }}
+        run: |
+          run=false
+          if [ "$EVENT" = pull_request ] && [ "$BUILD" = success ] && [ "$DOCS_ONLY" = false ]; then
+            case "$COMPILER $FORMAL" in *true*) run=true ;; esac
+          fi
+          echo "event: $EVENT; build: $BUILD; docs_only: $DOCS_ONLY; compiler_touched: $COMPILER; formal_touched: $FORMAL; run: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.run == 'true'
+
+      - name: Setup medaka (toolchain + downloaded binary)
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: artifact
+
+      - name: Install elan and the pinned Lean toolchain
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/setup-lean
+
+      - name: The compiler against the model on 2,000 generated programs
+        if: steps.plan.outputs.run == 'true'
+        run: sh test/formal_agreement.sh
 
   seed-health:
     needs: [detect, build]
@@ -2549,7 +2603,7 @@ jobs:
   # too, or a red in it never reaches the issue.
   daily-main:
     name: daily full run of main
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, verified-tree]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, formal-agreement, verified-tree]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2596,7 +2650,7 @@ jobs:
   # of what a record vouches for.
   verified-tree:
     name: record a fully verified tree
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, formal-agreement]
     if: ${{ !cancelled() && needs.detect.outputs.wide == 'true' && needs.detect.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

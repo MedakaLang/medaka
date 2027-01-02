@@ -1,0 +1,123 @@
+-- A link that leaves the bound around it and comes back. An element entered
+-- while the link is so names no place, so a call made once the link leads
+-- straight to the same directory is refused, whatever stands at the directory
+-- outside. An element spelled through a link that the bound around it is
+-- spelled through too, or through one that stays inside, is as it was.
+import fs.{errCode}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if errCode e == "ENOTCAPABLE" then "Err \{e}" else "Err \{errCode e}"
+
+-- `lr/in/` is what the calls are bound to. It holds `kept/f` and the link
+-- `l`. `lr/o/d` is what a target can go through, and `lr/cur` leads to `in`.
+plant : Unit -> <FileWrite, FileLink> String
+plant () =
+  let made = [
+    said (makeDir "lr"),
+    said (makeDir "lr/in"),
+    said (makeDir "lr/in/kept"),
+    said (makeDir "lr/o"),
+    said (writeFile "lr/in/kept/f" "kept"),
+    said (createSymlink "in" "lr/cur"),
+  ]
+  if all (== "Ok") made then "Ok" else debug made
+
+point : String -> <FileWrite "lr/in/l", FileLink> Unit
+point target = match removeFile "lr/in/l"
+  _ => match createSymlink target "lr/in/l"
+    _ => ()
+
+-- Each is entered with the link as it was pointed, and points it at `kept`.
+exact : Unit -> <FileRead "lr/in/l/f", FileWrite "lr/in/l", FileLink> String
+exact () =
+  point "kept"
+  said (readFile "lr/in/l/f")
+
+pattern : String -> <FileRead "lr/in/l/*", FileWrite "lr/in/l", FileLink> String
+pattern name =
+  point "kept"
+  said (readFile ("lr/in/l/" ++ name))
+
+stem : String -> <FileRead "lr/in/l/f*", FileWrite "lr/in/l", FileLink> String
+stem rest =
+  point "kept"
+  said (readFile ("lr/in/l/f" ++ rest))
+
+written : Unit -> <FileWrite "lr/in/l", FileWrite "lr/in/l/f", FileLink> String
+written () =
+  point "kept"
+  said (appendFile "lr/in/l/f" "")
+
+-- The link is an entry of `lr/in/`, wherever it leads.
+entry : Unit -> <FileRead "lr/in/l"> String
+entry () = said (readLink "lr/in/l")
+
+asks : String -> <FileRead "lr/in/*", FileWrite "lr/in/*", FileLink> List String
+asks target =
+  point target
+  let a = exact ()
+  point target
+  let b = pattern "f"
+  point target
+  let c = stem ""
+  point target
+  let d = written ()
+  point target
+  [a, b, c, d, entry ()]
+
+-- The answers for one target with nothing at `lr/o/d`, a file, a directory,
+-- and a link back in.
+worlds : String -> <FileRead, FileWrite, FileLink> List (List String)
+worlds target =
+  let absent = asks target
+  let _ = writeFile "lr/o/d" "outside"
+  let file = asks target
+  let _ = removeFile "lr/o/d"
+  let _ = makeDir "lr/o/d"
+  let dir = asks target
+  let _ = removeDir "lr/o/d"
+  let _ = createSymlink "../in/kept" "lr/o/d"
+  let back = asks target
+  let _ = removeFile "lr/o/d"
+  [absent, file, dir, back]
+
+-- Under a bound spelled through the link `lr/cur`.
+through : String -> <FileRead "lr/cur/*"> List String
+through name = [
+  said (readFile ("lr/cur/kept/" ++ name)),
+  within name,
+  stemmed "pt/f",
+  alone (),
+]
+
+within : String -> <FileRead "lr/cur/kept/*"> String
+within name = said (readFile ("lr/cur/kept/" ++ name))
+
+stemmed : String -> <FileRead "lr/cur/ke*"> String
+stemmed rest = said (readFile ("lr/cur/ke" ++ rest))
+
+alone : Unit -> <FileRead "lr/cur/l/f"> String
+alone () = said (readFile "lr/cur/l/f")
+
+targets : List String
+targets = [
+  "../o/d/../../in/kept",
+  "../o/d",
+  "sub/../../o/d/../../in/kept",
+  "../in/kept",
+]
+
+main : <FileRead, FileWrite, FileLink, Stdout> Unit
+main =
+  println "planted: \{plant ()}"
+  let all4 = flatMap worlds targets
+  let first = match all4
+    answers :: _ => answers
+    [] => []
+  let _ = map println first
+  println "the same whatever stands there: \{all (== first) all4}"
+  println "a link that stays inside: \{debug (asks "./kept")}"
+  point "kept"
+  println "spelled through the bound's own link: \{debug (through "f")}"

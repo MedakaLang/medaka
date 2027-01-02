@@ -1,3 +1,63 @@
+// The programs of the playground's Example menu. The first is the one the page
+// opens with. squiggle_test.mjs compiles each text example and makes the edit that
+// the first one's comment proposes.
+export const TEXT_EXAMPLES = {
+  effects: `-- Effects are inferred. To see the type of a name, put the cursor on it and press F2.
+
+-- \`e\` stands for the effects of \`f\`, and \`traced\` adds <Stdout> to them.
+traced : String -> (a -> <e> b) -> a -> <Stdout | e> b
+traced name f x =
+  println "calling \\{name}"
+  f x
+
+-- Inferred: String -> <FileRead "config/*"> Result String String
+loadConfig name = readFile ("config/" ++ name ++ ".toml")
+
+-- This type has no effects, so deleting the \`--\` below is a type error.
+total : List Int -> Int
+total xs =
+  --println "adding \\{xs}"
+  sum xs
+
+-- The second call returns an \`Err\`, because \`..\` leads out of config/.
+main =
+  println (traced "total" total [4, 32, 11])
+  println (traced "loadConfig" loadConfig "../secret")
+`,
+  hello: `-- Medaka playground: edit this program and press Run.
+
+main =
+  println (sum [1, 2, 3, 4, 5])
+  println (map (x => x * 2) [1, 2, 3, 4, 5])
+  println "hello from Medaka!"
+`,
+  shapes: `-- Areas of circles and rectangles, by pattern matching
+data Shape = Circle Float | Rect Float Float
+
+area : Shape -> Float
+area (Circle r) = 3.14159 * r * r
+area (Rect w h) = w * h
+
+main =
+  let shapes = [Circle 1.0, Rect 3.0 4.0]
+  println "areas: \\{map area shapes}"
+`,
+  pipeline: `-- Fibonacci numbers, then \`filter\` and \`fold\` over the list
+fib : Int -> Int
+fib 0 = 0
+fib 1 = 1
+fib n = fib (n - 1) + fib (n - 2)
+
+main =
+  let fibs = map fib [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  let evens = filter (x => x % 2 == 0) fibs
+  let total = fold (acc x => acc + x) 0 fibs
+  println "fibs: \\{fibs}"
+  println "even fibs: \\{evens}"
+  println "sum: \\{total}"
+`,
+};
+
 export const ANIMATION_EXAMPLES = {
   cube: `-- Eight vertices and twelve edges, rotated before perspective projection.
 import animation.{animateWith, Frame}

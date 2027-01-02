@@ -2,6 +2,13 @@
 
 HMAC-SHA-256 (RFC 2104) over byte strings.
 
+Import it in either form:
+
+```
+import crypto.hmac           -- Hmac.sha256
+import crypto.hmac.{sha256}  -- sha256
+```
+
 A key and a message are each `Bytes`, and the result is the 32-byte
 authentication tag. The key may be any length. A key longer than the
 64-byte block is hashed down to its digest first, and a shorter one is
@@ -19,6 +26,8 @@ ctEq : Bytes -> Bytes -> Bool
 ctEq a b
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1)
+
 Whether two byte strings contain the same bytes.
 
 Unequal lengths return `False`. Equal-length inputs visit every byte
@@ -29,6 +38,8 @@ position without returning early based on the contents.
 True
 ```
 
+[Source of `ctEq`](../../stdlib/crypto/hmac.mdk#L37)
+
 ## `sha256`
 
 ```
@@ -36,9 +47,13 @@ sha256 : Bytes -> Bytes -> Bytes
 sha256 key message
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1)
+
 The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 
 `key` may be any length, including empty.
+
+[Source of `sha256`](../../stdlib/crypto/hmac.mdk#L91)
 
 ## `HmacSha256Key`
 
@@ -56,6 +71,8 @@ under the same key, such as PBKDF2's per-iteration folding: each
 the inner and outer hash, two SHA-256 compressions for a message that
 fits in the tag's own 32 bytes, instead of `sha256`'s four.
 
+[Source of `HmacSha256Key`](../../stdlib/crypto/hmac.mdk#L124)
+
 ## `sha256Key`
 
 ```
@@ -63,7 +80,11 @@ sha256Key : Bytes -> HmacSha256Key
 sha256Key key
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1), [`HmacSha256Key`](#hmacsha256key)
+
 Precomputes the ipad/opad compressions for `key`, once.
+
+[Source of `sha256Key`](../../stdlib/crypto/hmac.mdk#L128)
 
 ## `sha256WithKey`
 
@@ -72,8 +93,12 @@ sha256WithKey : HmacSha256Key -> Bytes -> Bytes
 sha256WithKey _ message
 ```
 
+Types: [`HmacSha256Key`](#hmacsha256key), [`Bytes`](bytes.md#bytes-1)
+
 The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 
 Byte-for-byte the same tag `sha256` gives for the same key and
 message.
+
+[Source of `sha256WithKey`](../../stdlib/crypto/hmac.mdk#L140)
 

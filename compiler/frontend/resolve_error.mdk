@@ -27,6 +27,27 @@ public export data AmbigDecl = AmbigDecl {
 -- clause's body, a `match`'s scrutinee): text other than the constructor.
 public export data CtorPlace = AtConstructor | AroundPattern
 
+-- What `m.member` is to be written as, for a module `m`: a qualified name the module
+-- answers, or a name in scope that the module does not hold.
+public export data ModuleMember =
+  | NoMember
+  | QualifiedMember String
+  | ScopedMember String
+
+-- What is known of an error beside what it reports.
+public export data ErrorContext =
+  -- The declaration it points at is a library's, which a program does not edit.
+  | InLibrary
+  -- The name it reports stands before `.member`; and [member], when that is in scope
+  -- from outside the file.
+  | Receiver String (Option String)
+  -- The suggestion it carries is a name the file itself binds.
+  | NearOwnName
+  -- How what was written is called, where another module holds it.
+  | CalledElsewhere String
+  -- A type and its constructor joined by `::`, which Medaka reads as a cons.
+  | ColonPath
+
 -- Stage B (WS-4 / F6): every ctor carries a trailing `Option Loc` — the source
 -- span of the offending node, paired with the current location as tracked
 -- during the walk.  Expression-position errors carry the enclosing `ELoc` span
@@ -36,6 +57,11 @@ public export data ResError =
   -- trailing `Option String` = nearest in-scope name suggestion (edit-distance
   -- "did you mean"), None when no candidate is close enough (ERROR-QUALITY §4.1)
   | UnboundVariable String (Option Loc) (Option String)
+  -- [Receiver] and [NearOwnName] tell `withStdlibExports` what resolve saw, and no
+  -- error keeps them after it.
+  | Within ErrorContext ResError
+  -- The name of a type where a value is read, or in a pattern (the flag).
+  | TypeAsValue String Bool (Option Loc)
   -- an unbound name that IS exported by a module the file already `import`s
   -- (bare or selective-but-missing-this-name), or by a stdlib module it does not
   -- import (`withStdlibExports`): name, exporting module ids (never empty).
@@ -48,20 +74,17 @@ public export data ResError =
   -- (`libraryRenames`), which a module exports: the name written, the library's
   -- name, the exporting module ids (never empty).
   | UnboundVariableRenamed String String (List String) (Option Loc)
-  -- an unbound name that is itself the id of a module this file `import`s
-  -- bare (#514): `import string` then a reference to bare `string` — there is
-  -- no qualified access for a bare import, so the generic edit-distance
-  -- fallback would otherwise grab an unrelated same-case name.  name only;
-  -- the message is a static how-to (ERROR-QUALITY: point at the fix, not a
-  -- guess).
-  | UnboundVariableIsModule String (Option Loc)
+  -- an unbound name that is itself the id of a module this file `import`s: a
+  -- module is no value, and a near name of the same case is unrelated.  The member
+  -- is what was written after the name.
+  | UnboundVariableIsModule String ModuleMember (Option Loc)
   -- the name is only a field's: the name, and a type that declares the field
   | UnboundVariableIsField String String (Option Loc)
   -- an unbound name that is the id of a library module this file does not
   -- import (`list.get` with no `import list`), with the modules that export a
   -- value of that name, offered after the module (`json.decoder` exports a
-  -- decoder named `list`).
-  | UnboundVariableIsUnimportedModule String (List String) (Option Loc)
+  -- decoder named `list`), and what was written after the name.
+  | UnboundVariableIsUnimportedModule String (List String) ModuleMember (Option Loc)
   -- an alias-qualified reference (`Alias.name`) that fails to resolve, while the
   -- BARE suffix `name` resolves elsewhere in scope (the prelude, or another
   -- module) — the aliased module supplies an `impl` for that method but does
@@ -346,6 +369,7 @@ public export data OwnDecl =
 export
 resErrorDidYouMean : ResError -> Option (String, String)
 resErrorDidYouMean (Repeated e _) = resErrorDidYouMean e
+resErrorDidYouMean (Within _ e) = resErrorDidYouMean e
 resErrorDidYouMean (UnboundVariable n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnboundVariableRenamed n sug _ _) = Some (n, sug)
 resErrorDidYouMean (UnboundQualifiedMember n _ _ _ (Some sug)) = Some (n, sug)
@@ -368,6 +392,8 @@ resErrorName (UnknownType n _ _) = Some n
 resErrorName (UnknownTypeExported n _ _) = Some n
 resErrorName (MethodNotInInterface m _ _) = Some m
 resErrorName (Repeated e _) = resErrorName e
+resErrorName (Within _ e) = resErrorName e
+resErrorName (TypeAsValue n _ _) = Some n
 -- lint-disable-next-line rule-walker-wildcard
 resErrorName _ = None
 
@@ -383,6 +409,7 @@ export
 resErrorAroundName : ResError -> Bool
 resErrorAroundName (UnknownConstructor _ _ _ AroundPattern) = True
 resErrorAroundName (Repeated e _) = resErrorAroundName e
+resErrorAroundName (Within _ e) = resErrorAroundName e
 resErrorAroundName _ = False
 
 -- True for a PrivateNameAccess, the one did-you-mean error whose location can
@@ -390,6 +417,7 @@ resErrorAroundName _ = False
 export
 resErrorIsPrivateName : ResError -> Bool
 resErrorIsPrivateName (PrivateNameAccess _ _ _ _) = True
+resErrorIsPrivateName (Within _ e) = resErrorIsPrivateName e
 resErrorIsPrivateName _ = False
 
 -- The source span carried by a ResError (Stage B): consumed by diagnostics.mdk
@@ -397,11 +425,13 @@ resErrorIsPrivateName _ = False
 export
 resErrorLoc : ResError -> Option Loc
 resErrorLoc (UnboundVariable _ l _) = l
+resErrorLoc (Within _ e) = resErrorLoc e
+resErrorLoc (TypeAsValue _ _ l) = l
 resErrorLoc (UnboundVariableExported _ _ l) = l
 resErrorLoc (UnboundVariableRenamed _ _ _ l) = l
-resErrorLoc (UnboundVariableIsModule _ l) = l
+resErrorLoc (UnboundVariableIsModule _ _ l) = l
 resErrorLoc (UnboundVariableIsField _ _ l) = l
-resErrorLoc (UnboundVariableIsUnimportedModule _ _ l) = l
+resErrorLoc (UnboundVariableIsUnimportedModule _ _ _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
 resErrorLoc (TypeAsQualifier _ _ _ l) = l
@@ -495,15 +525,17 @@ resErrorSexp : ResError -> String
 -- NOTE: the suggestion field is deliberately NOT serialized — the sexp feeds the
 -- resolve_modules gate and must stay stable (the suggestion is cosmetic).
 resErrorSexp (UnboundVariable n _ _) = "(UnboundVariable " ++ escStr n ++ ")"
+resErrorSexp (Within _ e) = resErrorSexp e
+resErrorSexp (TypeAsValue n _ _) = "(TypeAsValue \{escStr n})"
 resErrorSexp (UnboundVariableExported n ms _) =
   "(UnboundVariableExported \{escStr n} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundVariableRenamed n sug ms _) =
   "(UnboundVariableRenamed \{escStr n} \{escStr sug} \{joinWith " " (map escStr ms)})"
-resErrorSexp (UnboundVariableIsModule n _) =
+resErrorSexp (UnboundVariableIsModule n _ _) =
   "(UnboundVariableIsModule \{escStr n})"
 resErrorSexp (UnboundVariableIsField n owner _) =
   "(UnboundVariableIsField \{escStr n} \{escStr owner})"
-resErrorSexp (UnboundVariableIsUnimportedModule n ms _) =
+resErrorSexp (UnboundVariableIsUnimportedModule n ms _ _) =
   "(UnboundVariableIsUnimportedModule \{escStr n} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundQualifiedElsewhere n a b _) =
   "(UnboundQualifiedElsewhere \{escStr n} \{escStr a} \{escStr b})"
@@ -657,9 +689,11 @@ export
 withResErrorLoc : Loc -> ResError -> ResError
 withResErrorLoc loc (PrivateNameAccess n m None s) =
   PrivateNameAccess n m (Some loc) s
+withResErrorLoc loc (Within c e) = Within c (withResErrorLoc loc e)
 withResErrorLoc _ (PrivateNameAccess n m (Some l) s) =
   PrivateNameAccess n m (Some l) s
 withResErrorLoc loc (UnexportedName n m None) = UnexportedName n m (Some loc)
 withResErrorLoc loc (NoExportedConstructors n m None d) =
   NoExportedConstructors n m (Some loc) d
+-- lint-disable-next-line rule-walker-wildcard
 withResErrorLoc _ e = e

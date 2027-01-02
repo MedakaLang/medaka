@@ -8,8 +8,9 @@ import frontend.ast.{
   Ident(..), NameRef(..), Ty(..), TyConOrigin(..), identOriginOf, sameTyConHead
 }
 import types.repr.{Mono(..), Scheme(..), VecObl(..), normalize, qualifiedLabel}
+import types.effect_domain.{Param(..), domainKey, orderKey, orderLabel}
 import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), effrowNorm}
-import list.{drop, take}
+import list.{drop, head, sortOn, take}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
 }
@@ -21,26 +22,58 @@ export data TypeScope = TypeScope {
   meansAnother : String -> TyConOrigin -> Bool,
   -- The module the printed file is, where it was checked as a file of no module.
   fileModule : Option String,
+  -- The label a qualifier there writes a literal of this element's domain under.
+  domainLabel : Param -> Option String,
 }
 
 -- A place whose names are not known: every bare name means what it is printed for.
 export
 anyScope : TypeScope
-anyScope = TypeScope { meansAnother = _ _ => False, fileModule = None }
+anyScope = TypeScope {
+  meansAnother = _ _ => False,
+  fileModule = None,
+  domainLabel = orderLabel,
+}
 
 -- [scope] for the types of the file that is the module [mid].
 export
 scopeOfFile : String -> TypeScope -> TypeScope
 scopeOfFile mid scope = { scope | fileModule = Some mid }
 
--- The names of a module, given what each bare type name means in it.
+-- The names of a module, given what each bare type name means in it and the labels it
+-- can write, each with the top of its domain.
 export
-typeScopeOf : (String -> Option NameRef) -> TypeScope
-typeScopeOf meaning =
+typeScopeOf : (String -> Option NameRef) ->
+  (Unit -> List (String, Param)) ->
+  TypeScope
+typeScopeOf meaning labels =
   let another n o = match (meaning n, identOriginOf o)
     (Some (Global (Ident _ meant _)), Some origin) => meant /= origin
     _ => False
-  { anyScope | meansAnother = another }
+  { anyScope | meansAnother = another, domainLabel = labelAmong labels }
+
+-- The label a literal in the domain of [p] is written under in [scope]; None for one
+-- written with no label, and where no label in scope has that domain.
+export
+labelIn : TypeScope -> Param -> Option String
+labelIn scope p = scope.domainLabel p
+
+-- The label among [labels] that reads a literal in the domain of [p]: the built-in one
+-- of its order where that is there, as no spelling is kept of the label an authority
+-- was written under.  None for text and for a set, which are written with no label.
+labelAmong : (Unit -> List (String, Param)) -> Param -> Option String
+labelAmong _ (PUnit | PPrefix _ | PSet _) = None
+labelAmong labels p =
+  let reading =
+    filterList
+      ((_, top) => domainKey top == domainKey p && orderKey top == orderKey p)
+      (labels ())
+  let usual = orderLabel p
+  map
+    fst
+    (orElse
+      (find ((l, _) => Some l == usual) reading)
+      (head (sortOn fst reading)))
 
 -- [ts], the types of one message or one signature, with the names a reader would take
 -- for another type qualified by their module: a name [scope] gives another meaning, and

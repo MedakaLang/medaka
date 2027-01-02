@@ -383,6 +383,20 @@ effectRows = [
     expect = Rejects [Present "T-AUTHORITY"],
   },
   Row {
+    entry = "goal-consumed-authority.mdk",
+    label =
+      "EFFECTS §6.9: an instance serves a goal at a narrower authority where its interface only takes the parameter in. Hand-derived: the default body over Tag String; the instance at List String, over two; the one over lists, over one",
+    expect =
+      Prints
+        "default text A / text A\ntexts 2 / list text A;text A;\nany texts 1; / list list text A;;\n",
+  },
+  Row {
+    entry = "goal-consumed-authority-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the same where a superinterface gives the parameter back",
+    expect = Rejects [Present "T-AUTHORITY"],
+  },
+  Row {
     entry = "goal-context-authority.mdk",
     label =
       "EFFECTS §6.9: an authority that only the goal of a context names is each use's own. Hand-derived: unset twice",

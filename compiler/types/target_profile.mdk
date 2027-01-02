@@ -45,6 +45,12 @@ export
 profileGrants : TargetProfile -> List (String, EffParamTy)
 profileGrants (TargetProfile _ _ _ _ g) = g
 
+-- Whether a build for the profile writes the program's entry beside its module
+-- (`backend.wasm_loader`), where every other host starts the program itself.
+export
+writesLoader : TargetProfile -> Bool
+writesLoader p = profileName p == "wasmgc/edge"
+
 -- The host a foreign call is bound to under the profile, as an extern's bind
 -- clause names it: `c` on llvm, `js` on wasmgc.  The interpreter binds foreign
 -- calls to no host.

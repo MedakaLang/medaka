@@ -55,7 +55,7 @@ Key support files: `compiler/driver/loader.mdk` (dep walk, `medaka.toml` walk-up
 over grep/Bash** (`docs/ops/MCP.md`).
 
 **Stdlib:** `core.mdk` is the **only auto-prelude**; `runtime.mdk` is the extern catalog.
-**"Does the stdlib have X" → [`docs/stdlib/index.md`](docs/stdlib/index.md)** (generated).
+**"Does the stdlib have X" → grep [`docs/stdlib/all-names.md`](docs/stdlib/all-names.md)** (generated; modules by purpose: `index.md`).
 Doc-comment register: `stdlib/README.md` § "Writing documentation".
 
 Imports: `import map.{Map, get}` · `import map.*` · `import map as M` (then `M.get`, `M.Map`,
@@ -93,6 +93,9 @@ rewritten, and that period's commits write issue refs as `MedakaLang/medaka#N`. 
 helper (`status|jobs|log` read a merge request); `pr.sh` is GitHub-only. While `.gitlab-ci.yml` is in the
 tree, after `medaka gate balance && make gen-ci` also run `sh scripts/gitlab_sync_shards.sh --write`
 (`test/pr_helper_test.sh` reds on a drifted copy). Details: `.claude/dossier/gitlab.md`, `docs/ops/MR-HELPER.md`.
+- **[W-CHANGELOG]** A PR touching `compiler/`, `stdlib/`, `runtime/` or `editors/` adds
+  `changes/<PR|slug>.<kind>.md` ([`changes/README.md`](changes/README.md)) or a commit trailer
+  `Changelog: none (<reason>)`. Check: `sh test/changelog_check.sh`.
 - **[W-ARCH-TRAILERS]** Commit-message trailers (not PR-body lines) opt out of the architecture
   ratchet: `Arch-Growth-Override:`, `Arch-Pin-Raise:`, `Hooks-Field:`. See `test/arch_ratchet.sh`.
 

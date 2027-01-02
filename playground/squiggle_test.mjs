@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import { loadCompiler, analyze } from './compile.mjs';
-import { diagnosticsFromFiles, lineStarts, lcToOffset } from './diagnostics_map.js';
+import { diagnosticsFromFiles, lineStarts, lcToOffset, problemList, problemCount, explanationUrl, UNEXPLAINED } from './diagnostics_map.js';
+import { TEXT_EXAMPLES } from './animation_examples.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const wasm   = await loadCompiler(join(__dirname, 'dist', 'playground.wasm'));
@@ -77,6 +78,60 @@ console.log('\n=== Stage-S2 squiggle round-trip ===\n');
       else no('empty span', JSON.stringify(d));
     }
   }
+}
+
+// ── the compiler's help line reaches the editor and the page's list ───────────
+{
+  const source = 'main = printn "hi"\n';
+  const files = (await analyze(source, { wasm, stdlib })).diagnostics.files;
+  const help = 'help: did you mean `print`?';
+  const [d] = diagnosticsFromFiles(source, files);
+  if (d.message.endsWith('\n' + help)) ok('editor message ends with ' + JSON.stringify(help));
+  else no('help line in the editor message', JSON.stringify(d.message));
+  const problems = problemList(source, files);
+  if (problems.length === 1 && problems[0].line === 1 && 'help: ' + problems[0].help === help)
+    ok('problem list has the place and the help');
+  else no('problem list', JSON.stringify(problems));
+  // The column is `medaka check`'s, from 0: `printn` starts at column 7.
+  if (problems[0].column === 7) ok('the column counts from 0, as the CLI does');
+  else no('column', JSON.stringify(problems[0]));
+  if (explanationUrl(problems[0].code) === '/reference/errors#r-unbound') ok('the code links to its entry');
+  else no('explanation link', JSON.stringify(problems[0]));
+  if (problemCount(problems) === '1 error' && problemCount([]) === 'no problems') ok('problemCount wording');
+  else no('problemCount', problemCount(problems));
+}
+
+// ── every code the page links has an entry, and the rest are listed ───────────
+// The registry and its "printable" statuses are read as test/error_page_test.mdk
+// reads them; that gate holds the page to the registry.
+{
+  const read = (rel) => readFileSync(join(__dirname, '..', rel), 'utf8');
+  const registry = read('compiler/DIAGNOSTIC-CODES-DESIGN.md')
+    .split('<!-- registry:begin -->')[1].split('<!-- registry:end -->')[0];
+  const codes = [...registry.matchAll(/^\| *`([A-Z0-9-]+)` *\| *(?:live|runtime) *\|/gm)].map((m) => m[1]);
+  const entries = new Set([...read('docs/reference/errors.md').matchAll(/^### `([A-Z0-9-]+)`$/gm)].map((m) => m[1]));
+  const without = codes.filter((c) => !entries.has(c)).sort();
+  if (codes.length > 150 && JSON.stringify(without) === JSON.stringify([...UNEXPLAINED].sort()))
+    ok(`${entries.size} codes have an entry; the ${without.length} without one get no link`);
+  else no('UNEXPLAINED in diagnostics_map.js', 'codes with no entry: ' + without.join(' '));
+  const none = [explanationUrl(''), explanationUrl('T-RESIDUAL')];
+  if (none.every((u) => u === null)) ok('no link without a code or an entry');
+  else no('a link with nowhere to go', JSON.stringify(none));
+}
+
+// ── the example programs compile, and the first one's comment tells the truth ──
+{
+  for (const [id, source] of Object.entries(TEXT_EXAMPLES)) {
+    const r = await analyze(source, { wasm, stdlib });
+    if (r.ok) ok('example ' + id + ' has no problems');
+    else no('example ' + id, JSON.stringify(r.diagnostics).slice(0, 200));
+  }
+  const edited = TEXT_EXAMPLES.effects.replace(/^( *)--(?=println)/m, '$1'); // only the `--`
+  const [p] = problemList(edited, (await analyze(edited, { wasm, stdlib })).diagnostics.files);
+  const line = edited.split('\n')[p.line - 1];
+  if (line.includes('println "adding ') && p.message === 'performs <Stdout> where only <> is allowed')
+    ok('the edit it proposes is reported at line ' + p.line);
+  else no('the edit the effects example proposes', JSON.stringify(p));
 }
 
 // ── clean program → zero diagnostics ──────────────────────────────────────────

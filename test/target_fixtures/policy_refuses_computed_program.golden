@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/policy/computed.mdk:3:0: `main` performs <Exec>, which the policy `<fixtures>/policy/env_echo.toml` does not grant; the policy grants Exec "echo"
+error: <fixtures>/policy/computed.mdk:3:0: `main` performs <Exec>, which the policy `<fixtures>/policy/env_echo.toml` does not grant; the policy grants Exec "echo" [T-RUN-POLICY]
   |
 3 | main =
   | ^

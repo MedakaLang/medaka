@@ -137,7 +137,43 @@ a tool error. The server continues handling subsequent requests.
   change), and those git neither tracks nor ignores. A deleted file is not one.
   Outside a git repository the call is an argument error that says to pass `paths`,
   the files edited, which are checked with their dependents.
-  With nothing changed the answer starts `Nothing to check:`.
+  With nothing changed the answer starts `Nothing to check:`. `since` names one
+  commit, in any way git takes one. A range is refused, with what to give instead
+  (`HEAD..` is given as `HEAD`, and for `main...HEAD` the commit that
+  `git merge-base main HEAD` prints), since git would compare its two ends and leave
+  out the edits of the working tree.
+- **Which repositories are asked.** git lists nothing inside a submodule or a nested
+  repository, so each is asked for itself. One rule (`compiler/tools/repo_listing.mdk`)
+  says which: the repository the working directory is in, from that directory down, and
+  each one that stands below it, either a submodule that is checked out or a nested
+  repository the one around it does not track and does not ignore, however deep one
+  is inside the next. Every search below for files, manifests, links or ignored
+  manifests reads that one listing, so what is said of a file or a manifest git lists
+  holds in each of them. A repository that git cannot list makes the call an error.
+  Whether one differs is asked of that one, and never read from what the repository
+  around it says. A submodule that is not checked out and holds files all the same is
+  named under `INCOMPLETE:`.
+- **No setting of git changes what is asked.** Every `git` command of the search is
+  started in one place (`gitRun` in `compiler/tools/repo_listing.mdk`). What a submodule is
+  set to ignore (`diff.ignoreSubmodules`, `submodule.*.ignore`), which untracked files
+  are shown (`status.showUntrackedFiles`), and how paths are written, ordered or matched
+  (`diff.relative`, `diff.orderFile`, `core.quotePath`, `GIT_LITERAL_PATHSPECS` and its
+  kin) have no effect, in the repository or in one inside it, and nor have replaced
+  objects. `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other variables that name
+  a repository are not read: the repository is the one the directory is in. What git is
+  told to ignore (`.gitignore`, `.git/info/exclude`, `core.excludesFile`) does count.
+- **The whole repository is asked what changed, and then divided.** What is under the
+  working directory, or reaches it, is checked; the rest is named. `Nothing to check` is
+  said when neither has anything.
+- **A change outside the working directory is named, not checked.** When a source, a
+  manifest, a link or a repository that is not under the working directory changed in
+  the same repository, a line says so, after `Nothing to check` as well:
+  `INCOMPLETE: these paths outside the working directory changed as well, and neither
+  they nor the files that depend on them were looked at`. A link there to a changed
+  file counts as well, and one that leads to what git ignores has a line of its own.
+  Called from the top of the repository, the check has none. With the working directory in a submodule
+  or a nested repository, the repository around it is not asked. A new empty directory
+  outside the working directory is not named, since git does not see one.
 - **A changed manifest is a change to its project.** A `medaka.toml` under the
   working directory that differs from `since`, is new, or is gone decides the
   target and the dependencies of the files of its project, so each of them is
@@ -159,33 +195,37 @@ a tool error. The server continues handling subsequent requests.
   program too: it reads its imports from the link's directory, so two links
   to one file in two directories are two programs, each checked. When the
   manifest did not change, such a file is
-  checked alone if one of its imports writes a name the change reaches: a
+  checked alone if one of its imports reads what the change reaches: a
   changed file of the project (one in a dot directory as well) or a file
-  that depends on one, a package the change reaches, or another such file
-  that does
+  that depends on one, a package the change reaches, a path that is gone, or
+  another such file that does
   (`In a directory whose name starts with a dot … an import that names what
-  the change reaches`). The match is by name, so a file that imports another
-  module of that name is checked too, and an error it had before the change
-  is reported. A file in a dot directory with no manifest above it is found
-  the same way, by the names of the changed files with no manifest above
-  them and of their readers. A call bounded by
-  `seconds` names the ones it did not reach. A changed manifest whose project holds no file is
+  the change reaches`). What an import reads is found as a load finds it, from
+  the file's directory and those above it, so a file that imports the library's
+  `map` does not read a changed `src/map.mdk`. A file in a dot directory with no
+  manifest above it is found as the other files with none are. A call bounded by
+  `seconds` names the ones it did not reach, the importers of a path that is gone
+  among them. A changed manifest whose project holds no file is
   judged for itself: `Checked 0 files`, with what is wrong in the manifest.
 - **A path that is gone, or stands for something else, is a change to the
   files that import through it.** An import reads a module through a path: a
   file, the directories above it, a link, a submodule. When one of these is
   gone or stands for something else, the import reads another module or none,
-  and the file that writes it did not change. So each such path gives a name,
-  the last segment of the path without `.mdk`, which an import through it has
-  to write, and every file under the working directory whose imports write
-  that name is checked as a changed file, with its own dependents: `The 2 files
+  and the file that writes it did not change. So every file under the working
+  directory with an import that could have read a module at that path, or
+  through it, is checked as a changed file, with its own dependents: `The 2 files
   under the working directory whose imports name util are checked as changed
-  files.` When a manifest above the working directory, inside the same git
+  files.` An import `a.b` could when the path ends in `a/b.mdk`, or in `a` or
+  `a/b` for one that is no file, and what is before that is a directory the file's
+  imports can be read from: any directory of its project, since a program in any of
+  them can reach the file, or, with no manifest above it, its own directory and
+  those above. An import through a dependency is matched by what follows the
+  dependency's name, wherever the path is, so one of another package's modules of
+  the same name is checked too. When a manifest above the working directory, inside the same git
   repository, governs it, the files of that whole project are searched, those
   above the working directory included, and the line names the project: `The
   1 file in the project at ..
-  whose imports name util is checked as a changed file.` A file that imports
-  another module of that name is checked too. The paths are:
+  whose imports name util is checked as a changed file.` The paths are:
   - a `.mdk` file, a directory, a link or a submodule that was deleted or
     renamed (`src/util.mdk is gone.`);
   - a link that changed, or whose way to what it stands for meets a changed
@@ -194,18 +234,26 @@ a tool error. The server continues handling subsequent requests.
     any step counts (`app/util.mdk is a link, and what it stands for
     differs.`). The path through the link is a changed file too. A link that
     leads out of the repository is named under `INCOMPLETE:` and not entered;
+  - a link that did not change and has a path git ignores on the way to what it
+    stands for, or at the end of it: no commit holds such a path, so whether it
+    changed cannot be told, and the link is taken as changed on every call
+    (`m.mdk is a link to what git ignores, so whether that differs is not known,
+    and it is taken as changed.`). One to a directory counts only when an import
+    goes through it. A link that did not change and leads out of the repository
+    is no change: what is outside the repository is no part of one;
   - a submodule, or a git repository nested in the working directory and not
     tracked, that differs. git says only that it differs, so every `.mdk` file
     git lists in it is taken as changed (`dep is a git repository of its own,
     and differs: every .mdk file git lists in it is taken as changed.`). A
     submodule that is not checked out is said to be so;
   - a path that was a file or a link and is a directory now (`lib is a
-    directory now, and was not one.`);
+    directory now, and was not one.`), or was a link or a repository and is a file;
   - the directory of a `medaka.toml` that is new or gone. A new one takes the
     files under it out of the project above, and every file of that project is
-    checked as well; the files under a gone one are checked as changed files.
-    When the manifest that is gone governed the working directory from above,
-    those are the files under the working directory.
+    checked as well, or, with no project above, each file of the repository that
+    imports through the directory; the files under a gone one are checked as changed
+    files, those outside the working directory as well when it governed the
+    directory from above. A directory named `medaka.toml` counts as a manifest.
 
   git is asked only for names: the paths that differ, and the paths it
   tracks, or neither tracks nor ignores. The files are read by the tool, and
@@ -219,13 +267,16 @@ a tool error. The server continues handling subsequent requests.
   under the link's path as well as their own. A link to a directory outside
   the repository is named under `INCOMPLETE:` and not entered. A file git
   lists in a directory whose name starts with a dot is searched as the
-  others are; one in a submodule or in a nested repository is not searched
-  for imports. If git cannot list the files, the
-  answer says `INCOMPLETE:` and why.
+  others are, and so is one in a submodule or in a nested repository. A file git
+  ignores is not searched, and no change to one is seen but through a link. If git
+  cannot list the files, the answer says `INCOMPLETE:` and why.
 
   What differs is what git says differs. A file git is told to leave out of
-  its comparison (`git update-index --assume-unchanged` or `--skip-worktree`),
-  or whose change a `filter` attribute removes, is not a changed file here.
+  its comparison (`git update-index --assume-unchanged` or `--skip-worktree`, or
+  `core.ignoreStat`) is not a changed file here. When it is there, it is named
+  under `INCOMPLETE:`; one that is absent is not, since a sparse checkout leaves files out so.
+  A file whose change a `filter` attribute removes is not a changed file, and is not
+  named. A changed path whose name is not UTF-8 is named under `INCOMPLETE:`.
 
   A manifest under the working directory, or above it inside the same git
   repository, with a dependency at such a
@@ -236,9 +287,12 @@ a tool error. The server continues handling subsequent requests.
   other packages, however many: a package's name and its own dependencies
   are judged in every build that reaches it, whether or not a file imports
   it. The packages between are read where they are, so one git ignores, or
-  one outside the working directory, is passed through. The manifests asked
-  are those under the working directory, those inside a submodule that is
-  checked out (and inside a submodule of that one, eight deep at most), and
+  one outside the working directory, is passed through. So is a manifest with a
+  dependency found by way of such a path and not under it: `../x/../dep` is found
+  by way of `x`, and names another directory, or none, once `x` is removed or
+  stands for another (`Taken as a changed manifest, since the path of a dependency
+  of it goes through x, which is gone or stands for something else`). The manifests asked
+  are those git lists under the working directory, in every repository asked, and
   those above the working directory; a project elsewhere in
   the repository that depends on the package is not looked for. The dependencies are the ones the
   loader reads from the manifest; any other quoted text of the manifest is
@@ -252,8 +306,10 @@ a tool error. The server continues handling subsequent requests.
   it: one that came since, one git does not track or is told to ignore, an
   empty directory, which git does not see at all, or a directory where the
   commit holds a file. A directory with a manifest of its own is a package
-  and is not one. A link the commit holds at that path counts as held,
-  whatever it stood for then and stands for now. Inside a submodule the
+  and is not one; one whose manifest was removed since is new. A link at that
+  path counts as held when the commit holds the link, each link on the way to what it
+  stands for now, and that directory or file: one that led nowhere, until a directory
+  came where it leads, is a new entry. Inside a submodule the
   commit asked is the one that `since` records for the submodule. This is
   looked for in every call, with nothing else changed.
 
@@ -320,10 +376,9 @@ a tool error. The server continues handling subsequent requests.
   always read. An error in
   a file of one project that another project's part reads is told under the
   project the file is in, and the other part says how many it left to it. A
-  project elsewhere in the repository, or inside a submodule, that depends on
+  project elsewhere in the repository that depends on
   the changed one is not looked for. A program in a dot directory is found
-  among the `.mdk` files git lists there, so one in a submodule or a nested
-  repository inside such a directory is not.
+  among the `.mdk` files git lists there, in whichever repository.
 - **A program is checked as a program.** A changed file, or a dependent, that declares
   `main` is checked on its own as `medaka check <file>` checks it, whatever else imports
   it: what its `main` gives, and under a target profile what the profile grants it. A
@@ -360,7 +415,8 @@ a tool error. The server continues handling subsequent requests.
   target profile, which judges each entry. A program whose `main` gives a value is
   in the load and is checked alone too, since only a check of the program says
   whether that value can be shown. The checks the files asked for need are always
-  made. A further one is started only within 60 seconds of the call's start, and
+  made. A further one is started only within 60 seconds of the call's start, which the
+  search for what changed is part of, and
   only while the checks load no more than `limit` files in all, 5000 by default; a
   project too large for one load within `limit` is checked entry by entry. A
   dependent left out is listed on a line that starts `INCOMPLETE:`, the answer's
@@ -370,9 +426,10 @@ a tool error. The server continues handling subsequent requests.
   and reported its error: whether it depends on the change is not known. A project
   is read by a walk of its directory that stops after 100000 entries, ignored
   files and directories included. When it stops, an `INCOMPLETE:` line says that
-  some files of the project were not read, and the project's member of the document
-  has `fileLimitReached`: a file that was not read is no dependent of the change
-  here. A test file depends on the file it is the sibling of when it imports it, as
+  some files of the project or of its dependencies were not read, and the project's
+  member of the document has `fileLimitReached`: a file that was not read is no
+  dependent of the change here, and nothing found of such a project is kept for the
+  next call. A test file depends on the file it is the sibling of when it imports it, as
   any file does. A program
   that was checked only as a module of another load, so that its `main` was not
   judged, is listed on a line of its own
@@ -382,8 +439,11 @@ a tool error. The server continues handling subsequent requests.
   which is `null` unless time stopped the call. `medaka check --changed` has no bound
   of time. Files whose types were not checked, because a name does not resolve, are
   listed too.
-- **Tests.** A last line names the `_test.mdk` files among the files checked and their
+- **Tests.** A line names the `_test.mdk` files among the files checked and their
   dependents. The check does not run them.
+- **Errors end the answer.** When a check found one, the lines about tests and about
+  files that were not typed come before the errors and name at most 3 files each, and a
+  project with an error comes after those with none. The document has the whole lists.
 - **`fix: true`** formats the changed files in place before checking them, and its
   report comes first. Without `fix`, the files that are not formatted are named and
   nothing is written.
@@ -399,14 +459,15 @@ check of a file alone starts over. A change of `area` that one caller no longer 
 ```
 Changed: shapes.mdk
 Checked 1 file and the 2 files that depend on it, with this compiler and no target profile: 2 errors.
+Tests that reach these files: shapes_test.mdk
 shapes_test.mdk:3:14-3:27 error T-TYPE-MISMATCH: type mismatch: Bool vs Expectation
 main.mdk:3:7-3:14 error T-NO-IMPL: no impl of Display for (Int -> Int)
-Tests that reach these files: shapes_test.mdk
 ```
 
 The command line has the same check as `medaka check --changed [--since REV]`. It
 prints the same text and exits 1 when the text holds an error. It takes no file and
-no other flag.
+no other flag. In a repository with no commit, either compares with the empty tree
+and says so, unless a commit is asked for.
 
 **Position addressing (#849).** Where a tool takes a position, give `line` plus
 `col` or `symbol` (a name to locate on that line, so a caller that
@@ -481,12 +542,12 @@ dependency names it or a link leads into it, and an entry whose name begins with
   | Member | What may be missing |
   |--------|---------------------|
   | `limitReached` | rows past the `limit` of the call |
-  | `unparsedFiles`, `unparsedCount` | anything in files that do not parse |
+  | `unparsedFiles`, `unparsedCount` | anything in files that do not parse: the first few, and how many |
   | `fileLimitReached` | files past the number one call reads |
   | `unplacedUses` | nothing, but these uses are known only by the lines of their declaration |
   | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines. Given only where a check could not decide them (below) |
   | `unresolvedNames`, `unresolvedCount` | identifiers spelled as this symbol, under any name an import gives it, whose meaning is not known: an ambiguous import, a name nothing declares |
-  | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
+  | `otherProjects`, `otherProjectsCount` | uses and `impl`s in projects below this one that depend on it: those nearest the top, and how many |
   | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
 
 - **An answer that lacks no use says so**: `No other use is in the project's code.`
@@ -519,6 +580,10 @@ dependency names it or a link leads into it, and an entry whose name begins with
   method it calls (`==` and `/=` of `eq`), at the operator's token. It does not look in
   dependencies or the standard library, nor in a project elsewhere on the disk that
   depends on this one.
+- **A search that stays in the project says what the library has** (`heldInLibrary`, and a
+  line that starts `The library declares`): how many exported names match, when the call
+  gave no `scope`. `exported: true` leaves out the declarations no other module can
+  import.
 - A search page has a `nextCursor` while there is more; pass it as `cursor` with
   the same other arguments.
 - **A nested project is not searched** (`otherProjects` in `incomplete` names it; for
@@ -709,7 +774,8 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
   the JSON document as a string, and there is no `structuredContent` except the parse
   metadata of a `medaka_find` outline. The document of a `medaka_check` with no file
   holds what the lines say was not checked or is not counted: `incomplete`, the
-  `INCOMPLETE:` lines, and `notCounted`, the errors a file has only alone. Each is
+  `INCOMPLETE:` lines (with several projects, one that is about one of them names it:
+  `INCOMPLETE: in app: …`), and `notCounted`, the errors a file has only alone. Each is
   absent when it is empty.
 
 **`isError` says that the call could not be done**: a bad argument, an unreadable
@@ -756,6 +822,13 @@ advance, and both are committed. A freshly cloned checkout still needs Claude Co
 one-time workspace trust. The server's command is `scripts/medaka-mcp-wrapper.sh`,
 which starts the installed agent service when there is one and otherwise
 `./medaka mcp`. Codex and opencode are configured with the same wrapper.
+
+The supervisor's `main` says what it may do, and on Linux the kernel holds it to that,
+with the compilers, emitters and tests it starts
+([Effects IX](../advanced/effects-9-kernel-backstop.md)). It may read, write and start
+any file and make a symbolic link, and it may not use the network. So a test that
+opens a socket is refused under `medaka_test` and `medaka_test_job` and passes under
+`./medaka test <file>` in a shell.
 
 ### Installing the agent service
 
@@ -827,7 +900,11 @@ with no compiler built nothing is checked.
   `medaka_check`'s, or `medaka check --changed`.
 - **An edit that follows takes over.** The check under way is stopped, and the next
   one covers the files of both, so a change made in two files is judged once it is
-  whole. A file that changed while it was checked is not reported.
+  whole. A file that changed while it was checked is not reported. An agent hears of its
+  own edits only: a subagent's are kept apart from its session's.
+- **A fixture is checked as its gate builds it.** A file under `test/` that is not a
+  `*_test.mdk` and uses an internal-only primitive is checked with `--allow-internal`.
+  A file outside every checkout is not checked.
 - **It takes what `medaka check <file>` takes**: a tenth of a second for a module of
   the library, 3 s for a leaf of the compiler, 14 s and more than a gigabyte for its
   largest programs. A quarter of the machine's cores run such checks at a time, over
@@ -916,8 +993,8 @@ few milliseconds. At most three sets of documents are kept, so the supervisor gr
 
 #### Running tests in the background
 
-`medaka_test` holds its checkout's compiler until the tests are done, and leaves
-`test` blocks out. `medaka_test_job` runs `medaka test` on files as a process of its
+`medaka_test` holds its checkout's compiler until the tests are done.
+`medaka_test_job` runs `medaka test` on files as a process of its
 own: doctests, `prop`s and `test` blocks. Checks and navigation of the same checkout go
 on being answered.
 

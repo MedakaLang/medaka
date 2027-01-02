@@ -1,5 +1,5 @@
-import docs_catalog.{
-  Catalog(..), DocEntry(..), DocKind(..), Section(..), codeEntries,
+import tools.docs_catalog.{
+  Catalog(..), DocEntry(..), DocKind(..), Section(..), codeEntries, explained,
   firstSentence, guideEntries, loadCheckout, loadInstalled, sectionsOf,
   syntaxEntries
 }
@@ -128,6 +128,27 @@ test "a code the compiler does not report says so" =
           "| `E-C` | host | a page |",
         ])))
 
+test "a code is explained by its section of the errors page, when it has one" =
+  let page = Str.join "\n" [
+    "# Errors", "", "## One", "", "### `E-A`", "", "What it means.", "",
+    "#### Fix", "", "Do this.", "", "## Two", "", "Of a group.", "",
+    "### `E-C`", "", "Not asked for."
+  ]
+  let rows = ["| `E-A` | live | a thing |", "| `E-B` | live | old |"]
+  let shown e = (e.id, e.file, e.line, e.body)
+  match codeEntries "codes.md" (registry rows)
+    Err why => fail why
+    Ok entries =>
+      expectEqual
+        [
+          ("E-A", "errors.md", 5, "What it means.\n\n#### Fix\n\nDo this."),
+          ("E-B", "codes.md", 6, "old"),
+        ]
+        (map shown (explained "errors.md" page entries))
+
+test "a summary ends with a sentence, not inside a piece of code" =
+  expectEqual "Call `f. g` once." (firstSentence "Call `f. g` once. Then stop.")
+
 test "a registry that cannot be read is refused, not skipped" = expectAll [
   expectErrContains
     "no registry"
@@ -151,6 +172,10 @@ onCheckout check = match loadCheckout (underRoot "")
 
 ofKind : DocKind -> Catalog -> List DocEntry
 ofKind kind catalog = filter (e => e.kind == kind) catalog.entries
+
+test "no summary is cut in a piece of code" = onCheckout (catalog =>
+  let isCut e = not (isEven (Str.countOccurrences "`" e.summary))
+  expectEqual [] (map (e => (e.id, e.summary)) (filter isCut catalog.entries)))
 
 test "no two entries have one id" = onCheckout (catalog =>
   let ids = map (e => e.id) catalog.entries
@@ -190,8 +215,9 @@ citedText : DocEntry -> String
 citedText e = match e.kind
   StdlibMethod => "`\{optionOr "" e.parent}`"
   StdlibModule | SyntaxSection | GuideSection => "# "
-  StdlibValue | StdlibType | StdlibInterface | StdlibInstance => "`\{e.name}`"
-  RemovedSyntax | DiagnosticCode | Idiom => "| "
+  StdlibValue | StdlibType | StdlibInterface | StdlibInstance | DiagnosticCode =>
+    "`\{e.name}`"
+  RemovedSyntax | Idiom => "| "
 
 test "every cited line holds what it is cited for" = onCheckout (catalog =>
   let files = unique (map (e => e.file) catalog.entries)

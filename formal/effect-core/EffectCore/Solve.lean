@@ -339,6 +339,7 @@ def Sol.tm (s : Sol) : Tm → Tm
 def text : Pat → Str
   | .exact s => s
   | .pre s => s
+  | .dir _ => []
 
 /-- The longest text that begins both. -/
 def common : Str → Str → Str

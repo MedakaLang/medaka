@@ -242,6 +242,8 @@ MEDAKA_ROOT="$PWD" /tmp/alt/medaka run /tmp/hello.mdk # exit 0: 12345
 
 🚨 **[D-TWO-ARM-STDLIB] The differential is UNSOUND when the target is a `stdlib/*` file** —
 it manufactures false FINDINGS. ⇒ **Give each arm its own tree or set `MEDAKA_ROOT` per arm.**
+One compiler against a changed library (a mutation check, old library against new):
+`docs/ops/TOOLING-REFERENCE.md` § "Testing against a changed copy of the library".
 
 🚨 **[D-TWO-ARM-RUNTIME] `medaka build` also needs `runtime/` beside the binary** (only the
 FIRST `build` exposes the gap). Derive the mechanism, don't trust this paragraph:
@@ -274,7 +276,7 @@ a claim shipping its own derivation is only honest if someone ran it.
 
 - For LSP-surfaced errors, run `./medaka gate run diff_compiler_lsp` and
   `test/lsp_harness_test.mdk`.
-- For multi-module bugs, run `bash test/diff_compiler_check_test.mdk` and
+- For multi-module bugs, run `./medaka gate run diff_compiler_check` and
   `./medaka gate run diff_compiler_eval` (the `eval_modules_main` rows) to isolate
   the loader path.
 - Before blaming the compiler, run `gh issue list --label known-red` — one issue

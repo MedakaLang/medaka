@@ -84,7 +84,7 @@ def fresh_install(bench):
     assert install.parent == bench.prefix.resolve() / 'versions', install
     assert {p.name for p in install.iterdir()} == {'supervisor', 'toolchain', 'manifest.json', 'tools.json', 'docs'}
     assert {p.name for p in (install / 'docs').iterdir()} == {
-        'release.json', 'diagnostic-codes.md', 'spec', 'stdlib', 'guide', 'advanced'}
+        'release.json', 'diagnostic-codes.md', 'spec', 'stdlib', 'guide', 'advanced', 'reference'}
     assert not [p for p in install.rglob('*') if p.suffix == '.py' or p.is_symlink()]
     compiler = install / 'toolchain/medaka'
     manifest = json.loads((install / 'manifest.json').read_text())

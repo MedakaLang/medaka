@@ -16,8 +16,8 @@ unifyIndexAt : ModuleCtx -> Option String -> Authority -> Authority -> Unit
 unifyIndexInOrder : ModuleCtx -> Option String -> Authority -> Authority -> Unit
 unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
 wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
-wantAuthorityFrom : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
-wantAuthorityOne : ModuleCtx -> Option String -> Option String -> AuthorityDemand -> Authority -> Authority -> Unit
+wantAuthorityFrom : ModuleCtx -> Option String -> Option Authority -> Bool -> Authority -> Authority -> Unit
+wantAuthorityOne : ModuleCtx -> Option String -> Option String -> Option Authority -> AuthorityDemand -> Authority -> Authority -> Unit
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantIndexHalf : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
 widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority

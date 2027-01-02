@@ -63,7 +63,16 @@ DIST="$ROOT/playground/dist"
 # since the last retune through ordinary compiler and reference growth; the total
 # measured 12,253,451 bytes (CI run 49980353144). Same ~16% headroom:
 # 12,253,451 * 1.16 ≈ 14,214,000, rounded down.
-SITE_BYTES_CEIL=14210000
+# RETUNED again (epic #6302, the docs renderer): two new asset classes, a Markdown
+# copy beside every rendered page (1,598,037 bytes over 138 pages, fetched only when
+# asked for) and the /reference section (296,716 bytes of HTML). The total measured
+# 15,020,483 bytes. Same ~16% headroom: 15,020,483 * 1.16 ≈ 17,423,000, rounded down.
+# RETUNED again (epic #6302, search): a new asset class, the search index (568,000
+# bytes, fetched by /search alone), on top of the front page (#6309) and the source
+# links and summaries of the library pages (#6311), which landed inside the headroom.
+# The total measured 17,641,319 bytes (CI run 53088996205). Same ~16% headroom:
+# 17,641,319 * 1.16 ≈ 20,463,000, rounded down.
+SITE_BYTES_CEIL=20460000
 
 NODE=node
 major=$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
@@ -79,7 +88,7 @@ command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skip
 # build_site.sh builds dist/playground.wasm itself if missing (via
 # build_playground_wasm.sh) — cheap here when a job-earlier gate
 # (diff_playground_input.sh) already built it, full cost standalone.
-if ! bash "$ROOT/playground/build_site.sh" >"$ROOT/.diff_visitor_cost_bytes.build.log" 2>&1; then
+if ! bash "$ROOT/playground/build_site.sh" --preview >"$ROOT/.diff_visitor_cost_bytes.build.log" 2>&1; then
   echo "FAIL  playground/build_site.sh did not succeed:"
   cat "$ROOT/.diff_visitor_cost_bytes.build.log"
   rm -f "$ROOT/.diff_visitor_cost_bytes.build.log"

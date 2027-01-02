@@ -1,5 +1,5 @@
 # META
-source_lines=466
+source_lines=468
 stages=DESUGAR,MARK
 # SOURCE
 -- Structural S-expression dump of the AST. Tags are the
@@ -195,6 +195,8 @@ effParamTree (EPSet xs) = tagged "set" (map quoted xs)
 effParamTree (EPProduct axes) =
   tagged "product" (map (ax => tagged (fst ax) [effParamTree (snd ax)]) axes)
 effParamTree (EPIn l _ s) = tagged "in" [quoted l, quoted s]
+effParamTree (EPArg l _ pattern arg) =
+  tagged "arg" [quoted (l ++ patternMark pattern), tyTree arg]
 
 guardTree : Guard -> Tree
 guardTree (GBool e) = tagged "GBool" [exprTree e]
@@ -565,6 +567,7 @@ axisTree (name, dom) = tagged "axis" [quoted name, quoted dom]
 (DFunDef false "effParamTree" ((PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "tagged") (ELit (LString "set"))) (EApp (EApp (EVar "map") (EVar "quoted")) (EVar "xs"))))
 (DFunDef false "effParamTree" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "product"))) (EApp (EApp (EVar "map") (ELam ((PVar "ax")) (EApp (EApp (EVar "tagged") (EApp (EVar "fst") (EVar "ax"))) (EListLit (EApp (EVar "effParamTree") (EApp (EVar "snd") (EVar "ax"))))))) (EVar "axes"))))
 (DFunDef false "effParamTree" ((PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "in"))) (EListLit (EApp (EVar "quoted") (EVar "l")) (EApp (EVar "quoted") (EVar "s")))))
+(DFunDef false "effParamTree" ((PCon "EPArg" (PVar "l") PWild (PVar "pattern") (PVar "arg"))) (EApp (EApp (EVar "tagged") (ELit (LString "arg"))) (EListLit (EApp (EVar "quoted") (EBinOp "++" (EVar "l") (EApp (EVar "patternMark") (EVar "pattern")))) (EApp (EVar "tyTree") (EVar "arg")))))
 (DTypeSig false "guardTree" (TyFun (TyCon "Guard") (TyCon "Tree")))
 (DFunDef false "guardTree" ((PCon "GBool" (PVar "e"))) (EApp (EApp (EVar "tagged") (ELit (LString "GBool"))) (EListLit (EApp (EVar "exprTree") (EVar "e")))))
 (DFunDef false "guardTree" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "tagged") (ELit (LString "GBind"))) (EListLit (EApp (EVar "patTree") (EVar "p")) (EApp (EVar "exprTree") (EVar "e")))))
@@ -798,6 +801,7 @@ axisTree (name, dom) = tagged "axis" [quoted name, quoted dom]
 (DFunDef false "effParamTree" ((PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "tagged") (ELit (LString "set"))) (EApp (EApp (EMethodRef "map") (EVar "quoted")) (EVar "xs"))))
 (DFunDef false "effParamTree" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "product"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ax")) (EApp (EApp (EVar "tagged") (EApp (EVar "fst") (EVar "ax"))) (EListLit (EApp (EVar "effParamTree") (EApp (EVar "snd") (EVar "ax"))))))) (EVar "axes"))))
 (DFunDef false "effParamTree" ((PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "in"))) (EListLit (EApp (EVar "quoted") (EVar "l")) (EApp (EVar "quoted") (EVar "s")))))
+(DFunDef false "effParamTree" ((PCon "EPArg" (PVar "l") PWild (PVar "pattern") (PVar "arg"))) (EApp (EApp (EVar "tagged") (ELit (LString "arg"))) (EListLit (EApp (EVar "quoted") (EBinOp "++" (EVar "l") (EApp (EVar "patternMark") (EVar "pattern")))) (EApp (EVar "tyTree") (EVar "arg")))))
 (DTypeSig false "guardTree" (TyFun (TyCon "Guard") (TyCon "Tree")))
 (DFunDef false "guardTree" ((PCon "GBool" (PVar "e"))) (EApp (EApp (EVar "tagged") (ELit (LString "GBool"))) (EListLit (EApp (EVar "exprTree") (EVar "e")))))
 (DFunDef false "guardTree" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "tagged") (ELit (LString "GBind"))) (EListLit (EApp (EVar "patTree") (EVar "p")) (EApp (EVar "exprTree") (EVar "e")))))

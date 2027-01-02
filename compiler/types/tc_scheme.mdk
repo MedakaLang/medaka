@@ -404,7 +404,8 @@ forceInstantiation : ModuleCtx -> String -> MethodTrackedInstantiation -> Mono
 forceInstantiation mctx name inst =
   performEffect mctx mctx.mcCells.curEffect inst.mtiForce
   fold
-    (_ r => wantAuthorityFrom mctx (Some name) r.arExact r.arLower r.arUpper)
+    (_ r =>
+      wantAuthorityFrom mctx (Some name) None r.arExact r.arLower r.arUpper)
     ()
     inst.mtiResidual
   inst.mtiBody

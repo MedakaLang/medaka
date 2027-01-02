@@ -67,7 +67,7 @@ MEDAKA_WASM_EMITTER=<worktree>/test/bin/wasm_emit_modules_main ./medaka build --
 |---|---|---|---|
 | **compute-only** `main : Async <Stdout> Unit` — `liftIO`, `concurrent [1,2,3]`, `spawnTask` + `await` | `start` / `[1, 2, 3]` / `46`, exit 0 | identical | **identical, exit 0.** Imports declared: `mdk_write_byte`, `mdk_write_err_byte`, `mdk_float_fmt`, `mdk_float_fmt_byte` only (`wasm-tools print … \| grep import`). |
 | **sleep** — two tasks each `sleep (millis 20)` under `concurrent`, `main : Async <Clock, Stdout> Unit` | `a before` / `b before` / `a after` / `b after` / `done` | identical | **build fails, exit 1:** `runtime error [E-PANIC]: unbound variable 'sleepMs' (not a local, global value, constructor, or known function) [in async__systemDeadline]` |
-| **deadlock** — `awaitAny [waitFlag (Ref False)]` after one print | `start`, then `runtime error [E-PANIC]: async: every remaining task is waiting on a task that can never finish (deadlock)`, exit 1 | identical, exit 1 | **identical, exit 1** (the coded line streams through `mdk_write_err_byte` before the `unreachable`; `run.js` surfaces it) |
+| **deadlock** — `awaitAny [waitFlag (Ref False)]` after one print | `start`, then `runtime error [E-PANIC]: async: deadlock: every remaining task waits and nothing is left to wake it: 1 on a flag`, exit 1 | identical, exit 1 | **identical, exit 1** (the coded line streams through `mdk_write_err_byte` before the `unreachable`; `run.js` surfaces it) |
 | **clock only** — `import time.{monotonic}`, no async | `clock ok` | `clock ok` | build fails: `unbound variable 'monotonicSec' … [in time__monotonic]` |
 
 So, **measured**: the scheduler (`stdlib/async.mdk` `schedule`, `wakeParked`,
@@ -434,7 +434,7 @@ probe.
 - **The playground e2e suite** (`playground/e2e/`) gains one spec beside
   `runaway.spec.mjs`: a program that prints, sleeps 200 ms twice under
   `concurrent`, and prints again; the page must show all lines, in order,
-  within the limit, with the "compiled & ran" footer. A second case sleeps 15 s
+  within the limit, with the "Compiled and ran" footer. A second case sleeps 15 s
   and must show the existing `stopped after 10 s (the playground's time limit)`
   message with the pre-sleep output intact.
 

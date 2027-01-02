@@ -74,7 +74,7 @@ import map as M
 import map.{Map}
 import support.ordmap.{
   OrdMap, omEmpty, omInsert, omDelete, omLookup, omHasKey, omRestrict,
-  omFromPairs
+  omFromNames, omFromPairs
 }
 import support.util.{joinNl, lenKey, listLen, isNonEmptyL, dedup, lookupAssoc}
 import types.invocation_basis.{invocationViewOf, publishInvocationView}
@@ -239,6 +239,7 @@ public export data ModuleInterface = ModuleInterface {
   miSchemeOblsQual : List ((String, String), List VecObl),
   miExistentials : List Int,
   miPatternAuth : List Int,
+  miRefusedAliases : List String,
   miAnyExistentials : Bool,
   miEvTable : EvTable,
   miBinders : List BinderRow,
@@ -302,6 +303,7 @@ export data ModuleRows = ModuleRows {
   mrSchemeOblsQual : List ((String, String), List VecObl),
   mrExistentials : Map Int Unit,
   mrPatternAuth : Map Int Unit,
+  mrRefusedAliases : OrdMap Unit,
   mrAnyExistentials : Bool,
   mrEvTable : EvTable,
   mrBinders : BinderTypeTable,
@@ -334,6 +336,7 @@ captureModuleRows g =
     mrSchemeOblsQual = qualRows c.crossModuleSchemeOblsQualRef.value,
     mrExistentials = r.ctorExistentialsRef.value,
     mrPatternAuth = r.patternAuthIdsRef.value,
+    mrRefusedAliases = r.refusedAliasesRef.value,
     mrAnyExistentials = r.anyExistentialsRef.value,
     mrEvTable = r.evTable.value,
     mrBinders = r.binderRows.value,
@@ -434,6 +437,8 @@ freezeModuleInterface key serial row exports private before mctx trees served =
     miExistentials = existentials,
     miPatternAuth =
       M.keys (M.difference after.mrPatternAuth before.mrPatternAuth),
+    miRefusedAliases =
+      M.keys (M.difference after.mrRefusedAliases before.mrRefusedAliases),
     -- Set by this module when it registered an existential constructor, or when it
     -- turned the flag on.
     miAnyExistentials =
@@ -764,6 +769,8 @@ applyModuleInterface g mi =
   r.ctorExistentialsRef :=
     insertIds mi.miExistentials r.ctorExistentialsRef.value
   r.patternAuthIdsRef := insertIds mi.miPatternAuth r.patternAuthIdsRef.value
+  r.refusedAliasesRef :=
+    omFromNames mi.miRefusedAliases r.refusedAliasesRef.value
   r.anyExistentialsRef := r.anyExistentialsRef.value || mi.miAnyExistentials
   r.evTable := mi.miEvTable ++ r.evTable.value
   r.binderRows :=

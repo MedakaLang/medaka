@@ -1,5 +1,5 @@
 # META
-source_lines=198
+source_lines=203
 stages=DESUGAR,MARK
 # SOURCE
 {- | Text with colors and attributes such as bold, for a terminal.
@@ -87,7 +87,12 @@ plain = Style {
   backgroundColor = None,
 }
 
-{- | Bold text, which some terminals show as brighter text. -}
+{- | Bold text, which some terminals show as brighter text.
+
+   Styles combine with `++`:
+
+   > paint True (bold ++ color Red) "failed"
+   "\u{1b}[1;31mfailed\u{1b}[22m\u{1b}[39m" -}
 export
 bold : Style
 bold = { plain | bold = True }

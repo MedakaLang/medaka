@@ -3,8 +3,9 @@
 -- name in one.
 
 import support.foreign_names.{
-  exportAliases, foreignCtorAliases, foreignTypeAliases, foreignValueAliases,
-  haskellCtorAliases, haskellTypeAliases, haskellValueAliases, libraryRenames
+  camelCase, exportAliases, foreignCtorAliases, foreignTypeAliases,
+  foreignValueAliases, haskellCtorAliases, haskellTypeAliases,
+  haskellValueAliases, libraryName
 }
 import support.name_index.{nsNames}
 import support.ordmap.{omEmpty, omInsert, omLookup}
@@ -13,7 +14,8 @@ import frontend.typo_index.{nearestName, typoIndexOf}
 import support.util.{contains, typoWithin, minI, maxI, lookupAssoc, startsWith}
 import frontend.visibility.{ModuleExports(..)}
 import frontend.resolve_env.{
-  Env(..), Scope(..), scopeNames, lookupValue, layerKeys, SugPool(..)
+  Env(..), Scope(..), guardedPrimitive, scopeNames, lookupValue, layerKeys,
+  SugPool(..)
 }
 
 -- "did you mean" for an unbound name: an exact curated Haskell-alias match
@@ -33,9 +35,10 @@ suggestName env scope n =
       ++ foreignValueAliases
       ++ haskellCtorAliases
       ++ foreignCtorAliases
-  match lookupAssoc n aliases
+  let aliased name = lookupAssoc name aliases
+  match orElse (aliased n) (andThen (camelCase n) aliased)
     Some sug => Some sug
-    None => match lookupAssoc n libraryRenames
+    None => match libraryName n
       Some (sug, _) if lookupValue env scope sug => Some sug
       _ => suggestNameFuzzy env scope n
 
@@ -65,12 +68,17 @@ suggestExportName exp n =
 -- The name among [names], the exports of module [mid], that another language
 -- calls [n]: a row of the alias tables answers only when the module exports
 -- its right-hand name, and a row of `libraryRenames` only in a module it is
--- meant in.
+-- meant in.  A name in snake case is then looked up in camel case, as the module's
+-- own and as another language's.
 export
 aliasAmong : String -> List String -> String -> Option String
 aliasAmong mid names n =
-  let answers alias = fst alias == n && contains (snd alias) names
-  map snd (find answers (exportAliases mid))
+  let aliased name =
+    let answers alias = fst alias == name && contains (snd alias) names
+    map snd (find answers (exportAliases mid))
+  let camel = camelCase n
+  let own = if any (c => contains c names) camel then camel else None
+  orElse (orElse (aliased n) own) (andThen camel aliased)
 
 -- The nearest of [names] to [n] by edit distance; a name shorter than three
 -- characters is too short to guess from.
@@ -130,8 +138,9 @@ sugValuePool env = match !env.sugValuesMemo
       env.sugValuesMemo
       (sugPoolOf
         (layerKeys env.values env.preludeValues
-          ++ layerKeys env.ctors env.preludeCtors
-          ++ nsNames env.imported))
+            ++ layerKeys env.ctors env.preludeCtors
+            ++ nsNames env.imported
+          |> filter (isOffered env)))
 
 sugTypePool : Env -> SugPool
 sugTypePool env = match !env.sugTypesMemo
@@ -147,7 +156,28 @@ sugCtorPool env = match !env.sugCtorsMemo
   None =>
     storeSugPool
       env.sugCtorsMemo
-      (sugPoolOf (layerKeys env.ctors env.preludeCtors))
+      (sugPoolOf
+        (layerKeys env.ctors env.preludeCtors |> filter (isOffered env)))
+
+-- Whether a program that misspelled some name can have meant [n]: not one of the
+-- constructors of `Rep`, the view `deriving (Generic)` builds, whose names no program
+-- can reuse, and not a primitive the module may not name.
+isOffered : Env -> String -> Bool
+isOffered env n =
+  not (contains n representationCtors) && isNone (guardedPrimitive env n)
+
+representationCtors : List String
+representationCtors = [
+  "RCon",
+  "RRecord",
+  "RInt",
+  "RFloat",
+  "RString",
+  "RBool",
+  "RChar",
+  "RUnit",
+  "RField",
+]
 
 storeSugPool : Ref (Option SugPool) -> SugPool -> SugPool
 storeSugPool cell pool =

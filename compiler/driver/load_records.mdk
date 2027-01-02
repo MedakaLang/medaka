@@ -7,6 +7,7 @@ import support.ordmap.{
   OrdMap,
   omEmpty,
   omInsert,
+  omKeys,
   omLookup,
   omFromPairs,
 }
@@ -92,6 +93,18 @@ loadedSourceDigest path src = match omLookup path (!loadedSourcesRef).sources
       row.digest := Some digest
       digest
   _ => sha256Hex src
+
+-- Each file of the latest load with the digest of the text the load parsed.
+export
+loadedDigests : Unit -> List (String, String)
+loadedDigests () =
+  let sources = (!loadedSourcesRef).sources
+  filterMap
+    (path =>
+      map
+        (row => (path, loadedSourceDigest path row.source))
+        (omLookup path sources))
+    (omKeys sources)
 
 export
 loadedHomeOf : String -> Option (String, String)

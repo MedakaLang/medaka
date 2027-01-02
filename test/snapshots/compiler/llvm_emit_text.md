@@ -1,5 +1,5 @@
 # META
-source_lines=421
+source_lines=433
 stages=DESUGAR,MARK
 # SOURCE
 -- Writing the module's text: fresh names and the scope they are counted in, lines
@@ -14,10 +14,12 @@ import backend.llvm_emit_state.{
 import backend.llvm_emit_types.{LTy}
 import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{
-  LlvmSymbol(..), Prototype(..), SymbolDefect, SymbolRegistry, declareSymbol,
-  defineSymbol, prototypeText, unresolved, waitingNames
+  CallConvention(..), LlvmSymbol(..), Prototype(..), SymbolDefect,
+  SymbolRegistry, declareSymbol, defineSymbol, prototypeText, unresolved,
+  waitingNames
 }
 import backend.llvm_text_coverage.{CallModifier(..), currentDefine, enterDefine}
+import backend.llvm_word_places.{placedParams}
 import frontend.ast.{Loc}
 import ir.extern_lower.{externRuntimeKey}
 import list.{head}
@@ -179,7 +181,7 @@ beginDefine e =
   let saved =
     DefScope
       !e.defineCounter
-      !e.entryAllocas
+      !e.entryLines
       !e.closureRetTy
       !e.directFn
       !e.trmcCtx
@@ -189,7 +191,7 @@ beginDefine e =
       (currentDefine !e.coverage)
   markScope e
   e.defineCounter := 0
-  e.entryAllocas := []
+  e.entryLines := []
   e.closureRetTy := []
   e.directFn := []
   e.trmcCtx := TrmcOff
@@ -205,7 +207,7 @@ endDefine : Emit -> DefScope -> Unit
 endDefine e (DefScope n al rt df trmc gd st modifier caller) =
   e.coverage := enterDefine caller !e.coverage
   e.defineCounter := n
-  e.entryAllocas := al
+  e.entryLines := al
   e.closureRetTy := rt
   e.directFn := df
   e.trmcCtx := trmc
@@ -248,7 +250,8 @@ public export data DefineSite = TopLevelDefine | LiftedDefine
 
 -- The header line of a define of `@<sym>` with [proto], registered as it is
 -- written.  Inside `emitAsDeclares` a top-level define is the other half's, so it
--- is registered as declared and kept for the `declare` it becomes.
+-- is registered as declared and kept for the `declare` it becomes.  A native
+-- define takes its parameters as `placedParams` places them.
 export
 defineHeader : Emit -> DefineSite -> String -> Prototype -> Unit
 defineHeader e site sym proto =
@@ -256,8 +259,10 @@ defineHeader e site sym proto =
 
 export
 defineHeaderAs : Emit -> String -> DefineSite -> String -> Prototype -> Unit
-defineHeaderAs e head site sym proto =
+defineHeaderAs e head site sym given =
   let origin = !e.symOrigin
+  let (proto, restored) = placedProto given
+  e.entryLines := reverseL restored ++ !e.entryLines
   e.coverage := enterDefine sym !e.coverage
   match (site, !e.hiddenDefines)
     (TopLevelDefine, Some walked) =>
@@ -272,6 +277,12 @@ defineHeaderAs e head site sym proto =
       else if unitMode e.input then
         e.keptSymbols := omInsert sym proto !e.keptSymbols
   emit e "\{head} \{prototypeText sym proto} {"
+
+placedProto : Prototype -> (Prototype, List String)
+placedProto (FuncProto TailCC ret ps attrs) =
+  let (placed, restored) = placedParams ps
+  (FuncProto TailCC ret placed attrs, restored)
+placedProto proto = (proto, [])
 
 -- the origin of what the module writes outside any binding (the preamble and
 -- the user externs' declares)
@@ -294,19 +305,20 @@ symbolDefectsL e closed =
 -- A constant-size stack slot belongs in its define's entry block, where LLVM can
 -- promote it to a register; one emitted mid-function, past a branch, is a dynamic
 -- alloca that blocks promotion and inlining.  The line is held per define and
--- [closeDefine] splices it in after `entry:`.
+-- [closeDefine] splices it in after `entry:`, behind the lines that restore the
+-- define's parameters.
 export
 emitEntryAlloca : Emit -> String -> Unit
-emitEntryAlloca e line = e.entryAllocas := line :: !e.entryAllocas
+emitEntryAlloca e line = e.entryLines := line :: !e.entryLines
 
--- Close the current define: its entry allocas (held newest-first) go right after
+-- Close the current define: its held entry lines (newest first) go right after
 -- the nearest `entry:` in the buffer, in emission order, then the closing brace.
 -- The buffer is newest-first, so the held lines splice in as they are.
 export
 closeDefine : Emit -> Unit
 closeDefine e =
-  e.buf := spliceAfterEntry !e.entryAllocas !e.buf
-  e.entryAllocas := []
+  e.buf := spliceAfterEntry !e.entryLines !e.buf
+  e.entryLines := []
   emit e "}"
 
 spliceAfterEntry : List String -> List String -> List String
@@ -430,8 +442,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "TrmcCtx" true) (mem "GDispCtx" true) (mem "ClauseReturn" true) (mem "Emit" false) (mem "bufRef" false) (mem "lamsRef" false) (mem "emitHalfWhole" false) (mem "packageMode" false) (mem "toldOrigin" false) (mem "unitMode" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" false))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "LlvmSymbol" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "prototypeText" false) (mem "unresolved" false) (mem "waitingNames" false))))
+(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "prototypeText" false) (mem "unresolved" false) (mem "waitingNames" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallModifier" true) (mem "currentDefine" false) (mem "enterDefine" false))))
+(DUse false (UseGroup ("backend" "llvm_word_places") ((mem "placedParams" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
@@ -472,9 +485,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "freshReg" ((PVar "e")) (EBinOp "++" (ELit (LString "%t")) (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e")))))
 (DData Private "DefScope" () ((variant "DefScope" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "Int")))) (TyCon "TrmcCtx") (TyCon "GDispCtx") (TyCon "ClauseReturn") (TyCon "CallModifier") (TyCon "String")))) ())
 (DTypeSig true "beginDefine" (TyFun (TyCon "Emit") (TyCon "DefScope")))
-(DFunDef false "beginDefine" ((PVar "e")) (EBlock (DoLet false false (PVar "saved") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DefScope") (EUnOp "!" (EFieldAccess (EVar "e") "defineCounter"))) (EUnOp "!" (EFieldAccess (EVar "e") "entryAllocas"))) (EUnOp "!" (EFieldAccess (EVar "e") "closureRetTy"))) (EUnOp "!" (EFieldAccess (EVar "e") "directFn"))) (EUnOp "!" (EFieldAccess (EVar "e") "trmcCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "gDispCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "clauseReturn"))) (EUnOp "!" (EFieldAccess (EVar "e") "nativeCallModifier"))) (EApp (EVar "currentDefine") (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EVar "markScope") (EVar "e"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "TrmcOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "GDispOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "JoinValue"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "OrdinaryCall"))) (DoExpr (EVar "saved"))))
+(DFunDef false "beginDefine" ((PVar "e")) (EBlock (DoLet false false (PVar "saved") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DefScope") (EUnOp "!" (EFieldAccess (EVar "e") "defineCounter"))) (EUnOp "!" (EFieldAccess (EVar "e") "entryLines"))) (EUnOp "!" (EFieldAccess (EVar "e") "closureRetTy"))) (EUnOp "!" (EFieldAccess (EVar "e") "directFn"))) (EUnOp "!" (EFieldAccess (EVar "e") "trmcCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "gDispCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "clauseReturn"))) (EUnOp "!" (EFieldAccess (EVar "e") "nativeCallModifier"))) (EApp (EVar "currentDefine") (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EVar "markScope") (EVar "e"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "TrmcOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "GDispOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "JoinValue"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "OrdinaryCall"))) (DoExpr (EVar "saved"))))
 (DTypeSig true "endDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "DefScope") (TyCon "Unit"))))
-(DFunDef false "endDefine" ((PVar "e") (PCon "DefScope" (PVar "n") (PVar "al") (PVar "rt") (PVar "df") (PVar "trmc") (PVar "gd") (PVar "st") (PVar "modifier") (PVar "caller"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "caller")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EVar "al"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EVar "rt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EVar "df"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "trmc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "gd"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "st"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "modifier")))))
+(DFunDef false "endDefine" ((PVar "e") (PCon "DefScope" (PVar "n") (PVar "al") (PVar "rt") (PVar "df") (PVar "trmc") (PVar "gd") (PVar "st") (PVar "modifier") (PVar "caller"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "caller")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EVar "al"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EVar "rt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EVar "df"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "trmc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "gd"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "st"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "modifier")))))
 (DTypeSig true "liftDefine" (TyFun (TyCon "Emit") (TyFun (TyFun (TyCon "Unit") (TyCon "Unit")) (TyCon "Unit"))))
 (DFunDef false "liftDefine" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EApp (EVar "bufRef") (EVar "e")))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EVar "act") (ELit LUnit))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "lamsRef") (EVar "e"))) (EBinOp "++" (EUnOp "!" (EApp (EVar "bufRef") (EVar "e"))) (EUnOp "!" (EApp (EVar "lamsRef") (EVar "e")))))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved")))))
 (DTypeSig true "emit" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Unit"))))
@@ -485,7 +498,10 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig true "defineHeader" (TyFun (TyCon "Emit") (TyFun (TyCon "DefineSite") (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyCon "Unit"))))))
 (DFunDef false "defineHeader" ((PVar "e") (PVar "site") (PVar "sym") (PVar "proto")) (EApp (EApp (EApp (EApp (EApp (EVar "defineHeaderAs") (EVar "e")) (EApp (EApp (EVar "defineHeadAt") (EVar "e")) (EVar "site"))) (EVar "site")) (EVar "sym")) (EVar "proto")))
 (DTypeSig true "defineHeaderAs" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "DefineSite") (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyCon "Unit")))))))
-(DFunDef false "defineHeaderAs" ((PVar "e") (PVar "head") (PVar "site") (PVar "sym") (PVar "proto")) (EBlock (DoLet false false (PVar "origin") (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "sym")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EMatch (ETuple (EVar "site") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (arm (PTuple (PCon "TopLevelDefine") (PCon "Some" (PVar "walked"))) () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EBinOp "::" (ETuple (EVar "sym") (EVar "proto")) (EVar "walked"))))))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "defineSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EIf (EBinOp "==" (EVar "head") (ELit (LString "define internal"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "internalDefines")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "internalDefines")))) (EIf (EApp (EApp (EVar "toldOrigin") (EFieldAccess (EVar "e") "input")) (EVar "origin")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "exported")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "exported")))) (EIf (EApp (EVar "unitMode") (EFieldAccess (EVar "e") "input")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "keptSymbols")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "keptSymbols")))) (ELit LUnit))))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto")))) (ELit (LString " {")))))))
+(DFunDef false "defineHeaderAs" ((PVar "e") (PVar "head") (PVar "site") (PVar "sym") (PVar "given")) (EBlock (DoLet false false (PVar "origin") (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (DoLet false false (PTuple (PVar "proto") (PVar "restored")) (EApp (EVar "placedProto") (EVar "given"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EBinOp "++" (EApp (EVar "reverseL") (EVar "restored")) (EUnOp "!" (EFieldAccess (EVar "e") "entryLines"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "sym")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EMatch (ETuple (EVar "site") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (arm (PTuple (PCon "TopLevelDefine") (PCon "Some" (PVar "walked"))) () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EBinOp "::" (ETuple (EVar "sym") (EVar "proto")) (EVar "walked"))))))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "defineSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EIf (EBinOp "==" (EVar "head") (ELit (LString "define internal"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "internalDefines")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "internalDefines")))) (EIf (EApp (EApp (EVar "toldOrigin") (EFieldAccess (EVar "e") "input")) (EVar "origin")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "exported")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "exported")))) (EIf (EApp (EVar "unitMode") (EFieldAccess (EVar "e") "input")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "keptSymbols")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "keptSymbols")))) (ELit LUnit))))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto")))) (ELit (LString " {")))))))
+(DTypeSig false "placedProto" (TyFun (TyCon "Prototype") (TyTuple (TyCon "Prototype") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "placedProto" ((PCon "FuncProto" (PCon "TailCC") (PVar "ret") (PVar "ps") (PVar "attrs"))) (EBlock (DoLet false false (PTuple (PVar "placed") (PVar "restored")) (EApp (EVar "placedParams") (EVar "ps"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "TailCC")) (EVar "ret")) (EVar "placed")) (EVar "attrs")) (EVar "restored")))))
+(DFunDef false "placedProto" ((PVar "proto")) (ETuple (EVar "proto") (EListLit)))
 (DTypeSig true "moduleOrigin" (TyCon "SymbolOrigin"))
 (DFunDef false "moduleOrigin" () (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (ELit (LString "module"))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "setSymOrigin" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "Unit")))))
@@ -493,9 +509,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig true "symbolDefectsL" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyCon "SymbolDefect")))))
 (DFunDef false "symbolDefectsL" ((PVar "e") (PVar "closed")) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))) (EIf (EVar "closed") (EApp (EVar "unresolved") (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EListLit))))
 (DTypeSig true "emitEntryAlloca" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Unit"))))
-(DFunDef false "emitEntryAlloca" ((PVar "e") (PVar "line")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EBinOp "::" (EVar "line") (EUnOp "!" (EFieldAccess (EVar "e") "entryAllocas")))))
+(DFunDef false "emitEntryAlloca" ((PVar "e") (PVar "line")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EBinOp "::" (EVar "line") (EUnOp "!" (EFieldAccess (EVar "e") "entryLines")))))
 (DTypeSig true "closeDefine" (TyFun (TyCon "Emit") (TyCon "Unit")))
-(DFunDef false "closeDefine" ((PVar "e")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "buf")) (EApp (EApp (EVar "spliceAfterEntry") (EUnOp "!" (EFieldAccess (EVar "e") "entryAllocas"))) (EUnOp "!" (EFieldAccess (EVar "e") "buf"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EListLit))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "}"))))))
+(DFunDef false "closeDefine" ((PVar "e")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "buf")) (EApp (EApp (EVar "spliceAfterEntry") (EUnOp "!" (EFieldAccess (EVar "e") "entryLines"))) (EUnOp "!" (EFieldAccess (EVar "e") "buf"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "}"))))))
 (DTypeSig false "spliceAfterEntry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "spliceAfterEntry" ((PList) (PVar "buf")) (EVar "buf"))
 (DFunDef false "spliceAfterEntry" ((PVar "newestFirst") (PVar "buf")) (EApp (EApp (EApp (EVar "spliceGo") (EVar "newestFirst")) (EVar "buf")) (EListLit)))
@@ -526,8 +542,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "TrmcCtx" true) (mem "GDispCtx" true) (mem "ClauseReturn" true) (mem "Emit" false) (mem "bufRef" false) (mem "lamsRef" false) (mem "emitHalfWhole" false) (mem "packageMode" false) (mem "toldOrigin" false) (mem "unitMode" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" false))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "LlvmSymbol" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "prototypeText" false) (mem "unresolved" false) (mem "waitingNames" false))))
+(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "prototypeText" false) (mem "unresolved" false) (mem "waitingNames" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallModifier" true) (mem "currentDefine" false) (mem "enterDefine" false))))
+(DUse false (UseGroup ("backend" "llvm_word_places") ((mem "placedParams" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
@@ -568,9 +585,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "freshReg" ((PVar "e")) (EBinOp "++" (ELit (LString "%t")) (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e")))))
 (DData Private "DefScope" () ((variant "DefScope" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "Int")))) (TyCon "TrmcCtx") (TyCon "GDispCtx") (TyCon "ClauseReturn") (TyCon "CallModifier") (TyCon "String")))) ())
 (DTypeSig true "beginDefine" (TyFun (TyCon "Emit") (TyCon "DefScope")))
-(DFunDef false "beginDefine" ((PVar "e")) (EBlock (DoLet false false (PVar "saved") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DefScope") (EUnOp "!" (EFieldAccess (EVar "e") "defineCounter"))) (EUnOp "!" (EFieldAccess (EVar "e") "entryAllocas"))) (EUnOp "!" (EFieldAccess (EVar "e") "closureRetTy"))) (EUnOp "!" (EFieldAccess (EVar "e") "directFn"))) (EUnOp "!" (EFieldAccess (EVar "e") "trmcCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "gDispCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "clauseReturn"))) (EUnOp "!" (EFieldAccess (EVar "e") "nativeCallModifier"))) (EApp (EVar "currentDefine") (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EVar "markScope") (EVar "e"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "TrmcOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "GDispOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "JoinValue"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "OrdinaryCall"))) (DoExpr (EVar "saved"))))
+(DFunDef false "beginDefine" ((PVar "e")) (EBlock (DoLet false false (PVar "saved") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DefScope") (EUnOp "!" (EFieldAccess (EVar "e") "defineCounter"))) (EUnOp "!" (EFieldAccess (EVar "e") "entryLines"))) (EUnOp "!" (EFieldAccess (EVar "e") "closureRetTy"))) (EUnOp "!" (EFieldAccess (EVar "e") "directFn"))) (EUnOp "!" (EFieldAccess (EVar "e") "trmcCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "gDispCtx"))) (EUnOp "!" (EFieldAccess (EVar "e") "clauseReturn"))) (EUnOp "!" (EFieldAccess (EVar "e") "nativeCallModifier"))) (EApp (EVar "currentDefine") (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EVar "markScope") (EVar "e"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "TrmcOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "GDispOff"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "JoinValue"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "OrdinaryCall"))) (DoExpr (EVar "saved"))))
 (DTypeSig true "endDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "DefScope") (TyCon "Unit"))))
-(DFunDef false "endDefine" ((PVar "e") (PCon "DefScope" (PVar "n") (PVar "al") (PVar "rt") (PVar "df") (PVar "trmc") (PVar "gd") (PVar "st") (PVar "modifier") (PVar "caller"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "caller")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EVar "al"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EVar "rt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EVar "df"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "trmc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "gd"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "st"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "modifier")))))
+(DFunDef false "endDefine" ((PVar "e") (PCon "DefScope" (PVar "n") (PVar "al") (PVar "rt") (PVar "df") (PVar "trmc") (PVar "gd") (PVar "st") (PVar "modifier") (PVar "caller"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "caller")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "defineCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EVar "al"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closureRetTy")) (EVar "rt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "directFn")) (EVar "df"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "trmc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "gd"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "clauseReturn")) (EVar "st"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "nativeCallModifier")) (EVar "modifier")))))
 (DTypeSig true "liftDefine" (TyFun (TyCon "Emit") (TyFun (TyFun (TyCon "Unit") (TyCon "Unit")) (TyCon "Unit"))))
 (DFunDef false "liftDefine" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EApp (EVar "bufRef") (EVar "e")))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EVar "act") (ELit LUnit))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "lamsRef") (EVar "e"))) (EBinOp "++" (EUnOp "!" (EApp (EVar "bufRef") (EVar "e"))) (EUnOp "!" (EApp (EVar "lamsRef") (EVar "e")))))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved")))))
 (DTypeSig true "emit" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Unit"))))
@@ -581,7 +598,10 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig true "defineHeader" (TyFun (TyCon "Emit") (TyFun (TyCon "DefineSite") (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyCon "Unit"))))))
 (DFunDef false "defineHeader" ((PVar "e") (PVar "site") (PVar "sym") (PVar "proto")) (EApp (EApp (EApp (EApp (EApp (EVar "defineHeaderAs") (EVar "e")) (EApp (EApp (EVar "defineHeadAt") (EVar "e")) (EVar "site"))) (EVar "site")) (EVar "sym")) (EVar "proto")))
 (DTypeSig true "defineHeaderAs" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "DefineSite") (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyCon "Unit")))))))
-(DFunDef false "defineHeaderAs" ((PVar "e") (PVar "head") (PVar "site") (PVar "sym") (PVar "proto")) (EBlock (DoLet false false (PVar "origin") (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "sym")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EMatch (ETuple (EVar "site") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (arm (PTuple (PCon "TopLevelDefine") (PCon "Some" (PVar "walked"))) () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EBinOp "::" (ETuple (EVar "sym") (EVar "proto")) (EVar "walked"))))))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "defineSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EIf (EBinOp "==" (EVar "head") (ELit (LString "define internal"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "internalDefines")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "internalDefines")))) (EIf (EApp (EApp (EVar "toldOrigin") (EFieldAccess (EVar "e") "input")) (EVar "origin")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "exported")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "exported")))) (EIf (EApp (EVar "unitMode") (EFieldAccess (EVar "e") "input")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "keptSymbols")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "keptSymbols")))) (ELit LUnit))))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto")))) (ELit (LString " {")))))))
+(DFunDef false "defineHeaderAs" ((PVar "e") (PVar "head") (PVar "site") (PVar "sym") (PVar "given")) (EBlock (DoLet false false (PVar "origin") (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (DoLet false false (PTuple (PVar "proto") (PVar "restored")) (EApp (EVar "placedProto") (EVar "given"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EBinOp "++" (EApp (EVar "reverseL") (EVar "restored")) (EUnOp "!" (EFieldAccess (EVar "e") "entryLines"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EApp (EApp (EVar "enterDefine") (EVar "sym")) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))))) (DoExpr (EMatch (ETuple (EVar "site") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (arm (PTuple (PCon "TopLevelDefine") (PCon "Some" (PVar "walked"))) () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EBinOp "::" (ETuple (EVar "sym") (EVar "proto")) (EVar "walked"))))))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "defineSymbol") (EApp (EVar "Generated") (EVar "sym"))) (EVar "proto")) (EVar "origin")))) (DoExpr (EIf (EBinOp "==" (EVar "head") (ELit (LString "define internal"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "internalDefines")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "internalDefines")))) (EIf (EApp (EApp (EVar "toldOrigin") (EFieldAccess (EVar "e") "input")) (EVar "origin")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "exported")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "exported")))) (EIf (EApp (EVar "unitMode") (EFieldAccess (EVar "e") "input")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "keptSymbols")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "proto")) (EUnOp "!" (EFieldAccess (EVar "e") "keptSymbols")))) (ELit LUnit))))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto")))) (ELit (LString " {")))))))
+(DTypeSig false "placedProto" (TyFun (TyCon "Prototype") (TyTuple (TyCon "Prototype") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "placedProto" ((PCon "FuncProto" (PCon "TailCC") (PVar "ret") (PVar "ps") (PVar "attrs"))) (EBlock (DoLet false false (PTuple (PVar "placed") (PVar "restored")) (EApp (EVar "placedParams") (EVar "ps"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "TailCC")) (EVar "ret")) (EVar "placed")) (EVar "attrs")) (EVar "restored")))))
+(DFunDef false "placedProto" ((PVar "proto")) (ETuple (EVar "proto") (EListLit)))
 (DTypeSig true "moduleOrigin" (TyCon "SymbolOrigin"))
 (DFunDef false "moduleOrigin" () (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (ELit (LString "module"))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "setSymOrigin" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "Unit")))))
@@ -589,9 +609,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig true "symbolDefectsL" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyCon "SymbolDefect")))))
 (DFunDef false "symbolDefectsL" ((PVar "e") (PVar "closed")) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))) (EIf (EVar "closed") (EApp (EVar "unresolved") (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EListLit))))
 (DTypeSig true "emitEntryAlloca" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Unit"))))
-(DFunDef false "emitEntryAlloca" ((PVar "e") (PVar "line")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EBinOp "::" (EVar "line") (EUnOp "!" (EFieldAccess (EVar "e") "entryAllocas")))))
+(DFunDef false "emitEntryAlloca" ((PVar "e") (PVar "line")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EBinOp "::" (EVar "line") (EUnOp "!" (EFieldAccess (EVar "e") "entryLines")))))
 (DTypeSig true "closeDefine" (TyFun (TyCon "Emit") (TyCon "Unit")))
-(DFunDef false "closeDefine" ((PVar "e")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "buf")) (EApp (EApp (EVar "spliceAfterEntry") (EUnOp "!" (EFieldAccess (EVar "e") "entryAllocas"))) (EUnOp "!" (EFieldAccess (EVar "e") "buf"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryAllocas")) (EListLit))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "}"))))))
+(DFunDef false "closeDefine" ((PVar "e")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "buf")) (EApp (EApp (EVar "spliceAfterEntry") (EUnOp "!" (EFieldAccess (EVar "e") "entryLines"))) (EUnOp "!" (EFieldAccess (EVar "e") "buf"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "entryLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "}"))))))
 (DTypeSig false "spliceAfterEntry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "spliceAfterEntry" ((PList) (PVar "buf")) (EVar "buf"))
 (DFunDef false "spliceAfterEntry" ((PVar "newestFirst") (PVar "buf")) (EApp (EApp (EApp (EVar "spliceGo") (EVar "newestFirst")) (EVar "buf")) (EListLit)))

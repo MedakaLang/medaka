@@ -1,6 +1,13 @@
 # list
 
-Operations on `List a`.
+Operations on lists: sorting, searching, splitting, grouping and zipping.
+
+Import it in either form:
+
+```
+import list           -- List.unique
+import list.{unique}  -- unique
+```
 
 A list is an immutable singly linked sequence. Every operation here returns
 a new list and leaves its argument unchanged. Functions that could fail on
@@ -12,37 +19,8 @@ The generic container operations (`map`, `filter`, `fold`, `length`, `elem`,
 `Traversable` interfaces) are defined in the prelude and work on lists
 without an import. This module holds what is specific to lists.
 
-## Re-exports
-
-### `Filterable`
-
-```
-interface Filterable f
-  filterMap : (a -> <e> Option b) -> f a -> <e> f b
-  filter : (a -> <e> Bool) -> f a -> <e> f a
-  filter : _
-```
-
-Re-exported from the prelude so that `list.filter` and `list.filterMap`
-resolve when the module is imported qualified.
-
-### `filter`
-
-```
-filter : Filterable f => (a -> <e> Bool) -> f a -> <e> f a
-```
-
-Re-exported from the prelude so that `list.filter` and `list.filterMap`
-resolve when the module is imported qualified.
-
-### `filterMap`
-
-```
-filterMap : Filterable f => (a -> <e> Option b) -> f a -> <e> f b
-```
-
-Re-exported from the prelude so that `list.filter` and `list.filterMap`
-resolve when the module is imported qualified.
+To choose between a list and an array, see the guide's section on
+[lists, arrays and vectors](../guide/06-working-with-data.md#list-array-and-vector).
 
 ## Construction
 
@@ -60,6 +38,8 @@ A list holding one element.
 [5]
 ```
 
+[Source of `singleton`](../../stdlib/list.mdk#L33)
+
 ### `range`
 
 ```
@@ -75,6 +55,8 @@ Empty when `lo >= hi`. `[lo..hi]` is the literal form.
 > range 2 5
 [2, 3, 4]
 ```
+
+[Source of `range`](../../stdlib/list.mdk#L43)
 
 ### `rangeStep`
 
@@ -96,6 +78,8 @@ from `hi`.
 [5, 3, 1]
 ```
 
+[Source of `rangeStep`](../../stdlib/list.mdk#L64)
+
 ### `replicate`
 
 ```
@@ -112,6 +96,8 @@ Empty when `n <= 0`. Safe for large `n`: the call depth grows with
 > replicate 3 0
 [0, 0, 0]
 ```
+
+[Source of `replicate`](../../stdlib/list.mdk#L88)
 
 ### `iterate`
 
@@ -130,12 +116,16 @@ Empty when `n <= 0`.
 [1, 2, 4, 8]
 ```
 
+[Source of `iterate`](../../stdlib/list.mdk#L115)
+
 ### `unfold`
 
 ```
 unfold : (b -> <e> Option (a, b)) -> b -> <e> List a
 unfold gen seed
 ```
+
+Types: [`Option`](core.md#option)
 
 Builds a list from a seed.
 
@@ -147,6 +137,8 @@ emit and the seed to continue from, or `None` to stop.
 [1, 2, 3, 4, 5]
 ```
 
+[Source of `unfold`](../../stdlib/list.mdk#L133)
+
 ## Accessing elements
 
 ### `head`
@@ -154,6 +146,8 @@ emit and the seed to continue from, or `None` to stop.
 ```
 head : List a -> Option a
 ```
+
+Types: [`Option`](core.md#option)
 
 The first element, or `None` when the list is empty.
 
@@ -164,11 +158,15 @@ Some 1
 None
 ```
 
+[Source of `head`](../../stdlib/list.mdk#L152)
+
 ### `tail`
 
 ```
 tail : List a -> Option (List a)
 ```
+
+Types: [`Option`](core.md#option)
 
 Everything after the first element, or `None` when the list is empty.
 
@@ -179,11 +177,15 @@ Some [2, 3]
 Some []
 ```
 
+[Source of `tail`](../../stdlib/list.mdk#L163)
+
 ### `uncons`
 
 ```
 uncons : List a -> Option (a, List a)
 ```
+
+Types: [`Option`](core.md#option)
 
 The first element and the rest, or `None` when the list is empty.
 
@@ -192,11 +194,15 @@ The first element and the rest, or `None` when the list is empty.
 Some (1, [2, 3])
 ```
 
+[Source of `uncons`](../../stdlib/list.mdk#L175)
+
 ### `last`
 
 ```
 last : List a -> Option a
 ```
+
+Types: [`Option`](core.md#option)
 
 The last element, or `None` when the list is empty.
 
@@ -205,11 +211,15 @@ The last element, or `None` when the list is empty.
 Some 3
 ```
 
+[Source of `last`](../../stdlib/list.mdk#L189)
+
 ### `init`
 
 ```
 init : List a -> Option (List a)
 ```
+
+Types: [`Option`](core.md#option)
 
 Everything except the last element, or `None` when the list is empty.
 
@@ -220,11 +230,15 @@ Some [1, 2]
 Some []
 ```
 
+[Source of `init`](../../stdlib/list.mdk#L204)
+
 ### `unsnoc`
 
 ```
 unsnoc : List a -> Option (List a, a)
 ```
+
+Types: [`Option`](core.md#option)
 
 Everything except the last element, then the last element, or `None`
 when the list is empty. The mirror of `uncons`.
@@ -236,12 +250,16 @@ Some ([1, 2], 3)
 Some ([], 1)
 ```
 
+[Source of `unsnoc`](../../stdlib/list.mdk#L220)
+
 ### `get`
 
 ```
 get : Int -> List a -> Option a
 get i _
 ```
+
+Types: [`Option`](core.md#option)
 
 The element at index `i`, counting from `0`, or `None` when `i` is out
 of range.
@@ -254,6 +272,8 @@ Some "b"
 > get 5 ["a", "b", "c"]
 None
 ```
+
+[Source of `get`](../../stdlib/list.mdk#L265)
 
 ## Transformation
 
@@ -273,6 +293,8 @@ Safe on long lists.
 [3, 2, 1]
 ```
 
+[Source of `reverse`](../../stdlib/list.mdk#L282)
+
 ### `intersperse`
 
 ```
@@ -287,6 +309,8 @@ The list with `sep` placed between each pair of adjacent elements.
 [1, 0, 2, 0, 3]
 ```
 
+[Source of `intersperse`](../../stdlib/list.mdk#L290)
+
 ### `intercalate`
 
 ```
@@ -300,6 +324,8 @@ The inner lists joined into one, with `sep` between each pair.
 > intercalate [0] [[1], [2, 3], [4]]
 [1, 0, 2, 3, 0, 4]
 ```
+
+[Source of `intercalate`](../../stdlib/list.mdk#L300)
 
 ### `transpose`
 
@@ -319,6 +345,8 @@ columns beyond its end.
 [[1, 3, 4], [2, 5], [6]]
 ```
 
+[Source of `transpose`](../../stdlib/list.mdk#L313)
+
 ### `subsequences`
 
 ```
@@ -334,6 +362,8 @@ A list of `n` elements has `2^n` subsequences.
 > subsequences [1, 2, 3]
 [[], [1], [2], [1, 2], [3], [1, 3], [2, 3], [1, 2, 3]]
 ```
+
+[Source of `subsequences`](../../stdlib/list.mdk#L327)
 
 ### `permutations`
 
@@ -351,6 +381,8 @@ lexicographic order of the original positions.
 > permutations [1, 2, 3]
 [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]
 ```
+
+[Source of `permutations`](../../stdlib/list.mdk#L339)
 
 ### `combinations`
 
@@ -372,6 +404,8 @@ A list of `n` elements has `n` choose `k` combinations.
 [[]]
 ```
 
+[Source of `combinations`](../../stdlib/list.mdk#L360)
+
 ## Folds and scans
 
 ### `scan`
@@ -390,6 +424,8 @@ The result is one element longer than the input.
 [0, 1, 3, 6]
 ```
 
+[Source of `scan`](../../stdlib/list.mdk#L392)
+
 ### `scanRight`
 
 ```
@@ -404,12 +440,16 @@ Every intermediate value of a right fold, ending with the seed.
 [6, 5, 3, 0]
 ```
 
+[Source of `scanRight`](../../stdlib/list.mdk#L401)
+
 ### `reduce`
 
 ```
 reduce : (a -> a -> <e> a) -> List a -> <e> Option a
 reduce f _
 ```
+
+Types: [`Option`](core.md#option)
 
 A left fold that uses the first element as the seed.
 
@@ -420,12 +460,16 @@ A left fold that uses the first element as the seed.
 Some 10
 ```
 
+[Source of `reduce`](../../stdlib/list.mdk#L416)
+
 ### `maximumBy`
 
 ```
 maximumBy : (a -> a -> <e> Ordering) -> List a -> <e> Option a
 maximumBy cmp xs
 ```
+
+Types: [`Ordering`](core.md#ordering), [`Option`](core.md#option)
 
 The largest element according to `cmp`, or `None` when the list is
 empty.
@@ -438,12 +482,16 @@ form that uses the `Ord` instance.
 Some 47
 ```
 
+[Source of `maximumBy`](../../stdlib/list.mdk#L437)
+
 ### `minimumBy`
 
 ```
 minimumBy : (a -> a -> <e> Ordering) -> List a -> <e> Option a
 minimumBy cmp xs
 ```
+
+Types: [`Ordering`](core.md#ordering), [`Option`](core.md#option)
 
 The smallest element according to `cmp`, or `None` when the list is
 empty.
@@ -456,12 +504,16 @@ form that uses the `Ord` instance.
 Some 23
 ```
 
+[Source of `minimumBy`](../../stdlib/list.mdk#L456)
+
 ### `maximumOn`
 
 ```
 maximumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
 maximumOn key xs
 ```
+
+Types: [`Ord`](core.md#ord), [`Option`](core.md#option)
 
 The element with the largest `key`, or `None` when the list is empty.
 
@@ -473,12 +525,16 @@ When several elements have the same largest key, the first one wins, as in
 Some "ccc"
 ```
 
+[Source of `maximumOn`](../../stdlib/list.mdk#L474)
+
 ### `minimumOn`
 
 ```
 minimumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
 minimumOn key xs
 ```
+
+Types: [`Ord`](core.md#ord), [`Option`](core.md#option)
 
 The element with the smallest `key`, or `None` when the list is empty.
 
@@ -490,6 +546,8 @@ When several elements have the same smallest key, the first one wins, as in
 Some "a"
 ```
 
+[Source of `minimumOn`](../../stdlib/list.mdk#L490)
+
 ## Search
 
 ### `findIndex`
@@ -499,12 +557,16 @@ findIndex : (a -> <e> Bool) -> List a -> <e> Option Int
 findIndex p xs
 ```
 
+Types: [`Option`](core.md#option)
+
 The index of the first element satisfying `p`, or `None`.
 
 ```medaka
 > findIndex (x => x > 2) [1, 2, 3, 4]
 Some 2
 ```
+
+[Source of `findIndex`](../../stdlib/list.mdk#L505)
 
 ### `findIndices`
 
@@ -520,12 +582,16 @@ The indices of every element satisfying `p`.
 [1, 3]
 ```
 
+[Source of `findIndices`](../../stdlib/list.mdk#L518)
+
 ### `findLast`
 
 ```
 findLast : (a -> <e> Bool) -> List a -> <e> Option a
 findLast p xs
 ```
+
+Types: [`Option`](core.md#option)
 
 The last element satisfying `p`, or `None`.
 
@@ -538,12 +604,16 @@ Some 2
 None
 ```
 
+[Source of `findLast`](../../stdlib/list.mdk#L535)
+
 ### `elemIndex`
 
 ```
 elemIndex : Eq a => a -> List a -> Option Int
 elemIndex x xs
 ```
+
+Types: [`Eq`](core.md#eq), [`Option`](core.md#option)
 
 The index of the first element equal to `x`, or `None`.
 
@@ -552,12 +622,16 @@ The index of the first element equal to `x`, or `None`.
 Some 2
 ```
 
+[Source of `elemIndex`](../../stdlib/list.mdk#L543)
+
 ### `elemIndices`
 
 ```
 elemIndices : Eq a => a -> List a -> List Int
 elemIndices x xs
 ```
+
+Types: [`Eq`](core.md#eq)
 
 The indices of every element equal to `x`.
 
@@ -566,12 +640,16 @@ The indices of every element equal to `x`.
 [1, 3]
 ```
 
+[Source of `elemIndices`](../../stdlib/list.mdk#L551)
+
 ### `lookup`
 
 ```
 lookup : Eq k => k -> List (k, v) -> Option v
 lookup key _
 ```
+
+Types: [`Eq`](core.md#eq), [`Option`](core.md#option)
 
 The value paired with `key` in an association list, or `None`.
 
@@ -585,12 +663,16 @@ Some "b"
 None
 ```
 
+[Source of `lookup`](../../stdlib/list.mdk#L567)
+
 ### `findMap`
 
 ```
 findMap : (a -> <e> Option b) -> List a -> <e> Option b
 findMap f _
 ```
+
+Types: [`Option`](core.md#option)
 
 The first `Some` produced by applying `f` to the elements in order, or
 `None`.
@@ -601,6 +683,8 @@ Stops at the first hit, so `f` is not applied to the remaining elements.
 > findMap (x => if x > 2 then Some (x * 10) else None) [1, 2, 3, 4]
 Some 30
 ```
+
+[Source of `findMap`](../../stdlib/list.mdk#L581)
 
 ## Indexed
 
@@ -619,6 +703,8 @@ from `0`.
 [0, 2, 6]
 ```
 
+[Source of `mapWithIndex`](../../stdlib/list.mdk#L598)
+
 ### `indexed`
 
 ```
@@ -632,6 +718,8 @@ Each element paired with its index, counting from `0`.
 > indexed ["a", "b", "c"]
 [(0, "a"), (1, "b"), (2, "c")]
 ```
+
+[Source of `indexed`](../../stdlib/list.mdk#L612)
 
 ### `mapAccum`
 
@@ -650,6 +738,8 @@ mapped element. The result is the final state and the mapped list.
 (6, [0, 1, 3])
 ```
 
+[Source of `mapAccum`](../../stdlib/list.mdk#L623)
+
 ### `mapAccumRight`
 
 ```
@@ -665,6 +755,8 @@ The mapped list keeps the input's order.
 > mapAccumRight (s x => (s + x, s)) 0 [1, 2, 3]
 (6, [5, 3, 0])
 ```
+
+[Source of `mapAccumRight`](../../stdlib/list.mdk#L643)
 
 ## Positional edits
 
@@ -686,6 +778,8 @@ appends.
 [1, 9, 2, 3]
 ```
 
+[Source of `insertAt`](../../stdlib/list.mdk#L666)
+
 ### `updateAt`
 
 ```
@@ -701,6 +795,8 @@ Unchanged when `i` is out of range.
 > updateAt 1 9 [1, 2, 3]
 [1, 9, 3]
 ```
+
+[Source of `updateAt`](../../stdlib/list.mdk#L684)
 
 ### `adjustAt`
 
@@ -718,6 +814,8 @@ Unchanged when `i` is out of range, and then `f` is not called.
 [1, 20, 3]
 ```
 
+[Source of `adjustAt`](../../stdlib/list.mdk#L701)
+
 ### `removeAt`
 
 ```
@@ -733,6 +831,8 @@ Unchanged when `i` is out of range.
 > removeAt 1 [1, 2, 3]
 [1, 3]
 ```
+
+[Source of `removeAt`](../../stdlib/list.mdk#L720)
 
 ## Sublists
 
@@ -750,6 +850,8 @@ The first `n` elements, or the whole list when it has fewer.
 [1, 2]
 ```
 
+[Source of `take`](../../stdlib/list.mdk#L737)
+
 ### `drop`
 
 ```
@@ -763,6 +865,8 @@ Everything after the first `n` elements.
 > drop 2 [1, 2, 3, 4]
 [3, 4]
 ```
+
+[Source of `drop`](../../stdlib/list.mdk#L748)
 
 ### `takeWhile`
 
@@ -778,6 +882,8 @@ The longest prefix whose elements all satisfy `p`.
 [1, 2]
 ```
 
+[Source of `takeWhile`](../../stdlib/list.mdk#L759)
+
 ### `dropWhile`
 
 ```
@@ -791,6 +897,8 @@ The list without its longest prefix of elements satisfying `p`.
 > dropWhile (x => x < 3) [1, 2, 3, 1]
 [3, 1]
 ```
+
+[Source of `dropWhile`](../../stdlib/list.mdk#L777)
 
 ### `span`
 
@@ -807,6 +915,8 @@ Equivalent to `(takeWhile p xs, dropWhile p xs)` in one pass.
 > span (x => x < 3) [1, 2, 3, 1]
 ([1, 2], [3, 1])
 ```
+
+[Source of `span`](../../stdlib/list.mdk#L797)
 
 ### `break`
 
@@ -825,6 +935,8 @@ The same as `span` with the predicate negated.
 ([1, 2], [3, 1])
 ```
 
+[Source of `break`](../../stdlib/list.mdk#L820)
+
 ### `splitAt`
 
 ```
@@ -840,6 +952,8 @@ Equivalent to `(take n xs, drop n xs)` in one pass.
 > splitAt 2 [1, 2, 3, 4]
 ([1, 2], [3, 4])
 ```
+
+[Source of `splitAt`](../../stdlib/list.mdk#L837)
 
 ### `sliceClamped`
 
@@ -858,6 +972,8 @@ rather than a panic. `xs.[lo..hi]` is the panicking form.
 [20, 30]
 ```
 
+[Source of `sliceClamped`](../../stdlib/list.mdk#L851)
+
 ### `chunks`
 
 ```
@@ -875,6 +991,8 @@ The last group holds whatever remains, so it may be shorter. Empty when
 [[1, 2], [3, 4], [5]]
 ```
 
+[Source of `chunks`](../../stdlib/list.mdk#L865)
+
 ### `takeEnd`
 
 ```
@@ -891,6 +1009,8 @@ Empty when `n <= 0`.
 [3, 4]
 ```
 
+[Source of `takeEnd`](../../stdlib/list.mdk#L881)
+
 ### `dropEnd`
 
 ```
@@ -906,6 +1026,8 @@ Empty when `n` is at least the length, and the whole list when `n <= 0`.
 > dropEnd 2 [1, 2, 3, 4]
 [1, 2]
 ```
+
+[Source of `dropEnd`](../../stdlib/list.mdk#L898)
 
 ### `windows`
 
@@ -925,6 +1047,8 @@ Empty when the list has fewer than `n` elements or when `n <= 0`.
 []
 ```
 
+[Source of `windows`](../../stdlib/list.mdk#L917)
+
 ### `dropWhileEnd`
 
 ```
@@ -938,6 +1062,8 @@ The list without its longest suffix of elements satisfying `p`.
 > dropWhileEnd (x => x == 0) [1, 2, 0, 0]
 [1, 2]
 ```
+
+[Source of `dropWhileEnd`](../../stdlib/list.mdk#L939)
 
 ### `takeWhileEnd`
 
@@ -953,12 +1079,16 @@ The longest suffix whose elements all satisfy `p`.
 [2, 3]
 ```
 
+[Source of `takeWhileEnd`](../../stdlib/list.mdk#L952)
+
 ### `split`
 
 ```
 split : Eq a => List a -> List a -> List (List a)
 split sep xs
 ```
+
+Types: [`Eq`](core.md#eq)
 
 The list split at every occurrence of the separator `sep`, with the
 separators removed.
@@ -973,6 +1103,8 @@ list form of `string.split`; `splitAt` is the positional split.
 [[], [1]]
 ```
 
+[Source of `split`](../../stdlib/list.mdk#L971)
+
 ## Sublist predicates
 
 ### `startsWith`
@@ -981,6 +1113,8 @@ list form of `string.split`; `splitAt` is the positional split.
 startsWith : Eq a => List a -> List a -> Bool
 startsWith _prefix _
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Whether the second list begins with the first.
 
@@ -994,12 +1128,16 @@ True
 False
 ```
 
+[Source of `startsWith`](../../stdlib/list.mdk#L1008)
+
 ### `endsWith`
 
 ```
 endsWith : Eq a => List a -> List a -> Bool
 endsWith suffix xs
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Whether the list ends with `suffix`.
 
@@ -1010,12 +1148,16 @@ True
 False
 ```
 
+[Source of `endsWith`](../../stdlib/list.mdk#L1023)
+
 ### `stripPrefix`
 
 ```
 stripPrefix : Eq a => List a -> List a -> Option (List a)
 stripPrefix _prefix xs
 ```
+
+Types: [`Eq`](core.md#eq), [`Option`](core.md#option)
 
 The second list after the first is removed from its front, or `None` when
 it does not begin with the first.
@@ -1030,12 +1172,16 @@ Some [3]
 None
 ```
 
+[Source of `stripPrefix`](../../stdlib/list.mdk#L1037)
+
 ### `stripSuffix`
 
 ```
 stripSuffix : Eq a => List a -> List a -> Option (List a)
 stripSuffix suffix xs
 ```
+
+Types: [`Eq`](core.md#eq), [`Option`](core.md#option)
 
 The list after `suffix` is removed from its end, or `None` when it does
 not end with `suffix`.
@@ -1049,12 +1195,16 @@ Some [1]
 None
 ```
 
+[Source of `stripSuffix`](../../stdlib/list.mdk#L1059)
+
 ### `containsSub`
 
 ```
 containsSub : Eq a => List a -> List a -> Bool
 containsSub sub xs
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Whether `sub` occurs as a contiguous run anywhere in the list.
 
@@ -1067,6 +1217,8 @@ True
 False
 ```
 
+[Source of `containsSub`](../../stdlib/list.mdk#L1076)
+
 ## Sorting
 
 ### `sortBy`
@@ -1075,6 +1227,8 @@ False
 sortBy : (a -> a -> <e> Ordering) -> List a -> <e> List a
 sortBy cmp xs
 ```
+
+Types: [`Ordering`](core.md#ordering)
 
 The list sorted by `cmp`.
 
@@ -1086,12 +1240,16 @@ order. It costs `O(n log n)`.
 [3, 2, 1]
 ```
 
+[Source of `sortBy`](../../stdlib/list.mdk#L1095)
+
 ### `sort`
 
 ```
 sort : Ord a => List a -> List a
 sort xs
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The list sorted in ascending order.
 
@@ -1101,6 +1259,8 @@ The sort is stable.
 > sort [3, 1, 2, 1]
 [1, 1, 2, 3]
 ```
+
+[Source of `sort`](../../stdlib/list.mdk#L1314)
 
 ### `isSortedBy`
 
@@ -1123,12 +1283,16 @@ False
 True
 ```
 
+[Source of `isSortedBy`](../../stdlib/list.mdk#L1329)
+
 ### `isSorted`
 
 ```
 isSorted : Ord a => List a -> Bool
 isSorted xs
 ```
+
+Types: [`Ord`](core.md#ord)
 
 Whether each element is less than or equal to the next.
 
@@ -1140,6 +1304,8 @@ True
 > isSorted [2, 1]
 False
 ```
+
+[Source of `isSorted`](../../stdlib/list.mdk#L1369)
 
 ### `Down`
 
@@ -1162,12 +1328,16 @@ True
 
 Instances: `Eq`, `Debug`, `Ord`
 
+[Source of `Down`](../../stdlib/list.mdk#L1385)
+
 ### `sortOn`
 
 ```
 sortOn : Ord b => (a -> <e> b) -> List a -> <e> List a
 sortOn key xs
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The list sorted in ascending order of `key`.
 
@@ -1181,12 +1351,16 @@ stable. Wrap a key in `Down` to sort that part descending.
 [("a", 2), ("c", 2), ("b", 1)]
 ```
 
+[Source of `sortOn`](../../stdlib/list.mdk#L1399)
+
 ### `unique`
 
 ```
 unique : Ord a => List a -> List a
 unique xs
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The list with duplicate elements removed.
 
@@ -1198,12 +1372,16 @@ It costs `O(n log n)`. An element type without `Ord` takes `uniqueBy (==)`.
 [3, 1, 2]
 ```
 
+[Source of `unique`](../../stdlib/list.mdk#L1412)
+
 ### `uniqueOn`
 
 ```
 uniqueOn : Ord k => (a -> <e> k) -> List a -> <e> List a
 uniqueOn key xs
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The list with one element kept for each `key`: the first that has it.
 
@@ -1214,6 +1392,8 @@ The kept elements stay in their original order. It costs `O(n log n)`, and
 > uniqueOn (word => stringLength word) ["a", "bb", "c", "dd", "eee"]
 ["a", "bb", "eee"]
 ```
+
+[Source of `uniqueOn`](../../stdlib/list.mdk#L1428)
 
 ### `uniqueBy`
 
@@ -1233,6 +1413,8 @@ cost `O(n log n)` when the elements, or a key of them, have an order.
 [1, 2, 3]
 ```
 
+[Source of `uniqueBy`](../../stdlib/list.mdk#L1460)
+
 ### `deleteBy`
 
 ```
@@ -1249,12 +1431,16 @@ Unchanged when nothing matches.
 [1, 3, 2]
 ```
 
+[Source of `deleteBy`](../../stdlib/list.mdk#L1475)
+
 ### `delete`
 
 ```
 delete : Eq a => a -> List a -> List a
 delete x xs
 ```
+
+Types: [`Eq`](core.md#eq)
 
 The list without the first occurrence of `x`.
 
@@ -1264,6 +1450,8 @@ Unchanged when `x` is absent. `filter (/= x)` removes every occurrence.
 > delete 2 [1, 2, 3, 2]
 [1, 3, 2]
 ```
+
+[Source of `delete`](../../stdlib/list.mdk#L1490)
 
 ## Grouping
 
@@ -1277,10 +1465,15 @@ groupBy same _
 The list split into runs of adjacent elements that `same` considers
 equivalent.
 
+To collect the elements that share a key, wherever they are in the list, use
+[`map.groupOn`](map.md#groupon).
+
 ```medaka
 > groupBy (x y => x == y) [1, 1, 2, 3, 3, 3]
 [[1, 1], [2], [3, 3, 3]]
 ```
+
+[Source of `groupBy`](../../stdlib/list.mdk#L1512)
 
 ### `group`
 
@@ -1289,12 +1482,16 @@ group : Eq a => List a -> List (List a)
 group xs
 ```
 
+Types: [`Eq`](core.md#eq)
+
 The list split into runs of adjacent equal elements.
 
 ```medaka
 > group [1, 1, 2, 3, 3]
 [[1, 1], [2], [3, 3]]
 ```
+
+[Source of `group`](../../stdlib/list.mdk#L1523)
 
 ### `partition`
 
@@ -1312,11 +1509,15 @@ Both parts keep the input's order.
 ([3, 4], [1, 2])
 ```
 
+[Source of `partition`](../../stdlib/list.mdk#L1533)
+
 ### `somes`
 
 ```
 somes : List (Option a) -> List a
 ```
+
+Types: [`Option`](core.md#option)
 
 The values inside the `Some`s, with the `None`s dropped.
 
@@ -1325,11 +1526,15 @@ The values inside the `Some`s, with the `None`s dropped.
 [1, 3]
 ```
 
+[Source of `somes`](../../stdlib/list.mdk#L1551)
+
 ### `oks`
 
 ```
 oks : List (Result e a) -> List a
 ```
+
+Types: [`Result`](core.md#result)
 
 The values inside the `Ok`s, with the `Err`s dropped.
 
@@ -1338,11 +1543,15 @@ The values inside the `Ok`s, with the `Err`s dropped.
 [1, 3]
 ```
 
+[Source of `oks`](../../stdlib/list.mdk#L1564)
+
 ### `errs`
 
 ```
 errs : List (Result e a) -> List e
 ```
+
+Types: [`Result`](core.md#result)
 
 The values inside the `Err`s, with the `Ok`s dropped.
 
@@ -1351,12 +1560,16 @@ The values inside the `Err`s, with the `Ok`s dropped.
 ["boom"]
 ```
 
+[Source of `errs`](../../stdlib/list.mdk#L1574)
+
 ### `partitionResults`
 
 ```
 partitionResults : List (Result e a) -> (List e, List a)
 partitionResults rs
 ```
+
+Types: [`Result`](core.md#result)
 
 The `Err` values and the `Ok` values, as two lists.
 
@@ -1365,12 +1578,16 @@ The `Err` values and the `Ok` values, as two lists.
 (["boom"], [1, 3])
 ```
 
+[Source of `partitionResults`](../../stdlib/list.mdk#L1584)
+
 ### `tally`
 
 ```
 tally : Eq a => List a -> List (a, Int)
 tally xs
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Each distinct element paired with the number of times it occurs.
 
@@ -1382,6 +1599,8 @@ suits few distinct elements; for many, count into a `map.Map` or
 > tally [1, 2, 1, 3, 1, 2]
 [(1, 3), (2, 2), (3, 1)]
 ```
+
+[Source of `tally`](../../stdlib/list.mdk#L1603)
 
 ## Zipping
 
@@ -1400,6 +1619,8 @@ one are dropped; `zipExact` refuses lists of different lengths instead.
 > zip [1, 2, 3] [10, 20]
 [(1, 10), (2, 20)]
 ```
+
+[Source of `zip`](../../stdlib/list.mdk#L1623)
 
 ### `zipLongest`
 
@@ -1421,6 +1642,8 @@ first list, and `b` if it is the second.
 [(1, "a"), (0, "b")]
 ```
 
+[Source of `zipLongest`](../../stdlib/list.mdk#L1642)
+
 ### `zip3`
 
 ```
@@ -1435,6 +1658,8 @@ The result is as long as the shortest input.
 > zip3 [1, 2] [3, 4] [5, 6]
 [(1, 3, 5), (2, 4, 6)]
 ```
+
+[Source of `zip3`](../../stdlib/list.mdk#L1659)
 
 ### `zipWith`
 
@@ -1453,12 +1678,16 @@ of different lengths instead. `zip` is `zipWith` with a pairing function.
 [11, 22, 33]
 ```
 
+[Source of `zipWith`](../../stdlib/list.mdk#L1676)
+
 ### `zipExact`
 
 ```
 zipExact : List a -> List b -> Option (List (a, b))
 zipExact xs ys
 ```
+
+Types: [`Option`](core.md#option)
 
 The elements of two lists paired up by position, or `None` when their
 lengths differ.
@@ -1470,12 +1699,16 @@ Some [(1, "a"), (2, "b")]
 None
 ```
 
+[Source of `zipExact`](../../stdlib/list.mdk#L1692)
+
 ### `zipWithExact`
 
 ```
 zipWithExact : (a -> b -> <e> c) -> List a -> List b -> <e> Option (List c)
 zipWithExact f xs ys
 ```
+
+Types: [`Option`](core.md#option)
 
 The elements of two lists combined by position with `f`, or `None` when
 their lengths differ.
@@ -1489,6 +1722,8 @@ Some [11, 22]
 > zipWithExact (x y => x + y) [1] [10, 20]
 None
 ```
+
+[Source of `zipWithExact`](../../stdlib/list.mdk#L1706)
 
 ### `zip4`
 
@@ -1504,6 +1739,8 @@ The result is as long as the shortest input.
 > zip4 [1, 2] [3, 4] [5, 6] [7, 8]
 [(1, 3, 5, 7), (2, 4, 6, 8)]
 ```
+
+[Source of `zip4`](../../stdlib/list.mdk#L1717)
 
 ### `zipWith3`
 
@@ -1521,6 +1758,8 @@ The result is as long as the shortest input.
 [111, 222]
 ```
 
+[Source of `zipWith3`](../../stdlib/list.mdk#L1734)
+
 ### `unzip`
 
 ```
@@ -1533,6 +1772,8 @@ A list of pairs separated into a pair of lists. The inverse of `zip`.
 > unzip [(1, 2), (3, 4)]
 ([1, 3], [2, 4])
 ```
+
+[Source of `unzip`](../../stdlib/list.mdk#L1748)
 
 ### `unzip3`
 
@@ -1547,6 +1788,53 @@ A list of triples separated into three lists. The inverse of `zip3`.
 ([1, 4], [2, 5], [3, 6])
 ```
 
+[Source of `unzip3`](../../stdlib/list.mdk#L1760)
+
+## Re-exports
+
+### `Filterable`
+
+```
+interface Filterable f
+  filterMap : (a -> <e> Option b) -> f a -> <e> f b
+  filter : (a -> <e> Bool) -> f a -> <e> f a  -- has a default
+```
+
+Types: [`Option`](core.md#option)
+
+The prelude's own, exported here as well so that `List.filter` and
+`List.filterMap` can be written after `import list`.
+
+Implemented by: `Array`, `List`, [`Map`](map.md#map-1)
+
+[Source of `Filterable`](../../stdlib/list.mdk#L22)
+
+### `filter`
+
+```
+filter : Filterable f => (a -> <e> Bool) -> f a -> <e> f a
+```
+
+Types: [`Filterable`](#filterable)
+
+The prelude's own, exported here as well so that `List.filter` and
+`List.filterMap` can be written after `import list`.
+
+[Source of `filter`](../../stdlib/list.mdk#L22)
+
+### `filterMap`
+
+```
+filterMap : Filterable f => (a -> <e> Option b) -> f a -> <e> f b
+```
+
+Types: [`Filterable`](#filterable), [`Option`](core.md#option)
+
+The prelude's own, exported here as well so that `List.filter` and
+`List.filterMap` can be written after `import list`.
+
+[Source of `filterMap`](../../stdlib/list.mdk#L22)
+
 ## Instances
 
 - `List`: `Eq`, `Semigroup`, `Monoid`, [`Ord`](#ord-list-a), `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Alternative`, [`Index`](#index-list-a-int-a), [`Slice`](#slice-list-a), `Foldable`, `Traversable`, [`Filterable`](#filterable-list), [`Arbitrary`](#arbitrary-list-a)
@@ -1557,9 +1845,13 @@ A list of triples separated into three lists. The inverse of `zip3`.
 impl Ord (List a) requires Ord a
 ```
 
+Types: [`Ord`](core.md#ord)
+
 Lists compare lexicographically: element by element, with a proper
 prefix sorting before any list that extends it (`[1] < [1, 2]`,
 `[] < [0]`).
+
+[Source of `Ord (List a)`](../../stdlib/core.mdk#L311)
 
 ### `Index (List a) Int a`
 
@@ -1567,17 +1859,23 @@ prefix sorting before any list that extends it (`[1] < [1, 2]`,
 impl Index (List a) Int a
 ```
 
+Types: [`Index`](core.md#index)
+
 `xs[i]` walks the list to position `i`, so it costs `O(i)`.
 
 Panics with an index error when `i` is out of range; `list.get` is the
 `Option`-returning form. Lists are immutable, so there is no `IndexMut`
 instance.
 
+[Source of `Index (List a) Int a`](../../stdlib/core.mdk#L1667)
+
 ### `Slice (List a)`
 
 ```
 impl Slice (List a)
 ```
+
+Types: [`Slice`](core.md#slice)
 
 The sublist over `[lo, hi)`, in `O(hi)`.
 
@@ -1589,11 +1887,15 @@ Panics with a slice error when the range runs outside the list;
 [20, 30]
 ```
 
+[Source of `Slice (List a)`](../../stdlib/core.mdk#L1741)
+
 ### `Filterable List`
 
 ```
 impl Filterable List
 ```
+
+Types: [`Filterable`](#filterable)
 
 `filter` and `filterMap` on lists.
 
@@ -1602,11 +1904,17 @@ impl Filterable List
 [3, 4]
 ```
 
+[Source of `Filterable List`](../../stdlib/core.mdk#L2042)
+
 ### `Arbitrary (List a)`
 
 ```
 impl Arbitrary (List a) requires Arbitrary a
 ```
 
+Types: [`Arbitrary`](core.md#arbitrary)
+
 A random list of up to ten elements drawn from the element's instance.
+
+[Source of `Arbitrary (List a)`](../../stdlib/core.mdk#L2438)
 

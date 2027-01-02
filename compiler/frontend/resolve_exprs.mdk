@@ -5,7 +5,7 @@ import frontend.ast.{
   patBindings, Ident(..), Ns(..), identModule, letBindName, Loc(..), orElseLoc,
   patLoc, writtenLoc, Lit(..), Pat(..), RecPatField(..), Guard(..), Arm(..),
   noDeclLoc, DoStmt(..), InterpPart(..), GuardArm(..), FieldAssign(..),
-  Section(..), FunClause(..), LetBind(..), Expr(..), stripLocE
+  Section(..), FunClause(..), LetBind(..), Expr(..), stripLocE, stripLocP
 }
 import hash_map as HM
 import frontend.ast_walk.{firstExprLoc}
@@ -18,10 +18,13 @@ import frontend.resolve_definitions.{
   clauseArityErrors, funClauseArity
 }
 import frontend.resolve_env.{
-  Env(..), ownersOf, Scope(..), scopeExtend, scopeAdd, lookupValue
+  Env(..), ownersOf, Scope(..), emptyScope, hasCtor, scopeExtend, scopeAdd,
+  lookupValue
 }
-import frontend.resolve_error.{CtorPlace(..), ResError(..)}
-import frontend.resolve_refs.{ctorOccurrenceErrs, checkVar, readsTypeAsModule}
+import frontend.resolve_error.{CtorPlace(..), ErrorContext(..), ResError(..)}
+import frontend.resolve_refs.{
+  ctorOccurrenceErrs, checkVar, readsTypeAsModule, receiverError
+}
 import frontend.resolve_suggest.{nearestAmong}
 import frontend.resolve_types.{checkType}
 
@@ -39,7 +42,17 @@ checkPatAt place cur env x0 = go x0
     go (PCon c _ ps) =
       map (withCtorPlace place) (ctorOccurrenceErrs env c cur)
         ++ flatMap (checkPat cur env) ps
-    go (PCons a b) = checkPat cur env a ++ checkPat cur env b
+    go (PCons a b) =
+      optionOrElse
+          (_ => checkPat cur env a)
+          (colonPathError
+            env
+            emptyScope
+            True
+            (orElseLoc (patLoc a) cur)
+            (barePat a)
+            (patHead b))
+        ++ checkPat cur env b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
     go (PAs _ _ _ p) = go p
@@ -203,8 +216,7 @@ checkExpr cur env scope (EIf c t el) =
   checkExpr cur env scope c
     ++ checkExpr cur env scope t
     ++ checkExpr cur env scope el
-checkExpr cur env scope (EBinOp _ a b _) =
-  chainErrors cur env scope a (checkExpr cur env scope b)
+checkExpr cur env scope (e@(EBinOp _ _ _ _)) = chainErrors cur env scope e []
 checkExpr cur env scope (EUnOp _ a _) = checkExpr cur env scope a
 checkExpr cur env scope (EInfix op a b) =
   checkVar cur env scope op
@@ -213,6 +225,10 @@ checkExpr cur env scope (EInfix op a b) =
 checkExpr cur env scope (EFieldAccess e0 member _) = match stripLocE e0
   EVar q if readsTypeAsModule env scope q member =>
     [TypeAsQualifier q member False (orElseLoc (firstExprLoc e0) cur)]
+  EVar _ =>
+    map
+      (receiverError env scope member << underItsAlias env member)
+      (checkExpr cur env scope e0)
   _ => map (underItsAlias env member) (checkExpr cur env scope e0)
 -- EMapLit/ESetLit are lowered to `fromEntries …` by desugar's
 -- lowerContainerLiterals BEFORE resolve runs, so these arms are unreachable.
@@ -278,9 +294,67 @@ chainErrors : Option Loc ->
 chainErrors cur0 env scope e0 later0 = go cur0 e0 later0
   where
     go _ (ELoc l e) later = go (Some l) e later
-    go cur (EBinOp _ a b _) later =
-      go cur a (errorsBefore later (checkExpr cur env scope b))
+    go cur (EBinOp op a b _) later =
+      let after = errorsBefore later (checkExpr cur env scope b)
+      let path =
+        if op == "::" then
+          colonPathError
+            env
+            scope
+            False
+            (orElseLoc (firstExprLoc a) cur)
+            (bareName a)
+            (exprHead b)
+        else
+          None
+      match path
+        Some errs => errorsBefore after errs
+        None => go cur a after
     go cur e later = errorsBefore later (checkExpr cur env scope e)
+
+-- The error of `T::C`, a type and one of its constructors written as another language's
+-- path, which reads as a cons: the name alone on its left, at [at], and the first on its
+-- right.  None for any other cons.
+colonPathError : Env ->
+  Scope ->
+  Bool ->
+  Option Loc ->
+  Option String ->
+  Option String ->
+  Option (List ResError)
+colonPathError env scope inPattern at (Some q) (Some c)
+  | hasCtor env c && readsTypeAsModule env scope q c =
+    Some [Within ColonPath (TypeAsQualifier q c inPattern at)]
+colonPathError _ _ _ _ _ _ = None
+
+-- The name that [e] is.
+bareName : Expr -> Option String
+bareName e = match stripLocE e
+  EVar n => Some n
+  _ => None
+
+-- The name that [e] begins with, before its arguments and the rest of a cons: no other
+-- part of it is asked about.
+-- lint-disable-next-line rule-walker-wildcard
+exprHead : Expr -> Option String
+exprHead e = match stripLocE e
+  EApp f _ => exprHead f
+  EBinOp "::" a _ _ => exprHead a
+  _ => bareName e
+
+barePat : Pat -> Option String
+barePat p = match stripLocP p
+  PCon c _ [] => Some c
+  _ => None
+
+-- The same of a pattern.
+-- lint-disable-next-line rule-walker-wildcard
+patHead : Pat -> Option String
+patHead p = match stripLocP p
+  PCon c _ _ => Some c
+  PRec c _ _ _ => Some c
+  PCons first _ => patHead first
+  _ => None
 
 errorsBefore : List ResError -> List ResError -> List ResError
 errorsBefore [] errs = errs
@@ -320,6 +394,11 @@ checkLet site cur env scope _ pat e1 e2 =
 rewriteNonRec : List String -> ResError -> ResError
 rewriteNonRec bound (UnboundVariable n l s) =
   if contains n bound then NonRecursiveValueLet n l else UnboundVariable n l s
+rewriteNonRec bound (Within c (UnboundVariable n l s)) =
+  if contains n bound then
+    NonRecursiveValueLet n l
+  else
+    Within c (UnboundVariable n l s)
 rewriteNonRec _ e = e
 
 -- where-group: all group names are in scope for every clause body + the result
@@ -436,22 +515,23 @@ isNumber e = match stripLocE e
 -- [err], an error of the function [f] applied to [x], or what the call was to
 -- be in another language: a prefix on a string, or a type called to convert.
 foreignCallOf : Expr -> Expr -> ResError -> ResError
-foreignCallOf f x (err@(UnboundVariable n l _)) = match lastInCall f
-  EVar called if called == n => match lookupAssoc n conversionNotes
-    Some note =>
-      ForeignCall
-        n
-        True
-        "unbound variable `\{n}`: `\{n}` is a type, not a function; \{note}"
-        l
-    None =>
-      if contains n stringPrefixes
-        && isString x
-        && touching l (firstExprLoc x) then
-        ForeignCall n True "unbound variable `\{n}`: \{stringPrefixNote n}" l
-      else
-        err
-  _ => err
+foreignCallOf f x (err@(UnboundVariable n l _ | TypeAsValue n _ l)) =
+  match lastInCall f
+    EVar called if called == n => match lookupAssoc n conversionNotes
+      Some note =>
+        ForeignCall
+          n
+          True
+          "unbound variable `\{n}`: `\{n}` is a type, not a function; \{note}"
+          l
+      None =>
+        if contains n stringPrefixes
+          && isString x
+          && touching l (firstExprLoc x) then
+          ForeignCall n True "unbound variable `\{n}`: \{stringPrefixNote n}" l
+        else
+          err
+    _ => err
 foreignCallOf _ _ err = err
 
 -- What stands just before the next argument of the call [f]: `f` in
@@ -504,7 +584,7 @@ conversionNotes = [
 -- [err], an unbound qualifier before `.member`, or the alias that the file's
 -- import of that module gave it.
 underItsAlias : Env -> String -> ResError -> ResError
-underItsAlias env member (err@(UnboundVariable q l _)) =
+underItsAlias env member (err@(UnboundVariable q l _ | TypeAsValue q _ l)) =
   match find (row => moduleQualifier (snd row) == q) env.aliasModules
     Some (alias, mid) =>
       ForeignCall
@@ -604,8 +684,9 @@ recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
 assignedField : FieldAssign -> String
 assignedField (FieldAssign fname _) = fname
 
--- record update `{ e | f = v, … }`: the receiver's type isn't pinned, so only
--- flag a field unknown to *every* record (no FieldNotInRecord here)
+-- record update `{ e | f = v, … }`: which record it is of is the type of `e`, so a
+-- field that record lacks is the typechecker's to refuse, as it is for a read `e.f`.
+-- Only a field hidden by an abstract export is refused here.
 checkRecordUpdate : Option Loc ->
   Env ->
   Scope ->
@@ -617,17 +698,13 @@ checkRecordUpdate cur env scope e0 fs =
 
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 recUpdateField cur env scope (FieldAssign fname v) =
-  checkExpr cur env scope v ++ fieldKnownErr cur env fname
+  checkExpr cur env scope v ++ withheldFieldErr cur env fname
 
-fieldKnownErr : Option Loc -> Env -> String -> List ResError
-fieldKnownErr cur env fname = match ownersOf fname env.fieldOwnersIdx
+withheldFieldErr : Option Loc -> Env -> String -> List ResError
+withheldFieldErr cur env fname = match ownersOf fname env.fieldOwnersIdx
   [] => match withheldFieldOf env fname
     Some (t, m) => [AbstractFieldUse fname t m cur]
-    None =>
-      let known = sort (HM.keys env.fieldOwnersIdx)
-      let help =
-        map (sug => "did you mean `\{sug}`?") (nearestAmong known fname)
-      [UnknownField fname help cur]
+    None => []
   _ => []
 
 -- The type and the module of a field [n] that a module the file imports

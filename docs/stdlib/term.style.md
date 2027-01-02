@@ -2,6 +2,13 @@
 
 Text with colors and attributes such as bold, for a terminal.
 
+Import it in either form:
+
+```
+import term.style          -- Style.paint
+import term.style.{paint}  -- paint
+```
+
 A `Style` is a set of attributes. The styles here combine with `++`, and
 `paint` puts one on a piece of text:
 
@@ -49,6 +56,8 @@ gray.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Color`](../../stdlib/term/style.mdk#L27)
+
 ### `Style`
 
 ```
@@ -63,6 +72,8 @@ attributes.
 
 Instances: `Eq`, `Debug`, `Semigroup`, `Monoid`
 
+[Source of `Style`](../../stdlib/term/style.mdk#L51)
+
 ### `bold`
 
 ```
@@ -70,6 +81,15 @@ bold : Style
 ```
 
 Bold text, which some terminals show as brighter text.
+
+Styles combine with `++`:
+
+```medaka
+> paint True (bold ++ color Red) "failed"
+"\u{1b}[1;31mfailed\u{1b}[22m\u{1b}[39m"
+```
+
+[Source of `bold`](../../stdlib/term/style.mdk#L92)
 
 ### `dim`
 
@@ -79,6 +99,8 @@ dim : Style
 
 Fainter text.
 
+[Source of `dim`](../../stdlib/term/style.mdk#L97)
+
 ### `italic`
 
 ```
@@ -86,6 +108,8 @@ italic : Style
 ```
 
 Italic text, on a terminal whose font has it.
+
+[Source of `italic`](../../stdlib/term/style.mdk#L102)
 
 ### `underline`
 
@@ -95,6 +119,8 @@ underline : Style
 
 Underlined text.
 
+[Source of `underline`](../../stdlib/term/style.mdk#L107)
+
 ### `inverse`
 
 ```
@@ -103,6 +129,8 @@ inverse : Style
 
 Text with the colors of the text and the background swapped.
 
+[Source of `inverse`](../../stdlib/term/style.mdk#L112)
+
 ### `color`
 
 ```
@@ -110,7 +138,11 @@ color : Color -> Style
 color c
 ```
 
+Types: [`Color`](#color)
+
 Text in the color `c`.
+
+[Source of `color`](../../stdlib/term/style.mdk#L117)
 
 ### `background`
 
@@ -119,7 +151,11 @@ background : Color -> Style
 background c
 ```
 
+Types: [`Color`](#color)
+
 Text on a background of the color `c`.
+
+[Source of `background`](../../stdlib/term/style.mdk#L122)
 
 ## Painting
 
@@ -144,4 +180,6 @@ the inner part, the outer style continues.
 > paint False (color Green) "ok"
 "ok"
 ```
+
+[Source of `paint`](../../stdlib/term/style.mdk#L140)
 

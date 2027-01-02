@@ -1,5 +1,5 @@
 # META
-source_lines=1946
+source_lines=1949
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -11,10 +11,13 @@ stages=DESUGAR,MARK
 
    Keys are ordered by their `Ord` instance, and `keys`, `values`, `entries`,
    and the folds visit entries in ascending key order (`foldRight` combines
-   from the largest key down). The `Map { k => v }`
-   literal builds a map; the empty map is `Map.empty`. For keys that are
-   `Hashable` but not `Ord`, or when order does not matter, see
-   `hash_map`. -}
+   from the largest key down). The literal `Map { k => v }` builds a map in a
+   file that imports the type, as `import map.{Map}` does; the empty map is
+   `Map.empty`. For keys that are `Hashable` but not `Ord`, or when order does
+   not matter, see `hash_map`.
+
+   The guide introduces
+   [maps and sets](../guide/06-working-with-data.md#map-and-set). -}
 
 -- `Map k v` is a weight-balanced binary search tree (the Adams / Haskell
 -- `Data.Map` scheme): every interior node caches the size of its subtree,

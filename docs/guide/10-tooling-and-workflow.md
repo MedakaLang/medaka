@@ -10,12 +10,15 @@ chapter is a tour of each.
 this guide goes through it. A type error looks like this:
 
 ```
-error: file.mdk:1:16: no impl of Num for String
+error: file.mdk:1:16: no impl of Num for String [T-NO-IMPL]
   |
 1 | main = println (1 + "x")
   |                 ^
   help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`
 ```
+
+The code in brackets has an entry in [Error messages](../reference/errors.md), with
+the usual causes and what to change.
 
 `check` reports every error it finds in the file, not only the first, and exits 1 if
 there were any. Warnings, such as a non-exhaustive match, are printed but do not
@@ -26,6 +29,10 @@ parse gets its error, and beside them `check` reports the unknown names and the
 type errors of the declarations that do parse. It leaves out an error that
 repairing the syntax might take away, such as a use of the function that did not
 parse, so a few errors may still appear only afterwards.
+
+A file with no error gets the type of each of its own top-level names and a last line
+that says it passed. `--quiet` leaves the types out and prints that line alone, and
+`--types` prints the prelude's types too.
 
 Given a directory, `check` checks every `.mdk` file under it; with no argument it
 checks the project around the current directory (the nearest `medaka.toml` above
@@ -39,6 +46,22 @@ medaka check: no target given; checking the project at /home/me/proj
 -- checked 4 file(s): all ok
 ```
 
+## `docs`
+
+`medaka docs` prints the documentation installed with the compiler, so it describes
+the version you have and needs no network. Its argument can be any of these:
+
+```
+medaka docs list.sortOn          # a library function, with its examples
+medaka docs json                 # a library module and what is in it
+medaka docs effects-and-io       # a page of this guide
+medaka docs P-FOR-WHILE          # a diagnostic code
+medaka docs remove duplicates    # words to search for
+```
+
+When several things match, `docs` lists them with the argument that selects each.
+With no argument it lists the guide pages and the library modules.
+
 ## `fmt`
 
 ```
@@ -48,7 +71,7 @@ file.mdk:12: not formatted
 
 ```
 $ medaka fmt --write file.mdk
-formatted 1 file
+formatted file.mdk
 ```
 
 `fmt` produces one canonical layout, preserves comments, and is idempotent. With no
@@ -67,9 +90,10 @@ warning: file.mdk:1:0: [rule-missing-signature] top-level 'double' has no type s
   | ^
 ```
 
-`lint` runs more than thirty rules over your source: missing signatures, dead code,
-hand-written logic that a standard library function already does, a `match` that
-could be a lookup, and so on. Each rule can be turned off with `--disable` or
+`lint` checks your source for missing signatures, dead code, hand-written logic that a
+standard library function already does, a `match` on an `Option` that `map` or
+`optionOr` would replace, and so on.
+`medaka lint --list-rules` prints every rule with a description. Each rule can be turned off with `--disable` or
 promoted to an error with `--deny`. `--fix` rewrites what it safely can. Unlike
 `check`, `lint` has no type information. Its rules look at the shape of the code and
 the names in it.
@@ -377,7 +401,12 @@ code.
 ## `build`
 
 `medaka build file.mdk -o prog` compiles a program to a native executable through
-LLVM. A second backend produces WebAssembly, and is what the playground runs on.
+LLVM. The garbage collector and the library code the program uses are inside the
+executable. On Linux it loads only the system's C and math libraries, and a program that
+prints one line is about 220 KB. Build on a system whose glibc is no newer than the one on
+the machine that will run it.
+
+A second backend produces WebAssembly, and is what the playground runs on.
 [Engines and Targets](../advanced/engines-and-targets.md) in Advanced Topics covers
 how the ways of running a program differ, and
 [Testing in Depth](../advanced/testing.md) picks up where the `test` section above

@@ -1,0 +1,41 @@
+import fs.{rename}
+import process.{RunResult(..), run, runOptions}
+import string.{trim}
+
+-- Starts programs its own row admits and the system does not start: for the
+-- profile's sake, and for the file's.
+
+said : Result String (Int, String, String) -> String
+said (Err e) = "Err \{e}"
+said (Ok (0, out, _)) = trim out
+said (Ok (code, _, err)) = "exit \{intToString code}: \{err}"
+
+ran : String -> <Clock, Exec "ruled", Exec "plain", Exec "tool"> String
+ran name =
+  let result = match name
+    "ruled" => run "ruled" runOptions
+    "tool" => run "tool" runOptions
+    _ => run "plain" runOptions
+  match result
+    Ok r => trim r.out
+    Err e => display e
+
+-- The profile's rule is on the file that was there when the run started.
+replaced : Unit -> <FileRead "bin/*", FileWrite "bin/*"> Result String Unit
+replaced () = do
+  text <- readFile "bin/solo"
+  writeFileMode "bin/new" 493 text
+  mapErr display (rename "bin/new" "bin/tool")
+
+main =
+  println "before: \{said (runCommand "tool" [])}"
+  println "no right to execute: \{said (runCommand "plain" [])}"
+  println "its interpreter: \{said (runCommand "ruled" [])}"
+  println "its interpreter, by run: \{ran "ruled"}"
+  println "a pipe: \{said (runCommand "./late/pipe" [])}"
+  println
+    "put in the place of a program: \{match replaced ()
+      Ok _ => "done"
+      Err e => e}"
+  println "that program: \{said (runCommand "tool" [])}"
+  println "that program, by run: \{ran "tool"}"

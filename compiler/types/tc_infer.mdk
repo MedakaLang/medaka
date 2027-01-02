@@ -22,9 +22,7 @@ import types.tc_term_env.{
   seedAlphaLets
 }
 import types.tc_solve.{determineKeeping, isLocalAbsName}
-import types.tc_diag_text.{
-  bindOutsideDoMsg, lambdaWhereValueMsg, unknownFieldMsg
-}
+import types.tc_diag_text.{bindOutsideDoMsg, lambdaWhereValueMsg}
 import types.tc_infer_names.{
   inferGrantedAt, recordOccurrenceFileBound, inferVar, inferRef
 }
@@ -35,16 +33,17 @@ import types.tc_signatures.{
 import types.tc_unify.{bindFrom, refStored, unifyIn}
 import types.tc_goals.{GoalKind(..), SiteKind(..), UObligation(..)}
 import types.tc_types.{
-  DoCtx(..), DynCtx(..), TcEnv(..), ModuleCtx, ArgumentRead(..)
+  CopiedBase(..), DoCtx(..), DynCtx(..), TcEnv(..), ModuleCtx, ArgumentRead(..)
 }
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, ppTypeHere}
 import types.tc_infer_records.{
   assignedFieldNames, checkMissingFields, checkRepeatedFields,
   fieldAssignNamePair, fieldReadWaits, fieldSelectionWellTyped, firstFieldName,
   inferFieldOfRecord, instantiateRecordPacking, instantiateRecordUpdate,
-  recordFieldMap, recordFieldNames, receiverDeclaresField,
-  recordUpdateWellTyped, resolveFieldRecord, stampedRecordHead,
-  substRecordField, unknownRecordFresh, valueReadWaits, variantUpdateBase
+  pushUnknownFieldAssigned, recordFieldMap, recordFieldNames,
+  receiverDeclaresField, recordUpdateWellTyped, resolveFieldRecord,
+  stampedRecordHead, substRecordField, unknownRecordFresh, valueReadWaits,
+  variantUpdateBase
 }
 import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..)}
 import types.tc_discard.{checkStmtNotDiscarded}
@@ -73,7 +72,7 @@ import types.tc_mono.{
   resultAfterArrows, atSlots, schemeMono, tconBuiltin, tupleMono, tyVarNames
 }
 import types.tc_application.{
-  doChainIsDeferred, plainParameters, callMeantHelp, inferCall,
+  doChainIsDeferred, plainParameters, callMeantHelp, argumentEnv, inferCall,
   isDoLoweredAndThenCalleeExpr, inferApp, noteDoStatement, inBodyOf
 }
 import types.tc_bodies.{ConstraintReg(..)}
@@ -83,9 +82,9 @@ import types.tc_occurrence.{
   recordNegatedLitRange, recordUnopSite, siteHeadCell, siteRouteCell
 }
 import types.tc_expr_shape.{
-  stmtSpanLoc, baseName, occurrenceName, buildsValue, calleeName, endsInLambda,
-  endsIn, appSpineExpr, plainAppHead, lamUnderLoc, sourceBindingArity,
-  isOmittedElse, valueSpanLoc
+  stmtSpanLoc, baseName, occurrenceName, buildsValue, calleeName,
+  takesAPartsValue, endsIn, appSpineExpr, plainAppHead, lamUnderLoc,
+  sourceBindingArity, isOmittedElse, valueSpanLoc
 }
 import types.tc_pat.{
   bindParams, bindPat, closeExistentialScope, extendPatVars, inferPat,
@@ -105,7 +104,7 @@ import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
 import types.tc_local_binding.{
   OpenLocal(..), openLocalBinding, generalizeLocal, forgetLocalAbs,
   openLocalScope, closeLocalScope, registerLocalContext, declareQuantified,
-  groupSchemesOf
+  groupSchemesOf, heldMember
 }
 import types.tc_vars.{
   enterLevel, freshVar, openRow, optionOrFresh, poisonMismatchVars,
@@ -113,14 +112,15 @@ import types.tc_vars.{
 }
 import types.tc_value_slots.{
   builtAt, givesSlots, partInto, meetsBuilt, returningAtSlots, parameterSlot,
-  isArrow, funDomain, argumentInto, argumentIntoOrd, checkedInto, storedAt
+  funDomain, argumentInto, argumentIntoOrd, checkedInto, joinDeclared,
+  returnedInto, storedAt
 }
 import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsSince}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   patLoc, stripLocP, OpPlace(..), stripLocE, Arm(..), BinderId(..), DoStmt(..),
   EvId(..), Expr(..), FieldAssign(..), Guard(..), LetBind(..), Loc(..), Pat(..),
-  Ty(..), TyConOrigin(..), letBindName
+  Ty(..), TyConOrigin(..), isPathThrough, letBindName, sameSource
 }
 import types.effect_rows.{
   Atom(..), EffRow(..), collectRows, effrowLabels, pureRow
@@ -136,6 +136,7 @@ import support.ordmap.{
   omLookup,
 }
 import types.evidence.{ScopeId(..)}
+import list.{indexed}
 import map.{Map}
 import support.util.{
   isEmptyL,
@@ -172,7 +173,7 @@ infer env (EVar x) = inferVar env x
 -- A stamped reference threads its binding id to instantiateVarTrackedWithSubst so
 -- obligation lookup keys by (name, id).
 infer env (ERef x r) = inferRef env x r
-infer env (EApp f x) = inferAppExpr env f x
+infer env (EApp f x) = inferAppExpr env [] f x
 infer env (ELam pats body) = inferLam env pats body
 infer env (ELet _ isFun pat e1 e2) = inferLet env None isFun pat e1 e2
 infer env (ELetGroup binds body) = inferLetGroup env None binds body
@@ -240,6 +241,7 @@ inDoChain env l e =
   let doCtx = DoCtx {
     doLoc = l,
     doDeferred = doChainIsDeferred e,
+    doChain = e,
     doReported = Ref False,
     doUnitReported = Ref False,
   }
@@ -321,8 +323,9 @@ blockRecLet env x xloc bid e =
   let local = openLocalBinding mctx x
   let (t, residuals) = inferRecursiveValue env x e
   closeLocalScope mctx local.olScope
+  let kept = heldMember env residuals 0 (x, e, t)
   exitLevel mctx ()
-  let sch = generalizeLocal env local (x, xloc, bid) residuals True t
+  let sch = generalizeLocal env local (x, xloc, bid) kept True t
   seedAlphaLets (extendLocalVar env x sch) x e
 
 -- The type of a local binding's right-hand side [e], and the rows evaluating
@@ -343,6 +346,20 @@ prependRows : List EffRow -> List EffRow -> List EffRow
 prependRows [] rest = rest
 prependRows (row :: rows) rest = row :: prependRows rows rest
 
+-- `heldMember` over a group of bindings.
+heldGroup : TcEnv ->
+  List (LetBind, (String, BindingSummary)) ->
+  Map Int (List AuthResidual) ->
+  Map Int (List AuthResidual)
+heldGroup env members residuals =
+  fold
+    (acc (index, (LetBind name clauses _ _, (_, owned))) =>
+      match map funClausePair clauses
+        [([], rhs)] => heldMember env acc index (name, rhs, owned.bsValue)
+        _ => acc)
+    residuals
+    (indexed members)
+
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockLet env (PVar x xloc bid) e = inferLetVar env x xloc bid e
 blockLet env pat e = bindLetPattern env pat (infer env e)
@@ -359,9 +376,10 @@ inferLetVar env x xloc bid e =
   let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
     (isNonexpansive env e, t),
   ]
+  let kept = heldMember env residuals 0 (x, e, t)
   exitLevel mctx ()
   let isValue = localIsValue env local.olMarks x bid t evaluated [e]
-  let sch = generalizeLocal env local (x, Some xloc, bid) residuals isValue t
+  let sch = generalizeLocal env local (x, Some xloc, bid) kept isValue t
   extendLocalLet env x sch e
 
 -- [env] with what the pattern [pat] binds in a value of the type [t].
@@ -431,7 +449,7 @@ flowFieldAssign : TcEnv ->
 flowFieldAssign env rname ri subst fn val known =
   match omLookup fn (recordFieldMap ri)
     None =>
-      pushTypeError env.teDyn.dcModule TUnknownField (unknownFieldMsg fn rname)
+      pushUnknownFieldAssigned env.teDyn.dcModule fn rname (recordFieldNames ri)
     Some fm =>
       -- A supplied field flows into its slot at the value's span.
       let at = envAtIfSome (exprSpanLoc val) env
@@ -447,14 +465,24 @@ flowFieldAssign env rname ri subst fn val known =
 -- records, the read waits for the receiver's type (`holdFieldRead`).  `value`
 -- is also the `Ref` read (`inferValueField`).
 inferFieldAccess : TcEnv -> Expr -> String -> EvId -> Mono
-inferFieldAccess env e fname ev
-  | fname == "value" = inferValueField env e ev
-  | otherwise =
+inferFieldAccess env e fname ev = match env.teCopiedBase
+  Some copied if sameSource copied.cbBase e =>
+    readCopiedField env copied (infer env e) fname ev
+  _ if fname == "value" => inferValueField env e ev
+  _ =>
     let te = normalize (infer env e)
     if fieldReadWaits env.teDyn.dcModule te fname then
       holdFieldRead env te False (t => readFieldOf env t fname ev)
     else
       readFieldOf env te fname ev
+
+-- `.fname` of a copy of a variant update's base: of the constructor the update names, so
+-- what the type's other constructors declare has no say.
+readCopiedField : TcEnv -> CopiedBase -> Mono -> String -> EvId -> Mono
+readCopiedField env copied te fname ev =
+  siteHeadCell env.teDyn.dcModule.mcGraph ev :=
+    stampedRecordHead copied.cbCtor copied.cbRecord
+  inferFieldOfRecord env.teDyn te copied.cbCtor copied.cbRecord fname
 
 -- The type of `.fname` read off a receiver of type [te], which resolves the
 -- record that owns the field and stamps it on the node.
@@ -549,7 +577,18 @@ inferVariantUpdate env cname org base fields =
     Some ri =>
       let name = baseName (stripLocE base)
       variantUpdateBase env (exprSpanLoc base) name cname org ri base fields
-      inferRecordUpdateWith env cname base fields ri
+      let reading =
+        if any (isPathThrough base) fields then
+          { env |
+            teCopiedBase = Some CopiedBase {
+              cbBase = base,
+              cbCtor = cname,
+              cbRecord = ri,
+            },
+          }
+        else
+          env
+      inferRecordUpdateWith reading cname base fields ri
 
 -- receiver-directed, like inferFieldAccess: infer base first, then
 -- pick the owning record by the base's head tycon, falling back to the first
@@ -682,7 +721,11 @@ inferBinopE env ev op l r =
 inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferUnopE env ev op e =
   let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
-  let t = infer env e
+  -- The help for a call written `f!(x)` is for this operator alone.
+  let inner = match env.teDyn.dcForeignCall
+    None => env
+    Some _ => { env | teDyn = { env.teDyn | dcForeignCall = None } }
+  let t = infer inner e
   recordUnopSite env.teDyn.dcModule OperatorSite {
     opNode = ev,
     opSpelling = op,
@@ -798,9 +841,7 @@ inferExpected env (ETuple es) expected =
     infer env (ETuple es)
 inferExpected env (EHeadAnnot e ty) expected = inferPinnedAt env e ty expected
 inferExpected env e expected
-  | isArrow expected && endsInLambda e = inferTails env (Some expected) e
-  | not (buildsValue e) && endsIn buildsValue e && givesSlots expected =
-    inferTails env (Some expected) e
+  | takesAPartsValue e = inferTails env (Some expected) e
   | otherwise = inferResultFirst env e expected
 
 -- The members of a list literal, each checked into [elem], the type the
@@ -833,7 +874,7 @@ inferTupleAt env es slots =
 
 checkedEach : TcEnv -> List Expr -> List Mono -> List (Option Loc, Mono)
 checkedEach env es slots =
-  zipWith (e slot => (exprLoc e, inferPart env e slot)) es slots
+  zipWith (e slot => (valueSpanLoc e, inferPart env e slot)) es slots
 
 -- A part of a new value at its slot.  Only a part that builds a value itself is
 -- read against the slot, which gives its own parts theirs; any other part is
@@ -873,40 +914,73 @@ inferBuiltAt env hd args expected =
   let built = match resultAfterArrows (listLen args) ft
     Some res if meetsBuilt res expected => Some res
     _ => None
-  snd (fold (builtArgument env built expected) (hd, ft) args)
+  builtArguments env built expected hd ft args
 
--- One more argument of an application read against [expected]: the
--- application so far and its type, before and after.  Only an argument stored
--- at a type parameter has a slot.  A lambda is read against its parameter's
--- type with the arguments before it applied, which may alone type its
--- parameter, and returns at what [expected] gives (`returningAtSlots`); any
--- other argument without a slot is read as `inferAppExpr` reads one.
+-- The type of the application once it has [args] as well, each read by
+-- `builtArgument`.
+builtArguments : TcEnv ->
+  Option Mono ->
+  Mono ->
+  Expr ->
+  Mono ->
+  List Expr ->
+  Mono
+builtArguments env built expected hd headTy args = go hd headTy args
+  where
+    go _ ft [] = ft
+    go appSoFar ft (x :: later) =
+      go
+        (EApp appSoFar x)
+        (builtArgument env built expected later appSoFar ft x)
+        later
+
+-- One more argument of an application read against [expected]: the type of the
+-- application with it, from the application so far and its type.  [later] are the
+-- arguments after it.  Only an argument stored at a type parameter has a slot.  A
+-- lambda is read against its parameter's type with the arguments before it applied,
+-- which may alone type its parameter, and returns at what [expected] gives
+-- (`returningAtSlots`); any other argument without a slot is read as `inferAppExpr`
+-- reads one.
 builtArgument : TcEnv ->
   Option Mono ->
   Mono ->
-  (Expr, Mono) ->
+  List Expr ->
   Expr ->
-  (Expr, Mono)
-builtArgument env built expected (appSoFar, ft) x =
+  Mono ->
+  Expr ->
+  Mono
+builtArgument env built expected later appSoFar ft x =
   let dom = funDomain env.teDyn.dcModule (normalize ft)
   let res = match (lamUnderLoc x, parameterSlot dom built expected)
     (Some (loc, pats, body), _) =>
       let want = returningAtSlots built expected dom
       let xt = inferLamChecked (envAtIfSome loc env) (Some want) pats body
       inferApp env (EApp appSoFar x) ft xt
-    (None, Some slot) => inferCall env appSoFar x ft (inferPart env x slot)
+    (None, Some slot) =>
+      inferCall
+        env
+        later
+        appSoFar
+        x
+        ft
+        (inferPart (argumentEnv env appSoFar x) x slot)
     (None, None) =>
       let declared = match built
         Some res => atSlots res expected dom
         None => dom
       inferCall
         env
+        later
         appSoFar
         x
         ft
-        (inferArgumentAt env (calleeName env appSoFar) x declared)
+        (inferArgumentAt
+          (argumentEnv env appSoFar x)
+          (calleeName env appSoFar)
+          x
+          declared)
   settleFieldReads env.teDyn.dcModule False
-  (EApp appSoFar x, res)
+  res
 
 -- The argument of a pipe into a function of type [ft], read as the one
 -- argument of that application is (`builtArgument`).
@@ -920,9 +994,10 @@ pipedArgument env x ft expected = match normalize ft
   _ => infer env x
 
 -- An expression whose value is one of its parts' (EFFECTS-SEMANTICS §4.1): a
--- lambda among them meets [want], the arrow the whole expression is written
--- against.  Any other part has its own type, which the whole expression's check
--- relates to [want].
+-- lambda among them meets [want], the type the whole expression is written
+-- against, and a part that cannot be of that type is reported as it stands
+-- (`joinDeclared`).  Any other part has its own type, which the whole
+-- expression's check relates to [want].
 inferTails : TcEnv -> Option Mono -> Expr -> Mono
 inferTails env None e = infer env e
 inferTails env want (located@(ELoc l e))
@@ -1010,8 +1085,9 @@ inferAppResultFirst env hd args expected =
 inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppArgsAgainst _env _ ft [] = ft
 inferAppArgsAgainst env appSoFar ft (x :: rest) =
-  let xt = argumentAgainst env x (funDomain env.teDyn.dcModule (normalize ft))
-  let res = inferCall env appSoFar x ft xt
+  let dom = funDomain env.teDyn.dcModule (normalize ft)
+  let xt = argumentAgainst (argumentEnv env appSoFar x) x dom
+  let res = inferCall env rest appSoFar x ft xt
   inferAppArgsAgainst env (EApp appSoFar x) res rest
 
 -- An argument read against its parameter's type [dom].
@@ -1021,10 +1097,11 @@ argumentAgainst env x dom = match lamUnderLoc x
     inferLamChecked (envAtIfSome loc env) (Some dom) pats body
   None => inferExpected env x dom
 
-inferAppExpr : TcEnv -> Expr -> Expr -> Mono
-inferAppExpr env f x = match lamUnderLoc x
+-- [later] are the arguments the application has after [x].
+inferAppExpr : TcEnv -> List Expr -> Expr -> Expr -> Mono
+inferAppExpr env later f x = match lamUnderLoc x
   Some (loc, pats, body) =>
-    let ft = infer env f
+    let ft = inferHead env (x :: later) f
     -- ft is `(lamType) -> result`; its FIRST domain is the lambda's expected
     -- type.  Peel that, then peel the lambda type itself for its per-param types.
     let lamExpected = funDomain env.teDyn.dcModule (normalize ft)
@@ -1033,13 +1110,18 @@ inferAppExpr env f x = match lamUnderLoc x
     settleFieldReads env.teDyn.dcModule False
     res
   None =>
-    let ft = infer env f
-    let xt = inferArgument env f x ft
-    let res = inferCall env f x ft xt
+    let ft = inferHead env (x :: later) f
+    let xt = inferArgument (argumentEnv env f x) f x ft
+    let res = inferCall env later f x ft xt
     -- An argument fixes what an earlier one left open: the receiver of a field
     -- read inside a lambda takes its type from the list the lambda is mapped over.
     settleFieldReads env.teDyn.dcModule False
     res
+
+-- What is applied to the arguments [later].
+inferHead : TcEnv -> List Expr -> Expr -> Mono
+inferHead env later (EApp f x) = inferAppExpr env later f x
+inferHead env _ f = infer env f
 
 -- like inferLam, but checked against the arrow [expected] it flows into, when
 -- one is known: each lambda param is unified with the corresponding expected
@@ -1193,8 +1275,10 @@ inferIf env want c t e =
   let tt = inferTails env want t
   let ee = inferTails env want e
   let context = if isOmittedElse e then JoinElselessIf else JoinIf
-  let joined =
-    joinValueTypes env.teDyn context [(exprLoc t, tt), (exprLoc e, ee)]
+  let joined = joinDeclared env.teDyn context want [
+    (valueSpanLoc t, tt),
+    (valueSpanLoc e, ee),
+  ]
   storedAt env [(t, tt), (e, ee)] joined
   joined
 
@@ -1226,7 +1310,7 @@ inferProduced : TcEnv -> List Expr -> List (Option Loc, Mono)
 inferProduced _env [] = []
 inferProduced env (e :: es) =
   let value = infer env e
-  (exprLoc e, value) :: inferProduced env es
+  (valueSpanLoc e, value) :: inferProduced env es
 
 inferEach : TcEnv -> List Expr -> List Mono
 inferEach _env [] = []
@@ -1364,7 +1448,13 @@ inferPinnedAt env e ty expected =
         None => ()
       let dom = funDomain mctx (normalize ft)
       let t =
-        inferCall env hd x ft (inferArgumentAt env (calleeName env hd) x dom)
+        inferCall
+          env
+          []
+          hd
+          x
+          ft
+          (inferArgumentAt (argumentEnv env hd x) (calleeName env hd) x dom)
       unifyIn env.teDyn t annot
       t
     _ => inferHeadAnnot env e ty
@@ -1373,7 +1463,7 @@ inferMatch : TcEnv -> Option Mono -> Expr -> List Arm -> Mono
 inferMatch env want scrut arms =
   let scrutTy = infer env scrut
   let values = inferArms env want scrut scrutTy arms
-  let result = joinValueTypes env.teDyn JoinMatch values
+  let result = joinDeclared env.teDyn JoinMatch want values
   storedAt
     env
     (zipL (map ((Arm _ _ body) => body) arms) (map snd values))
@@ -1396,7 +1486,7 @@ inferArms env want scrut scrutTy arms = go arms
     go [] = []
     go ((Arm pat gs body) :: rest) =
       let value = inferArm env want scrut scrutTy pat gs body
-      (exprLoc body, value) :: go rest
+      (valueSpanLoc body, value) :: go rest
 
 inferArm : TcEnv ->
   Option Mono ->
@@ -1509,14 +1599,10 @@ processLetGroup env binds =
       env.teDyn
       NumBoundaryOwnedGroup
       (map (letBindGeneralizes env) (zipL binds summaries))
+  let kept = heldGroup env (zipL binds summaries) residuals
   exitLevel mctx ()
   let genv =
-    generalizeGroup
-      env
-      marks
-      residuals
-      (map snd inferred)
-      (zipL binds placeholders)
+    generalizeGroup env marks kept (map snd inferred) (zipL binds placeholders)
   -- Each member's scheme takes its obligations as a lone `let`'s does
   -- (`registerLocalScheme`).
   let addedObls = wLive mctx mctx.mcCells.implObls marks.gmObls
@@ -1652,7 +1738,12 @@ inferClauseEff outer peel (written, body) =
     (_ => match peel
       Some src => match resultAfterArrows (listLen pats) src
         Some expected =>
-          inferChecked (extendPatVars env pats (snd pr)) body expected
+          let bodyEnv = extendPatVars env pats (snd pr)
+          returnedInto
+            bodyEnv
+            body
+            expected
+            (inferExpected bodyEnv body expected)
         None => infer (extendPatVars env pats (snd pr)) body
       None => infer (extendPatVars env pats (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)

@@ -20,18 +20,19 @@ import types.tc_diag_text.{
   authorityWholeLabelHelp, authorityWholeLabelMsg, argAtomsMsgFor,
   argOnlyEffVarMsg, collapsesEffvarsMsg, effectEscapeMsg, effectInclusionMsg,
   storedFunctionHelp, signatureRowHelp, unknownValueClause,
-  effectUndeterminedMsg, effVarLaunderMsg, indexEagerMsg, locWithin
+  effectUndeterminedMsg, effVarLaunderMsg, indexEagerMsg, locWithin,
+  orderRefusal
 }
 import types.tc_solve_check.{
   localAbsSlots, registerLocalAbs, settleScopeQualifiers
 }
 import types.tc_goals.{ObligationSite}
-import types.tc_authority_report.{authorityFailureMsg, reportIndexFailure}
+import types.tc_authority_report.{reportAuthorityPast, reportIndexFailure}
 import types.tc_types.{DynCtx, GraphCtx, GroupCtx, ModuleCtx, TcEnv}
 import types.tc_diag.{
-  pushTypeError, pushTypeErrorAt, pushTypeErrorHelp, pushTypeErrorOnceAt
+  pushTypeErrorAt, pushTypeErrorBehind, pushTypeErrorHelp, pushTypeErrorOnceAt
 }
-import types.tc_unify_rows.{atomsEscape, effectLeakIn, effectLeakMsg}
+import types.tc_unify_rows.{atomsEscape, effectLeakIn, reportRowLeak}
 import types.tc_slots.{PredicateSlot(..)}
 import types.tc_param_kinds.{appliedKinds, declGradedScope}
 import types.tc_grants.{finishFileValueScope, registerLocalGrants}
@@ -90,13 +91,14 @@ import types.effect_rows.{
   atomKey,
   atomsDiff,
   effrowLabels,
+  rowEntries,
   effvarId,
   findAtom,
   rowFlat,
 }
 import types.repr.{
   AuthResidual(..), Mono(..), Scheme(..), ppEachShared, IfaceRef(..), TypeNames,
-  typeNamesOf, effvarNameKey
+  typeNamesOf, effvarNameKey, ppTy
 }
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import frontend.ast.{
@@ -545,18 +547,20 @@ reportSummaryFailure outer group failure =
       else if failure.esfExact then
         reportIndexFailure mctx failure.esfContext.osCovering mctx.mcLoc lo hi
       else
-        pushTypeErrorAt
+        -- The whole domain is named by what was read as it, where the two orders are
+        -- what the report is about.
+        let reached = match failure.esfForeign
+          Some foreign if isSome (orderRefusal foreign hi) => foreign
+          _ => lo
+        reportAuthorityPast
           mctx
-          TAuthority
           mctx.mcLoc
-          (authorityFailureMsg
-            mctx
-            fn
-            failure.esfLabel
-            failure.esfResidualOf
-            lo
-            hi
-            failure.esfWrittenUpper)
+          fn
+          failure.esfLabel
+          failure.esfResidualOf
+          reached
+          hi
+          failure.esfWrittenUpper
     None =>
       mctx.mcCells.rowFailureReportedRef :=
         omInsert fn () mctx.mcCells.rowFailureReportedRef.value
@@ -570,6 +574,15 @@ failureBound failure = match failure.esfAuthority
   None => do
     label <- failure.esfLabel
     map atomAuth (findAtom label (fst (rowFlat failure.esfUpper)))
+
+-- What a report says of the signature a leak exceeds: the row it declares, the one row
+-- variable of its arguments (`passedRow`) and the row in the type it returns
+-- (`indexedResult`).
+data SignatureRow = SignatureRow {
+  srDeclared : List Atom,
+  srPassed : Option String,
+  srIndexed : Option (String, String),
+}
 
 -- The row [fn]'s signature declares, when [escaping] beyond the bound
 -- [upper] is that signature exceeded by [fn]'s own body.  The bound alone
@@ -590,7 +603,7 @@ signatureRow : ModuleCtx ->
   String ->
   List Atom ->
   List Atom ->
-  Option (List Atom, Option String)
+  Option SignatureRow
 signatureRow mctx group fn escaping upper = do
   ctx <- group
   written <- omLookup fn mctx.mcCells.sigTyMapRef.value
@@ -610,9 +623,27 @@ signatureRow mctx group fn escaping upper = do
     && isEmptyL (atomsEscape mctx.mcGraph upper declared)
     && isEmptyL (atomsEscape mctx.mcGraph declared upper)
     && (isNonEmptyL declared || not (writesEffects mctx written)) then
-    Some (declared, passedRow mctx spine)
+    Some SignatureRow {
+      srDeclared = declared,
+      srPassed = passedRow mctx spine,
+      srIndexed = indexedResult mctx written,
+    }
   else
     None
+
+-- The head of the type a signature returns and the first row among its arguments that
+-- writes a label, as written: `Async` and `<Clock | e>` of `Unit -> Async <Clock | e> a`.
+indexedResult : ModuleCtx -> Ty -> Option (String, String)
+indexedResult mctx ty = match expandAliasHeadTy mctx ty
+  TyConstrained _ t => indexedResult mctx t
+  TyFun _ ret => indexedResult mctx ret
+  TyEffect _ _ t => indexedResult mctx t
+  applied => match tyAppSpine applied
+    (TyCon { tyConName = head }, args) => findMap (writtenRow head) args
+    _ => None
+  where
+    writtenRow head (row@(TyRow (_ :: _) _ _)) = Some (head, ppTy row)
+    writtenRow _ _ = None
 
 -- The one row variable a closed signature's arguments carry, if there is
 -- exactly one.
@@ -641,25 +672,24 @@ lessDeferred deferred escaping =
 
 -- [escaping] performed in [fn] beyond the closed row [upper].  The report
 -- names the signature when that row is the one it declares.
-reportRowLeak : ModuleCtx ->
+reportBodyLeak : ModuleCtx ->
   Option GroupCtx ->
   String ->
   List Atom ->
   List Atom ->
   Unit
-reportRowLeak mctx group fn escaping upper =
+reportBodyLeak mctx group fn escaping upper =
   match signatureRow mctx group fn escaping upper
-    Some (declared, passed) =>
+    Some (SignatureRow { srDeclared = declared, srPassed, srIndexed }) =>
       let here = mctx.mcCells.currentModuleRef.value
-      let help = signatureRowHelp here fn declared escaping passed
+      let help = signatureRowHelp here fn declared escaping srPassed srIndexed
       let cause = wholeLabelCause mctx fn escaping
-      let leak = effectLeakMsg mctx upper escaping
       let both =
         if cause == "" then
           help ++ unknownValueClause escaping declared
         else
           "\{help}; \{cause}"
-      pushTypeErrorHelp mctx TEffectLeak leak both
+      reportRowLeak mctx upper escaping both
     None => effectLeakIn mctx fn escaping upper
 
 reportRowFailure : ModuleCtx ->
@@ -675,14 +705,19 @@ reportRowFailure mctx group failure =
       TEff failure.esfLower,
       TEff failure.esfUpper,
     ]
-    pushTypeError
+    pushTypeErrorBehind
       mctx
       TEffectIndexMismatch
+      None
       ("effect index mismatch: "
         ++ joinWith " vs " rows
         ++ "; an effect row in a type argument is invariant, so write the same row on both sides")
+      ""
+      (TcRowsDiffer
+        (rowEntries (fst (rowFlat failure.esfLower)))
+        (rowEntries upper))
   else if isNonEmptyL escaping && isEmptyL upperCells then
-    reportRowLeak mctx group failure.esfContext.osFn escaping upper
+    reportBodyLeak mctx group failure.esfContext.osFn escaping upper
   else
     let fn = failure.esfContext.osFn
     let storesFunction =
@@ -1304,6 +1339,7 @@ writesEffects mctx ty = match expandAliasHeadTy mctx ty
 
 -- the declared concrete effect set of a signature: labels on the first `<…>`
 -- reached walking down the return side of a `bodySpine`
+export
 declaredEffects : GraphCtx -> Ty -> List Atom
 declaredEffects gctx (TyFun _ ret) = declaredEffects gctx ret
 declaredEffects gctx (TyEffect effs _ _) = atomsOfWritten gctx effs
@@ -1315,6 +1351,7 @@ declaredEffects _gctx _ = []
 -- one (`<e>`, `<Stdout | e>`, `<Stdout | e | e2>`).  Arms mirror
 -- `declaredEffects` exactly, stopping at the same node, so the two always
 -- describe ONE row.
+export
 declaredEffectTail : Ty -> List String
 declaredEffectTail (TyFun _ ret) = declaredEffectTail ret
 declaredEffectTail (TyEffect _ tail _) = tail
@@ -1349,6 +1386,7 @@ declaredArgEffNames _mctx _ = []
 -- and the pre-existing escape rejection stands unchanged.
 -- A JOIN is open when SOME member is free of the argument side: that member
 -- alone already admits whatever the body performs.
+export
 declaredEffectsOpen : ModuleCtx -> Ty -> Bool
 declaredEffectsOpen mctx ty =
   let argNames = declaredArgEffNames mctx ty

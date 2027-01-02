@@ -150,7 +150,7 @@ capitalized name; the module's own lowercase name is not a value:
 
 ```
 error: main.mdk:3:15: unbound variable `greet`: `greet` is an imported module, not a value; a name of
-it is written `Greet.name`, or bound by `import greet.{name}`
+it is written `Greet.name`, or bound by `import greet.{name}` [R-UNBOUND]
 ```
 
 What any import does, including this one, is bring the module's `impl`s into scope
@@ -166,7 +166,7 @@ An impl anywhere else is an error:
 ```
 error: display_widget.mdk:3:5: impl of `Display` for `Widget` is an orphan: this module declares
 neither the interface nor a type in the head. Declare it in the module of `Display` or of one of
-the head's types (`core`, `widget`), or wrap the type in a local `data`
+the head's types (`core`, `widget`), or wrap the type in a local `data` [T-ORPHAN-IMPL]
 ```
 
 The sized integers are where a bare import does the work. `U8` is a built-in type you
@@ -187,7 +187,7 @@ main =
 Delete the `import u8` line and the program no longer compiles. The first error says why:
 
 ```
-error: main.mdk:3:11: no impl of Display for U8
+error: main.mdk:3:11: no impl of Display for U8 [T-NO-IMPL]
   |
 3 |   println (display level)
   |            ^
@@ -230,7 +230,7 @@ main = println (balanceOf (mkAccount 100))
 exported with `public`. Trying the same on `Account` is refused at the import:
 
 ```
-error: main.mdk:1:16: `Account` exports no constructors from module `account`, which exports it abstractly; remove `(..)` or declare `Account` a `public export data` in `account`
+error: main.mdk:1:16: `Account` exports no constructors from module `account`, which exports it abstractly; remove `(..)` or declare `Account` a `public export data` in `account` [R-NO-EXPORTED-CTORS]
 ```
 
 An abstract export is how a module keeps control of a type's representation.
@@ -269,6 +269,7 @@ Created expenses/
 ```
 expenses/
 ├── .gitignore
+├── AGENTS.md
 ├── README.md
 ├── main.mdk
 └── medaka.toml
@@ -281,7 +282,9 @@ version = "0.1.0"
 entry = "main.mdk"
 ```
 
-The generated `main.mdk` runs as is:
+`README.md` and `AGENTS.md` list the commands you will use most, and `AGENTS.md` adds
+notes for someone new to the language, or for a coding agent. The generated
+`main.mdk` runs as is:
 
 ```medaka
 main : <IO> Unit

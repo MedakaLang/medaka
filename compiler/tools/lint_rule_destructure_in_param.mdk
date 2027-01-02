@@ -42,7 +42,7 @@ rule =
       summary =
         "function body is a single-arm `match` on a bare parameter with an irrefutable pattern (tuple/record/single-ctor). Destructure directly in the parameter position",
       doc =
-        "A function body that is a single-arm `match` on a bare parameter with an irrefutable pattern (tuple, record, single-constructor) can destructure in the parameter position.\n\nBefore:\n  f p = match p\n    (a, b) => a + b\nAfter:\n  f (a, b) = a + b",
+        "A function whose whole body is a `match` on one of its parameters, with a single arm that cannot fail. Put the pattern where the parameter is. A constructor pattern counts when the file itself declares the type and the type has no other constructor.\n\nBefore:\n  area : (Int, Int) -> Int\n  area size = match size\n    (width, height) => width * height\n\n  main = println (area (3, 4))\nAfter:\n  area : (Int, Int) -> Int\n  area (width, height) = width * height\n\n  main = println (area (3, 4))",
       category = Style,
       scope = Universal,
       ratchet = Gated,

@@ -1,0 +1,164 @@
+-- A link above a path's last name that leads to nothing.  Inside the bound a
+-- read finds no file, as long as the path still points where it pointed when
+-- the bound was entered.  Where the link leads out, the refusal is the same
+-- whether or not the place is there.  Every write is refused.
+import fs.{errCode}
+import string.{join}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if errCode e == "ENOTCAPABLE" then "Err \{e}" else "Err \{errCode e}"
+
+steps : List String -> String
+steps done = if all (== "Ok") done then "Ok" else "[\{join ", " done}]"
+
+-- `<at>/in/` is what the calls are bound to, and holds the link `l`;
+-- `<at>/out/there/` holds a file `f`, and `<at>/out/missing` is not there.
+plant : String -> <FileWrite> String
+plant at = steps [
+  said (makeDir at),
+  said (makeDir "\{at}/in"),
+  said (makeDir "\{at}/out"),
+  said (makeDir "\{at}/out/there"),
+  said (writeFile "\{at}/out/there/f" "secret"),
+]
+
+point : String -> String -> <FileWrite, FileLink> Unit
+point link target = match removeFile link
+  _ => match createSymlink target link
+    _ => ()
+
+-- Each way to call through the link, and how many of them differ from the
+-- first target's answers.
+leaving : String ->
+  String ->
+  <FileRead "la/in/*", FileWrite "la/in/*", FileLink> List String
+leaving name target =
+  let _ = removeFile "la/in/l"
+  let _ = createSymlink target "la/in/l"
+  [
+    said (readFile "la/in/l/f"),
+    said (readFile ("la/in/l/" ++ name)),
+    said (readFile "la/in/l"),
+    said (isSymlink "la/in/l/f"),
+    said (canonicalizePath "la/in/l/f"),
+    said (writeFile "la/in/l/f" "x"),
+    said (writeFile "la/in/l" "x"),
+    said (removeFile "la/in/l/f"),
+    innerRead name,
+  ]
+
+innerRead : String -> <FileRead "la/in/l/*"> String
+innerRead name = said (readFile ("la/in/l/" ++ name))
+
+-- Entered while the link leads out, and read once it leads back in.
+entered : String -> <FileRead "la/in/*", FileWrite "la/in/*", FileLink> String
+entered target =
+  let _ = removeFile "la/in/l"
+  let _ = createSymlink target "la/in/l"
+  turned ()
+
+turned : Unit -> <FileRead "la/in/l/f", FileWrite "la/in/*", FileLink> String
+turned () =
+  let _ = removeFile "la/in/l"
+  let _ = createSymlink "kept" "la/in/l"
+  said (readFile "la/in/l/f")
+
+-- An exact bound answers for the place its link pointed at when it was
+-- entered.
+exactly : Unit -> <FileRead "lb/in/l/f", FileWrite, FileLink> List String
+exactly () =
+  let before = said (readFile "lb/in/l/f")
+  let to target =
+    point "lb/in/l" target
+    said (readFile "lb/in/l/f")
+  [
+    before,
+    to "../out/there",
+    to "../out",
+    to "../out/missing",
+    to "loop",
+    to "gone",
+  ]
+
+made : Unit -> <FileRead "lc/in/l/f", FileWrite> List String
+made () =
+  let before = said (readFile "lc/in/l/f")
+  let after =
+    steps [said (makeDir "lc/in/gone"), said (writeFile "lc/in/gone/f" "made")]
+  [
+    before,
+    after,
+    said (readFile "lc/in/l/f"),
+    said (canonicalizePath "lc/in/l/f"),
+  ]
+
+removed : String -> <FileRead "ld/cur/*", FileWrite "ld/r/*"> List String
+removed name =
+  let before = said (readFile "ld/cur/f")
+  let gone = steps [said (removeFile "ld/r/v1/f"), said (removeDir "ld/r/v1")]
+  [
+    before,
+    gone,
+    said (readFile "ld/cur/f"),
+    said (readFile ("ld/cur/" ++ name)),
+    said (statFile "ld/cur/f"),
+    said (isSymlink "ld/cur/f"),
+    if fileExists "ld/cur/f" then "there" else "not there",
+    said (listDir "ld/cur"),
+  ]
+
+unbounded : Unit -> <FileRead> String
+unbounded () = said (readFile "ld/cur/f")
+
+writes : String -> <FileWrite "ld/cur/*"> List String
+writes name = [
+  said (writeFile "ld/cur/f" "x"),
+  said (writeFile ("ld/cur/" ++ name) "x"),
+  said (makeDir "ld/cur/d"),
+]
+
+twoLinks : Unit -> <FileRead "le/a/*", FileWrite, FileLink> List String
+twoLinks () =
+  let before = said (readFile "le/a/f")
+  point "le/b" "there"
+  [before, said (readFile "le/a/f")]
+
+main : <FileRead, FileWrite, FileLink, Stdout> Unit
+main =
+  let here = match canonicalizePath "."
+    Ok dir => dir
+    Err e => e
+  println
+    "planted: \{steps (map plant ["la", "lb", "lc", "le"] ++ [said (makeDir "la/in/kept"), said (writeFile "la/in/kept/f" "kept")])}"
+  let outs = [
+    "../out/there",
+    "../out/missing",
+    "../out/there/f",
+    "../out/there/f/x",
+    "../out/missing/../there",
+    "\{here}/la/out/there",
+    "\{here}/la/out/missing",
+    "/proc/self/task",
+    "/proc/999999999/task",
+  ]
+  let _ = map println (leaving "f" "../out/there")
+  println
+    "the same wherever it leads: \{all (t => leaving "f" t == leaving "f" "../out/there") outs}"
+  println "entered while it led out: \{entered "../out/there"}"
+  println
+    "the same wherever it led: \{all (t => entered t == entered "../out/there") outs}"
+  point "lb/in/l" "gone"
+  point "lb/in/loop" "loop"
+  println "an exact bound: \{join ", " (exactly ())}"
+  point "lc/in/l" "gone"
+  println "its directory made since: \{join ", " (made ())}"
+  println
+    "planted: \{steps [said (makeDir "ld"), said (makeDir "ld/r"), said (makeDir "ld/r/v1"), said (writeFile "ld/r/v1/f" "one"), said (createSymlink "r/v1" "ld/cur")]}"
+  println "its directory removed: \{join ", " (removed "f")}"
+  println "under no bound: \{unbounded ()}"
+  println "and written: \{join ", " (writes "f")}"
+  point "le/a" "b"
+  point "le/b" "gone"
+  println "through two links: \{join ", " (twoLinks ())}"

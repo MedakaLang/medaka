@@ -14,9 +14,7 @@ import tools.target_parse.{targetDesugared, targetPropLines}
 import driver.package_graph.{entryDirOf}
 import driver.install_root.{installedRoot}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
-import driver.build_request.{
-  probeBuildPaths, BuildOptions(..), probeBuildOptions
-}
+import driver.build_request.{BuildOptions(..), probeBuildOptions}
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
@@ -34,8 +32,8 @@ import tools.doctest.{printedUnder}
 import string.{stripPrefix}
 import int as Int
 import tools.probe_backend.{
-  ProbeBackend, ProbeSubject(..), buildProbe, probeBuildFailure, probeLabel,
-  probeLinksLibraries, probeNamed, runProbeWith
+  ProbeBackend, ProbeSubject(..), buildProbe, probeBuildPaths,
+  probeBuildFailure, probeLabel, probeLinksLibraries, probeNamed, runProbeWith
 }
 import tools.probe_transcript.{
   Chunk(..), ProbeRun, Section(..), abortLine, chunksOf, decodeValue, endTag,
@@ -43,7 +41,7 @@ import tools.probe_transcript.{
   probeNameNonce, Region, Splice, declRegions, linesIn, noSplice, spliceAfter,
   withRegions, withTarget, coreAlias, runtimeAlias, runtimeDependencyName,
   runtimeDependencyPrefix, runtimeShimModule, sentinelLine, startTag,
-  tagsInOrder, valuePrintExprWith
+  tagsInOrder, timedOutText, valuePrintExprWith
 }
 import tools.printer.{defRhsToLexableString}
 import tools.printer_types.{ppTy}
@@ -719,7 +717,10 @@ unmarked prefix line = not (startsWith prefix line)
 abortNote : ProbeBackend -> Int -> List String -> String
 abortNote backend code errLines =
   let first = abortLine errLines
-  "\{probeLabel backend} property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
+  match timedOutText first
+    Some text => text
+    None =>
+      "\{probeLabel backend} property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
 
 data TranscriptField =
   | FieldMissing
@@ -2235,6 +2236,7 @@ plannedRunnerLines nonce ((NativeRunnable (DProp _ _ _params _ _) r _plans) :: r
   [
       "\{runnerName nonce i} _ =",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (startTag i)}\"",
+      "  let _ = \{runtimeAlias nonce}.flushOut ()",
       "  let _ = \{generatedPrefix nonce}state := ((\{intToString (propRequestSeed r)} % \{intToString structuralRngModulus}) + \{intToString structuralRngModulus}) % \{intToString structuralRngModulus}",
       "  let caller = \{runtimeAlias nonce}.randomState ()",
       "  let _ = \{runtimeAlias nonce}.setSeed \{intToString (propRequestSeed r)}",

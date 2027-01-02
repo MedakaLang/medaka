@@ -1,5 +1,5 @@
 # META
-source_lines=1431
+source_lines=1460
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -63,7 +63,9 @@ import types.registry.{
   spRows,
 }
 import types.repr.{Mono(..), normalize}
-import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, omSize, OrdMap}
+import support.ordmap.{
+  omEmpty, omHasKey, omInsert, omKeys, omLookup, omSize, OrdMap
+}
 import types.effect_domain.{Param(..)}
 import map.{Map}
 import support.util.{
@@ -865,8 +867,23 @@ pushUndeclaredField mctx fname te =
     TFun _ _ _ =>
       pushTypeError mctx TUnknownField msg
       poisonMismatchVars mctx te te
-    TVar _ => pushTypeError mctx TUnknownField msg
+    TVar _ => match suggestFieldInReach mctx fname
+      None => pushTypeError mctx TUnknownField msg
+      Some sug =>
+        pushTypeErrorHelp mctx TUnknownField msg "did you mean `\{sug}`?"
     _ => pushTypeErrorHelp mctx TUnknownField msg (noMethodsHelp fname)
+
+-- The field nearest to [fname] among those of every record in reach, for a receiver
+-- whose type is not known.  The names are many, so a short one allows fewer slips.
+suggestFieldInReach : ModuleCtx -> String -> Option String
+suggestFieldInReach mctx fname
+  | stringLength fname < 3 = None
+  | otherwise =
+    let limit = min 2 (max 1 (stringLength fname / 3))
+    omKeys mctx.mcCells.fieldOwnersRef.value
+      |> filterList (f => isSome (typoWithin limit fname f))
+      |> filterList (f => not (isEmpty (fieldOwnerNames mctx f)))
+      |> (near => map fst (bestFieldCandidate fname limit near None))
 
 noOwnerFieldMsg : ModuleCtx -> String -> Mono -> String
 noOwnerFieldMsg mctx fname (te@(TFun _ _ _)) =
@@ -1242,6 +1259,18 @@ unknownFieldFresh mctx fname rname declared =
   poisonMismatchVars mctx v v
   v
 
+-- An assigned field of a literal or an update that the record [rname] lacks.  The
+-- error stands at the whole expression, which is no place to put a name right, so a
+-- near name is told and no `fix` is given.
+export
+pushUnknownFieldAssigned : ModuleCtx -> String -> String -> List String -> Unit
+pushUnknownFieldAssigned mctx fname rname declared =
+  pushTypeErrorHelp
+    mctx
+    TUnknownField
+    (unknownFieldMsg fname rname)
+    (fieldsHelp rname (suggestField fname declared) declared)
+
 pushUnknownFieldMaybeSuggest : ModuleCtx ->
   String ->
   String ->
@@ -1453,7 +1482,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1562,7 +1591,9 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "resolveFieldByOwners" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
 (DFunDef false "resolveFieldByOwners" ((PVar "mctx") (PVar "te") (PVar "fname")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EVar "fieldOwnerNames") (EVar "mctx")) (EVar "fname"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "ownerDeclOfReceiver") (EVar "mctx")) (EVar "te")) (EVar "fname")) (EVar "owners")) (arm (PCon "Some" (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PCon "None") () (EMatch (EVar "owners") (arm (PList) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushUndeclaredField") (EVar "mctx")) (EVar "fname")) (EApp (EVar "normalize") (EVar "te")))) (DoExpr (EVar "None")))) (arm PWild () (EMatch (EApp (EVar "normalize") (EVar "te")) (arm (PCon "TVar" PWild) () (EApp (EApp (EApp (EVar "resolveFieldUnknownReceiver") (EVar "mctx")) (EVar "fname")) (EVar "owners"))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "resolveFieldOwnersNarrowed") (EVar "mctx")) (EVar "te")) (EVar "fname")) (EVar "owners")))))))))))
 (DTypeSig false "pushUndeclaredField" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "pushUndeclaredField" ((PVar "mctx") (PVar "fname") (PVar "te")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "noOwnerFieldMsg") (EVar "mctx")) (EVar "fname")) (EVar "te"))) (DoExpr (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "te")) (EVar "te"))))) (arm (PCon "TVar" PWild) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg")) (EApp (EVar "noMethodsHelp") (EVar "fname"))))))))
+(DFunDef false "pushUndeclaredField" ((PVar "mctx") (PVar "fname") (PVar "te")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "noOwnerFieldMsg") (EVar "mctx")) (EVar "fname")) (EVar "te"))) (DoExpr (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "te")) (EVar "te"))))) (arm (PCon "TVar" PWild) () (EMatch (EApp (EApp (EVar "suggestFieldInReach") (EVar "mctx")) (EVar "fname")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg")) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg")) (EApp (EVar "noMethodsHelp") (EVar "fname"))))))))
+(DTypeSig false "suggestFieldInReach" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "suggestFieldInReach" ((PVar "mctx") (PVar "fname")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "fname")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EVar "min") (ELit (LInt 2))) (EApp (EApp (EVar "max") (ELit (LInt 1))) (EBinOp "/" (EApp (EVar "stringLength") (EVar "fname")) (ELit (LInt 3)))))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "omKeys") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value")) (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "typoWithin") (EVar "limit")) (EVar "fname")) (EVar "f")))))) (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EVar "fieldOwnerNames") (EVar "mctx")) (EVar "f"))))))) (ELam ((PVar "near")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "bestFieldCandidate") (EVar "fname")) (EVar "limit")) (EVar "near")) (EVar "None"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "noOwnerFieldMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "noOwnerFieldMsg" ((PVar "mctx") (PVar "fname") (PAs "te" (PCon "TFun" PWild PWild PWild))) (EApp (EApp (EVar "fieldOfFunctionMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))
 (DFunDef false "noOwnerFieldMsg" ((PVar "mctx") (PVar "fname") (PVar "te")) (EApp (EApp (EVar "undeclaredFieldMsg") (EVar "fname")) (EApp (EApp (EVar "knownReceiver") (EVar "mctx")) (EVar "te"))))
@@ -1622,6 +1653,8 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "pairRecordByName" ((PVar "mctx") (PVar "r")) (EApp (EApp (EVar "map") (ELam ((PVar "ri")) (ETuple (EVar "r") (EVar "ri")))) (EApp (EApp (EVar "lookupRecordByName") (EVar "mctx")) (EVar "r"))))
 (DTypeSig false "unknownFieldFresh" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Mono"))))))
 (DFunDef false "unknownFieldFresh" ((PVar "mctx") (PVar "fname") (PVar "rname") (PVar "declared")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushUnknownFieldMaybeSuggest") (EVar "mctx")) (EVar "fname")) (EVar "rname")) (EVar "declared"))) (DoLet false false (PVar "v") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "v")) (EVar "v"))) (DoExpr (EVar "v"))))
+(DTypeSig true "pushUnknownFieldAssigned" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "pushUnknownFieldAssigned" ((PVar "mctx") (PVar "fname") (PVar "rname") (PVar "declared")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname"))) (EApp (EApp (EApp (EVar "fieldsHelp") (EVar "rname")) (EApp (EApp (EVar "suggestField") (EVar "fname")) (EVar "declared"))) (EVar "declared"))))
 (DTypeSig false "pushUnknownFieldMaybeSuggest" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "pushUnknownFieldMaybeSuggest" ((PVar "mctx") (PVar "fname") (PVar "rname") (PVar "declared")) (EMatch (EApp (EApp (EVar "suggestField") (EVar "fname")) (EVar "declared")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname"))) (EApp (EApp (EApp (EVar "fieldsHelp") (EVar "rname")) (EVar "None")) (EVar "declared")))) (arm (PCon "Some" (PVar "sug")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TUnknownField")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname"))) (EApp (EApp (EApp (EVar "fieldsHelp") (EVar "rname")) (EApp (EVar "Some") (EVar "sug"))) (EVar "declared"))) (EApp (EApp (EApp (EVar "fieldFixFrom") (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "fname")) (EVar "sug"))))))
 (DTypeSig false "suggestField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1675,7 +1708,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1784,7 +1817,9 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "resolveFieldByOwners" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
 (DFunDef false "resolveFieldByOwners" ((PVar "mctx") (PVar "te") (PVar "fname")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EVar "fieldOwnerNames") (EVar "mctx")) (EVar "fname"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "ownerDeclOfReceiver") (EVar "mctx")) (EVar "te")) (EVar "fname")) (EVar "owners")) (arm (PCon "Some" (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PCon "None") () (EMatch (EVar "owners") (arm (PList) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushUndeclaredField") (EVar "mctx")) (EVar "fname")) (EApp (EVar "normalize") (EVar "te")))) (DoExpr (EVar "None")))) (arm PWild () (EMatch (EApp (EVar "normalize") (EVar "te")) (arm (PCon "TVar" PWild) () (EApp (EApp (EApp (EVar "resolveFieldUnknownReceiver") (EVar "mctx")) (EVar "fname")) (EVar "owners"))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "resolveFieldOwnersNarrowed") (EVar "mctx")) (EVar "te")) (EVar "fname")) (EVar "owners")))))))))))
 (DTypeSig false "pushUndeclaredField" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "pushUndeclaredField" ((PVar "mctx") (PVar "fname") (PVar "te")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "noOwnerFieldMsg") (EVar "mctx")) (EVar "fname")) (EVar "te"))) (DoExpr (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "te")) (EVar "te"))))) (arm (PCon "TVar" PWild) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg")) (EApp (EVar "noMethodsHelp") (EVar "fname"))))))))
+(DFunDef false "pushUndeclaredField" ((PVar "mctx") (PVar "fname") (PVar "te")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "noOwnerFieldMsg") (EVar "mctx")) (EVar "fname")) (EVar "te"))) (DoExpr (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "te")) (EVar "te"))))) (arm (PCon "TVar" PWild) () (EMatch (EApp (EApp (EVar "suggestFieldInReach") (EVar "mctx")) (EVar "fname")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg")) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EVar "msg")) (EApp (EVar "noMethodsHelp") (EVar "fname"))))))))
+(DTypeSig false "suggestFieldInReach" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "suggestFieldInReach" ((PVar "mctx") (PVar "fname")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "fname")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EMethodRef "min") (ELit (LInt 2))) (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EBinOp "/" (EApp (EVar "stringLength") (EVar "fname")) (ELit (LInt 3)))))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "omKeys") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value")) (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "typoWithin") (EVar "limit")) (EVar "fname")) (EVar "f")))))) (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "fieldOwnerNames") (EVar "mctx")) (EVar "f"))))))) (ELam ((PVar "near")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "bestFieldCandidate") (EVar "fname")) (EVar "limit")) (EVar "near")) (EVar "None"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "noOwnerFieldMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "noOwnerFieldMsg" ((PVar "mctx") (PVar "fname") (PAs "te" (PCon "TFun" PWild PWild PWild))) (EApp (EApp (EVar "fieldOfFunctionMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))
 (DFunDef false "noOwnerFieldMsg" ((PVar "mctx") (PVar "fname") (PVar "te")) (EApp (EApp (EVar "undeclaredFieldMsg") (EVar "fname")) (EApp (EApp (EVar "knownReceiver") (EVar "mctx")) (EVar "te"))))
@@ -1844,6 +1879,8 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "pairRecordByName" ((PVar "mctx") (PVar "r")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ri")) (ETuple (EVar "r") (EVar "ri")))) (EApp (EApp (EVar "lookupRecordByName") (EVar "mctx")) (EVar "r"))))
 (DTypeSig false "unknownFieldFresh" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Mono"))))))
 (DFunDef false "unknownFieldFresh" ((PVar "mctx") (PVar "fname") (PVar "rname") (PVar "declared")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushUnknownFieldMaybeSuggest") (EVar "mctx")) (EVar "fname")) (EVar "rname")) (EVar "declared"))) (DoLet false false (PVar "v") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "v")) (EVar "v"))) (DoExpr (EVar "v"))))
+(DTypeSig true "pushUnknownFieldAssigned" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "pushUnknownFieldAssigned" ((PVar "mctx") (PVar "fname") (PVar "rname") (PVar "declared")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname"))) (EApp (EApp (EApp (EVar "fieldsHelp") (EVar "rname")) (EApp (EApp (EVar "suggestField") (EVar "fname")) (EVar "declared"))) (EVar "declared"))))
 (DTypeSig false "pushUnknownFieldMaybeSuggest" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "pushUnknownFieldMaybeSuggest" ((PVar "mctx") (PVar "fname") (PVar "rname") (PVar "declared")) (EMatch (EApp (EApp (EVar "suggestField") (EVar "fname")) (EVar "declared")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TUnknownField")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname"))) (EApp (EApp (EApp (EVar "fieldsHelp") (EVar "rname")) (EVar "None")) (EVar "declared")))) (arm (PCon "Some" (PVar "sug")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TUnknownField")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname"))) (EApp (EApp (EApp (EVar "fieldsHelp") (EVar "rname")) (EApp (EVar "Some") (EVar "sug"))) (EVar "declared"))) (EApp (EApp (EApp (EVar "fieldFixFrom") (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "fname")) (EVar "sug"))))))
 (DTypeSig false "suggestField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))

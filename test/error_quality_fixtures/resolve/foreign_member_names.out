@@ -1,37 +1,37 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:10: unbound variable `S.strip`: module `string` has no export `strip`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:10: unbound variable `S.strip`: module `string` has no export `strip` [R-UNBOUND]
   |
 8 | clean s = S.strip (S.upper s)
   |           ^
   help: did you mean `S.trim`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:19: unbound variable `S.upper`: module `string` has no export `upper`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:19: unbound variable `S.upper`: module `string` has no export `upper` [R-UNBOUND]
   |
 8 | clean s = S.strip (S.upper s)
   |                    ^
   help: did you mean `S.toUpper`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:11: unbound variable `L.len`: module `list` has no export `len`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:11: unbound variable `L.len`: module `list` has no export `len` [R-UNBOUND]
   |
 11 | count xs = L.len (L.uniq xs)
   |            ^
   help: did you mean `length`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:18: unbound variable `L.uniq`: module `list` has no export `uniq`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:18: unbound variable `L.uniq`: module `list` has no export `uniq` [R-UNBOUND]
   |
 11 | count xs = L.len (L.uniq xs)
   |                   ^
   help: did you mean `L.unique`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:14:8: unbound variable `B.fromString`: module `bytes` has no export `fromString`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:14:8: unbound variable `B.fromString`: module `bytes` has no export `fromString` [R-UNBOUND]
   |
 14 | raw s = B.fromString s
   |         ^
   help: did you mean `B.encodeUtf8`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:17:10: unbound variable `J.loads`: module `json` has no export `loads`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:17:10: unbound variable `J.loads`: module `json` has no export `loads` [R-UNBOUND]
   |
 17 | value s = J.loads s
   |           ^
   help: did you mean `J.parse`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:20:11: unbound variable `P.parent`: module `path` has no export `parent`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:20:11: unbound variable `P.parent`: module `path` has no export `parent` [R-UNBOUND]
   |
 20 | file dir = P.parent dir
   |            ^

@@ -38,8 +38,8 @@
    rows, with the stems spelled as the roster spells them (`set`,
    `set_test`, `crypto/hmac`); every other floor and zero-pin row passes with
    a message naming the selection. A stem that is no `suites` or
-   `zeroAssertionModules` row fails every floor row naming it, spawning
-   nothing. Unset or blank, the whole roster runs. The roster-closure rows
+   `zeroAssertionModules` row fails the first row graded, naming it and the
+   names near it; the others pass, and nothing is spawned. Unset or blank, the whole roster runs. The roster-closure rows
    spawn nothing and always run whole. Grading one module's floor:
 
      STDLIB_SUITE_ONLY=set,set_test medaka test --native \
@@ -168,6 +168,7 @@ suites = [
   ("async/scope_test", (29, VmAndNative)),
   ("async/task", (1, VmAndNative)),
   ("async/task_test", (6, VmAndNative)),
+  ("async/testkit_test", (1, VmAndNative)),
   ("async_cancel_test", (66, VmAndNative)),
   ("async_event_test", (5, VmAndNative)),
   ("async_stack_test", (5, NativeSpeed)),
@@ -226,6 +227,7 @@ suites = [
   ("core_stack_test", (8, NativeSpeed)),
   ("core_test", (145, VmAndNative)),
   ("crypto/hmac", (12, VmAndNative)),
+  ("crypto/sha1", (1, VmAndNative)),
   ("crypto/sha1_test", (3, VmAndNative)),
   ("crypto/sha256_fast_test", (7, VmAndNative)),
   ("csv", (7, VmAndNative)),
@@ -261,7 +263,7 @@ suites = [
   ("hex", (17, VmAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
-  ("http", (8, VmAndNative)),
+  ("http", (23, VmAndNative)),
   -- The signed fixed-width types: two's complement wrapping, truncating
   -- division, arithmetic shifts, each lowered by its own engine.
   ("i32", (32, VmAndNative)),
@@ -271,7 +273,7 @@ suites = [
   ("io_error_test", (15, VmAndNative)),
   ("json", (66, VmAndNative)),
   ("json_test", (105, VmAndNative)),
-  ("json/decoder", (1, VmAndNative)),
+  ("json/decoder", (11, VmAndNative)),
   ("json/decoder_test", (12, VmAndNative)),
   ("json/encoder", (10, VmAndNative)),
   ("json/encoder_test", (13, VmAndNative)),
@@ -299,7 +301,7 @@ suites = [
   ("random_test", (26, VmAndNative)),
   ("regex", (94, VmAndNative)),
   ("regex_test", (10, VmAndNative)),
-  ("runtime", (4, NativeCapability)),
+  ("runtime", (16, NativeCapability)),
   ("seq", (11, VmAndNative)),
   ("seq_test", (13, VmAndNative)),
   ("set", (69, VmAndNative)),
@@ -361,7 +363,6 @@ rosterNames = map fst suites
    is the outcome an unpinned `exempt` row would have let pass silently. -}
 zeroAssertionModules : List (String, Engine)
 zeroAssertionModules = [
-  ("crypto/sha1", Vm),
   ("crypto/sha256", Vm),
   ("crypto/sha256_fast", Vm),
   ("env_host", NativeCapability),
@@ -531,9 +532,9 @@ selectedRow : Selection -> (RowKind, String, Int, Engine) -> Bool
 selectedRow Everything _ = True
 selectedRow (Only _ stems) (_, name, _, _) = elem name stems
 
-{- | The verdict a row takes without reading the batch: `Some` a failure
-   under an unknown stem, `Some` a pass when `name` is unselected, `None`
-   when the row is graded from the batch. -}
+{- | The verdict a row takes without reading the batch: what
+   `underSelection` says of an unknown stem, `Some` a pass when `name` is
+   unselected, `None` when the row is graded from the batch. -}
 selectionVerdict : String -> <Env "STDLIB_SUITE_ONLY"> Option Expectation
 selectionVerdict name =
   underSelection stemRoster None Some (unselectedVerdict name)
@@ -597,473 +598,508 @@ floorExpectation name = match selectionVerdict name
     None => Fail "stdlib/\{name}.mdk has no `results` entry" "" ""
     Some (floor, counted) => expectFloor "stdlib/\{name}.mdk" floor counted
 
-test "stdlib/args.mdk executed >= 44 assertions" = floorExpectation "args"
+test "stdlib/args.mdk executed its floor of assertions" =
+  floorExpectation "args"
 
-test "stdlib/args_test.mdk executed >= 9 assertions" =
+test "stdlib/args_test.mdk executed its floor of assertions" =
   floorExpectation "args_test"
 
-test "stdlib/array.mdk executed >= 66 assertions" = floorExpectation "array"
+test "stdlib/array.mdk executed its floor of assertions" =
+  floorExpectation "array"
 
-test "stdlib/array_test.mdk executed >= 10 assertions" =
+test "stdlib/array_test.mdk executed its floor of assertions" =
   floorExpectation "array_test"
 
-test "stdlib/async.mdk executed >= 32 assertions" = floorExpectation "async"
+test "stdlib/async.mdk executed its floor of assertions" =
+  floorExpectation "async"
 
-test "stdlib/async/cancel_token.mdk executed >= 6 assertions" =
+test "stdlib/async/cancel_token.mdk executed its floor of assertions" =
   floorExpectation "async/cancel_token"
 
-test "stdlib/async/cancel_token_test.mdk executed >= 8 assertions" =
+test "stdlib/async/cancel_token_test.mdk executed its floor of assertions" =
   floorExpectation "async/cancel_token_test"
 
-test "stdlib/async/channel.mdk executed >= 2 assertions" =
+test "stdlib/async/channel.mdk executed its floor of assertions" =
   floorExpectation "async/channel"
 
-test "stdlib/async/channel_test.mdk executed >= 26 assertions" =
+test "stdlib/async/channel_test.mdk executed its floor of assertions" =
   floorExpectation "async/channel_test"
 
-test "stdlib/async/deadline.mdk executed >= 5 assertions" =
+test "stdlib/async/deadline.mdk executed its floor of assertions" =
   floorExpectation "async/deadline"
 
-test "stdlib/async/deadline_test.mdk executed >= 11 assertions" =
+test "stdlib/async/deadline_test.mdk executed its floor of assertions" =
   floorExpectation "async/deadline_test"
 
-test "stdlib/async/scope.mdk executed >= 4 assertions" =
+test "stdlib/async/scope.mdk executed its floor of assertions" =
   floorExpectation "async/scope"
 
-test "stdlib/async/scope_test.mdk executed >= 29 assertions" =
+test "stdlib/async/scope_test.mdk executed its floor of assertions" =
   floorExpectation "async/scope_test"
 
-test "stdlib/async/task.mdk executed >= 1 assertions" =
+test "stdlib/async/task.mdk executed its floor of assertions" =
   floorExpectation "async/task"
 
-test "stdlib/async/task_test.mdk executed >= 6 assertions" =
+test "stdlib/async/task_test.mdk executed its floor of assertions" =
   floorExpectation "async/task_test"
 
-test "stdlib/async_cancel_test.mdk executed >= 66 assertions" =
+test "stdlib/async/testkit_test.mdk executed its floor of assertions" =
+  floorExpectation "async/testkit_test"
+
+test "stdlib/async_cancel_test.mdk executed its floor of assertions" =
   floorExpectation "async_cancel_test"
 
-test "stdlib/async_event_test.mdk executed >= 5 assertions" =
+test "stdlib/async_event_test.mdk executed its floor of assertions" =
   floorExpectation "async_event_test"
 
-test "stdlib/async_stack_test.mdk executed >= 5 assertions" =
+test "stdlib/async_stack_test.mdk executed its floor of assertions" =
   floorExpectation "async_stack_test"
 
-test "stdlib/async_test.mdk executed >= 44 assertions" =
+test "stdlib/async_test.mdk executed its floor of assertions" =
   floorExpectation "async_test"
 
-test "stdlib/benchmark.mdk executed >= 2 assertions" =
+test "stdlib/benchmark.mdk executed its floor of assertions" =
   floorExpectation "benchmark"
 
-test "stdlib/benchmark_test.mdk executed >= 15 assertions" =
+test "stdlib/benchmark_test.mdk executed its floor of assertions" =
   floorExpectation "benchmark_test"
 
-test "stdlib/char.mdk executed >= 31 assertions" = floorExpectation "char"
+test "stdlib/char.mdk executed its floor of assertions" =
+  floorExpectation "char"
 
-test "stdlib/char_test.mdk executed >= 2 assertions" =
+test "stdlib/char_test.mdk executed its floor of assertions" =
   floorExpectation "char_test"
 
-test "stdlib/checksum/crc32.mdk executed >= 2 assertions" =
+test "stdlib/checksum/crc32.mdk executed its floor of assertions" =
   floorExpectation "checksum/crc32"
 
-test "stdlib/checksum/crc32_stack_test.mdk executed >= 1 assertions" =
+test "stdlib/checksum/crc32_stack_test.mdk executed its floor of assertions" =
   floorExpectation "checksum/crc32_stack_test"
 
-test "stdlib/checksum/crc32_test.mdk executed >= 12 assertions" =
+test "stdlib/checksum/crc32_test.mdk executed its floor of assertions" =
   floorExpectation "checksum/crc32_test"
 
-test "stdlib/checksum/crc32c.mdk executed >= 2 assertions" =
+test "stdlib/checksum/crc32c.mdk executed its floor of assertions" =
   floorExpectation "checksum/crc32c"
 
-test "stdlib/checksum/crc32c_test.mdk executed >= 12 assertions" =
+test "stdlib/checksum/crc32c_test.mdk executed its floor of assertions" =
   floorExpectation "checksum/crc32c_test"
 
-test "stdlib/checksum/crc_table.mdk executed >= 2 assertions" =
+test "stdlib/checksum/crc_table.mdk executed its floor of assertions" =
   floorExpectation "checksum/crc_table"
 
-test "stdlib/env_system_test.mdk executed >= 4 assertions" =
+test "stdlib/env_system_test.mdk executed its floor of assertions" =
   floorExpectation "env_system_test"
 
-test "stdlib/env_test.mdk executed >= 5 assertions" =
+test "stdlib/env_test.mdk executed its floor of assertions" =
   floorExpectation "env_test"
 
-test "stdlib/float.mdk executed >= 38 assertions" = floorExpectation "float"
+test "stdlib/float.mdk executed its floor of assertions" =
+  floorExpectation "float"
 
-test "stdlib/float_test.mdk executed >= 19 assertions" =
+test "stdlib/float_test.mdk executed its floor of assertions" =
   floorExpectation "float_test"
 
-test "stdlib/int.mdk executed >= 54 assertions" = floorExpectation "int"
+test "stdlib/int.mdk executed its floor of assertions" = floorExpectation "int"
 
-test "stdlib/int_test.mdk executed >= 32 assertions" =
+test "stdlib/int_test.mdk executed its floor of assertions" =
   floorExpectation "int_test"
 
-test "stdlib/net/ip_addr.mdk executed >= 10 assertions" =
+test "stdlib/net/ip_addr.mdk executed its floor of assertions" =
   floorExpectation "net/ip_addr"
 
-test "stdlib/net/ip_addr_test.mdk executed >= 19 assertions" =
+test "stdlib/net/ip_addr_test.mdk executed its floor of assertions" =
   floorExpectation "net/ip_addr_test"
 
-test "stdlib/net/ip_prefix.mdk executed >= 4 assertions" =
+test "stdlib/net/ip_prefix.mdk executed its floor of assertions" =
   floorExpectation "net/ip_prefix"
 
-test "stdlib/net/ip_prefix_test.mdk executed >= 12 assertions" =
+test "stdlib/net/ip_prefix_test.mdk executed its floor of assertions" =
   floorExpectation "net/ip_prefix_test"
 
-test "stdlib/net/socket_addr.mdk executed >= 2 assertions" =
+test "stdlib/net/socket_addr.mdk executed its floor of assertions" =
   floorExpectation "net/socket_addr"
 
-test "stdlib/net/socket_addr_test.mdk executed >= 6 assertions" =
+test "stdlib/net/socket_addr_test.mdk executed its floor of assertions" =
   floorExpectation "net/socket_addr_test"
 
-test "stdlib/net_async_cancel_test.mdk executed >= 8 assertions" =
+test "stdlib/net_async_cancel_test.mdk executed its floor of assertions" =
   floorExpectation "net_async_cancel_test"
 
-test "stdlib/parser.mdk executed >= 35 assertions" = floorExpectation "parser"
+test "stdlib/parser.mdk executed its floor of assertions" =
+  floorExpectation "parser"
 
-test "stdlib/parser_stack_test.mdk executed >= 4 assertions" =
+test "stdlib/parser_stack_test.mdk executed its floor of assertions" =
   floorExpectation "parser_stack_test"
 
-test "stdlib/parser_test.mdk executed >= 49 assertions" =
+test "stdlib/parser_test.mdk executed its floor of assertions" =
   floorExpectation "parser_test"
 
-test "stdlib/process_async_test.mdk executed >= 36 assertions" =
+test "stdlib/process_async_test.mdk executed its floor of assertions" =
   floorExpectation "process_async_test"
 
-test "stdlib/base32.mdk executed >= 28 assertions" = floorExpectation "base32"
+test "stdlib/base32.mdk executed its floor of assertions" =
+  floorExpectation "base32"
 
-test "stdlib/base64.mdk executed >= 27 assertions" = floorExpectation "base64"
+test "stdlib/base64.mdk executed its floor of assertions" =
+  floorExpectation "base64"
 
-test "stdlib/base32_test.mdk executed >= 1 assertions" =
+test "stdlib/base32_test.mdk executed its floor of assertions" =
   floorExpectation "base32_test"
 
-test "stdlib/base64_test.mdk executed >= 13 assertions" =
+test "stdlib/base64_test.mdk executed its floor of assertions" =
   floorExpectation "base64_test"
 
-test "stdlib/byte_builder.mdk executed >= 82 assertions" =
+test "stdlib/byte_builder.mdk executed its floor of assertions" =
   floorExpectation "byte_builder"
 
-test "stdlib/byte_parser.mdk executed >= 51 assertions" =
+test "stdlib/byte_parser.mdk executed its floor of assertions" =
   floorExpectation "byte_parser"
 
-test "stdlib/byte_parser_test.mdk executed >= 19 assertions" =
+test "stdlib/byte_parser_test.mdk executed its floor of assertions" =
   floorExpectation "byte_parser_test"
 
-test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
+test "stdlib/bytes.mdk executed its floor of assertions" =
+  floorExpectation "bytes"
 
-test "stdlib/bytes_stack_test.mdk executed >= 1 assertions" =
+test "stdlib/bytes_stack_test.mdk executed its floor of assertions" =
   floorExpectation "bytes_stack_test"
 
-test "stdlib/bytes_test.mdk executed >= 7 assertions" =
+test "stdlib/bytes_test.mdk executed its floor of assertions" =
   floorExpectation "bytes_test"
 
-test "stdlib/container_alloc_test.mdk executed >= 5 assertions" =
+test "stdlib/container_alloc_test.mdk executed its floor of assertions" =
   floorExpectation "container_alloc_test"
 
-test "stdlib/core.mdk executed >= 154 assertions" = floorExpectation "core"
+test "stdlib/core.mdk executed its floor of assertions" =
+  floorExpectation "core"
 
-test "stdlib/core_stack_test.mdk executed >= 8 assertions" =
+test "stdlib/core_stack_test.mdk executed its floor of assertions" =
   floorExpectation "core_stack_test"
 
-test "stdlib/core_test.mdk executed >= 145 assertions" =
+test "stdlib/core_test.mdk executed its floor of assertions" =
   floorExpectation "core_test"
 
-test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
+test "stdlib/crypto/hmac.mdk executed its floor of assertions" =
   floorExpectation "crypto/hmac"
 
-test "stdlib/crypto/sha1_test.mdk executed >= 3 assertions" =
+test "stdlib/crypto/sha1.mdk executed its floor of assertions" =
+  floorExpectation "crypto/sha1"
+
+test "stdlib/crypto/sha1_test.mdk executed its floor of assertions" =
   floorExpectation "crypto/sha1_test"
 
-test "stdlib/crypto/sha256_fast_test.mdk executed >= 7 assertions" =
+test "stdlib/crypto/sha256_fast_test.mdk executed its floor of assertions" =
   floorExpectation "crypto/sha256_fast_test"
 
-test "stdlib/csv.mdk executed >= 7 assertions" = floorExpectation "csv"
+test "stdlib/csv.mdk executed its floor of assertions" = floorExpectation "csv"
 
-test "stdlib/csv_stack_test.mdk executed >= 2 assertions" =
+test "stdlib/csv_stack_test.mdk executed its floor of assertions" =
   floorExpectation "csv_stack_test"
 
-test "stdlib/csv_test.mdk executed >= 18 assertions" =
+test "stdlib/csv_test.mdk executed its floor of assertions" =
   floorExpectation "csv_test"
 
-test "stdlib/deque.mdk executed >= 18 assertions" = floorExpectation "deque"
+test "stdlib/deque.mdk executed its floor of assertions" =
+  floorExpectation "deque"
 
-test "stdlib/deque_test.mdk executed >= 28 assertions" =
+test "stdlib/deque_test.mdk executed its floor of assertions" =
   floorExpectation "deque_test"
 
-test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
+test "stdlib/diff.mdk executed its floor of assertions" =
+  floorExpectation "diff"
 
-test "stdlib/diff_stack_test.mdk executed >= 4 assertions" =
+test "stdlib/diff_stack_test.mdk executed its floor of assertions" =
   floorExpectation "diff_stack_test"
 
-test "stdlib/diff_test.mdk executed >= 18 assertions" =
+test "stdlib/diff_test.mdk executed its floor of assertions" =
   floorExpectation "diff_test"
 
-test "stdlib/env.mdk executed >= 3 assertions" = floorExpectation "env"
+test "stdlib/env.mdk executed its floor of assertions" = floorExpectation "env"
 
-test "stdlib/file.mdk executed >= 1 assertions" = floorExpectation "file"
+test "stdlib/file.mdk executed its floor of assertions" =
+  floorExpectation "file"
 
-test "stdlib/file_mode.mdk executed >= 3 assertions" =
+test "stdlib/file_mode.mdk executed its floor of assertions" =
   floorExpectation "file_mode"
 
-test "stdlib/file_test.mdk executed >= 19 assertions" =
+test "stdlib/file_test.mdk executed its floor of assertions" =
   floorExpectation "file_test"
 
-test "stdlib/fs.mdk executed >= 30 assertions" = floorExpectation "fs"
+test "stdlib/fs.mdk executed its floor of assertions" = floorExpectation "fs"
 
-test "stdlib/file_content_test.mdk executed >= 15 assertions" =
+test "stdlib/file_content_test.mdk executed its floor of assertions" =
   floorExpectation "file_content_test"
 
-test "stdlib/fs_links_test.mdk executed >= 14 assertions" =
+test "stdlib/fs_links_test.mdk executed its floor of assertions" =
   floorExpectation "fs_links_test"
 
-test "stdlib/fs_system_test.mdk executed >= 6 assertions" =
+test "stdlib/fs_system_test.mdk executed its floor of assertions" =
   floorExpectation "fs_system_test"
 
-test "stdlib/fs_test.mdk executed >= 131 assertions" =
+test "stdlib/fs_test.mdk executed its floor of assertions" =
   floorExpectation "fs_test"
 
-test "stdlib/fs_times_test.mdk executed >= 28 assertions" =
+test "stdlib/fs_times_test.mdk executed its floor of assertions" =
   floorExpectation "fs_times_test"
 
-test "stdlib/fs_tree_test.mdk executed >= 16 assertions" =
+test "stdlib/fs_tree_test.mdk executed its floor of assertions" =
   floorExpectation "fs_tree_test"
 
-test "stdlib/fs_typed_test.mdk executed >= 15 assertions" =
+test "stdlib/fs_typed_test.mdk executed its floor of assertions" =
   floorExpectation "fs_typed_test"
 
-test "stdlib/graph.mdk executed >= 7 assertions" = floorExpectation "graph"
+test "stdlib/graph.mdk executed its floor of assertions" =
+  floorExpectation "graph"
 
-test "stdlib/graph_test.mdk executed >= 23 assertions" =
+test "stdlib/graph_test.mdk executed its floor of assertions" =
   floorExpectation "graph_test"
 
-test "stdlib/grapheme.mdk executed >= 5 assertions" =
+test "stdlib/grapheme.mdk executed its floor of assertions" =
   floorExpectation "grapheme"
 
-test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
+test "stdlib/grapheme_test.mdk executed its floor of assertions" =
   floorExpectation "grapheme_test"
 
-test "stdlib/hash_map.mdk executed >= 32 assertions" =
+test "stdlib/hash_map.mdk executed its floor of assertions" =
   floorExpectation "hash_map"
 
-test "stdlib/hash_map_test.mdk executed >= 53 assertions" =
+test "stdlib/hash_map_test.mdk executed its floor of assertions" =
   floorExpectation "hash_map_test"
 
-test "stdlib/hash_set.mdk executed >= 19 assertions" =
+test "stdlib/hash_set.mdk executed its floor of assertions" =
   floorExpectation "hash_set"
 
-test "stdlib/hash_set_test.mdk executed >= 25 assertions" =
+test "stdlib/hash_set_test.mdk executed its floor of assertions" =
   floorExpectation "hash_set_test"
 
-test "stdlib/heap.mdk executed >= 14 assertions" = floorExpectation "heap"
+test "stdlib/heap.mdk executed its floor of assertions" =
+  floorExpectation "heap"
 
-test "stdlib/heap_test.mdk executed >= 36 assertions" =
+test "stdlib/heap_test.mdk executed its floor of assertions" =
   floorExpectation "heap_test"
 
-test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
+test "stdlib/hex.mdk executed its floor of assertions" = floorExpectation "hex"
 
-test "stdlib/http.mdk executed >= 8 assertions" = floorExpectation "http"
+test "stdlib/http.mdk executed its floor of assertions" =
+  floorExpectation "http"
 
-test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
+test "stdlib/i32.mdk executed its floor of assertions" = floorExpectation "i32"
 
-test "stdlib/i64.mdk executed >= 31 assertions" = floorExpectation "i64"
+test "stdlib/i64.mdk executed its floor of assertions" = floorExpectation "i64"
 
-test "stdlib/io.mdk executed >= 5 assertions" = floorExpectation "io"
+test "stdlib/io.mdk executed its floor of assertions" = floorExpectation "io"
 
-test "stdlib/io_error.mdk executed >= 11 assertions" =
+test "stdlib/io_error.mdk executed its floor of assertions" =
   floorExpectation "io_error"
 
-test "stdlib/io_error_test.mdk executed >= 15 assertions" =
+test "stdlib/io_error_test.mdk executed its floor of assertions" =
   floorExpectation "io_error_test"
 
-test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
+test "stdlib/json.mdk executed its floor of assertions" =
+  floorExpectation "json"
 
-test "stdlib/json_test.mdk executed >= 105 assertions" =
+test "stdlib/json_test.mdk executed its floor of assertions" =
   floorExpectation "json_test"
 
-test "stdlib/json/decoder.mdk executed >= 1 assertions" =
+test "stdlib/json/decoder.mdk executed its floor of assertions" =
   floorExpectation "json/decoder"
 
-test "stdlib/json/decoder_test.mdk executed >= 12 assertions" =
+test "stdlib/json/decoder_test.mdk executed its floor of assertions" =
   floorExpectation "json/decoder_test"
 
-test "stdlib/json/encoder.mdk executed >= 10 assertions" =
+test "stdlib/json/encoder.mdk executed its floor of assertions" =
   floorExpectation "json/encoder"
 
-test "stdlib/json/encoder_test.mdk executed >= 13 assertions" =
+test "stdlib/json/encoder_test.mdk executed its floor of assertions" =
   floorExpectation "json/encoder_test"
 
-test "stdlib/keyed_heap.mdk executed >= 26 assertions" =
+test "stdlib/keyed_heap.mdk executed its floor of assertions" =
   floorExpectation "keyed_heap"
 
-test "stdlib/keyed_heap_test.mdk executed >= 22 assertions" =
+test "stdlib/keyed_heap_test.mdk executed its floor of assertions" =
   floorExpectation "keyed_heap_test"
 
-test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
+test "stdlib/list.mdk executed its floor of assertions" =
+  floorExpectation "list"
 
-test "stdlib/list_stack_test.mdk executed >= 2 assertions" =
+test "stdlib/list_stack_test.mdk executed its floor of assertions" =
   floorExpectation "list_stack_test"
 
-test "stdlib/list_test.mdk executed >= 12 assertions" =
+test "stdlib/list_test.mdk executed its floor of assertions" =
   floorExpectation "list_test"
 
-test "stdlib/log_test.mdk executed >= 28 assertions" =
+test "stdlib/log_test.mdk executed its floor of assertions" =
   floorExpectation "log_test"
 
-test "stdlib/map_test.mdk executed >= 33 assertions" =
+test "stdlib/map_test.mdk executed its floor of assertions" =
   floorExpectation "map_test"
 
-test "stdlib/math.mdk executed >= 47 assertions" = floorExpectation "math"
+test "stdlib/math.mdk executed its floor of assertions" =
+  floorExpectation "math"
 
-test "stdlib/math_test.mdk executed >= 19 assertions" =
+test "stdlib/math_test.mdk executed its floor of assertions" =
   floorExpectation "math_test"
 
-test "stdlib/mut_bytes.mdk executed >= 16 assertions" =
+test "stdlib/mut_bytes.mdk executed its floor of assertions" =
   floorExpectation "mut_bytes"
 
-test "stdlib/net.mdk executed >= 3 assertions" = floorExpectation "net"
+test "stdlib/net.mdk executed its floor of assertions" = floorExpectation "net"
 
-test "stdlib/non_empty.mdk executed >= 18 assertions" =
+test "stdlib/non_empty.mdk executed its floor of assertions" =
   floorExpectation "non_empty"
 
-test "stdlib/non_empty_test.mdk executed >= 8 assertions" =
+test "stdlib/non_empty_test.mdk executed its floor of assertions" =
   floorExpectation "non_empty_test"
 
-test "stdlib/path.mdk executed >= 34 assertions" = floorExpectation "path"
+test "stdlib/path.mdk executed its floor of assertions" =
+  floorExpectation "path"
 
-test "stdlib/percent.mdk executed >= 8 assertions" = floorExpectation "percent"
+test "stdlib/percent.mdk executed its floor of assertions" =
+  floorExpectation "percent"
 
-test "stdlib/percent_test.mdk executed >= 9 assertions" =
+test "stdlib/percent_test.mdk executed its floor of assertions" =
   floorExpectation "percent_test"
 
-test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
+test "stdlib/random.mdk executed its floor of assertions" =
+  floorExpectation "random"
 
-test "stdlib/random/generator.mdk executed >= 15 assertions" =
+test "stdlib/random/generator.mdk executed its floor of assertions" =
   floorExpectation "random/generator"
 
-test "stdlib/random/generator_test.mdk executed >= 15 assertions" =
+test "stdlib/random/generator_test.mdk executed its floor of assertions" =
   floorExpectation "random/generator_test"
 
-test "stdlib/random_secure_test.mdk executed >= 6 assertions" =
+test "stdlib/random_secure_test.mdk executed its floor of assertions" =
   floorExpectation "random_secure_test"
 
-test "stdlib/random_state_test.mdk executed >= 4 assertions" =
+test "stdlib/random_state_test.mdk executed its floor of assertions" =
   floorExpectation "random_state_test"
 
-test "stdlib/random_test.mdk executed >= 26 assertions" =
+test "stdlib/random_test.mdk executed its floor of assertions" =
   floorExpectation "random_test"
 
-test "stdlib/regex.mdk executed >= 94 assertions" = floorExpectation "regex"
+test "stdlib/regex.mdk executed its floor of assertions" =
+  floorExpectation "regex"
 
-test "stdlib/regex_test.mdk executed >= 10 assertions" =
+test "stdlib/regex_test.mdk executed its floor of assertions" =
   floorExpectation "regex_test"
 
-test "stdlib/runtime.mdk executed >= 4 assertions" = floorExpectation "runtime"
+test "stdlib/runtime.mdk executed its floor of assertions" =
+  floorExpectation "runtime"
 
-test "stdlib/seq.mdk executed >= 11 assertions" = floorExpectation "seq"
+test "stdlib/seq.mdk executed its floor of assertions" = floorExpectation "seq"
 
-test "stdlib/seq_test.mdk executed >= 13 assertions" =
+test "stdlib/seq_test.mdk executed its floor of assertions" =
   floorExpectation "seq_test"
 
-test "stdlib/set.mdk executed >= 69 assertions" = floorExpectation "set"
+test "stdlib/set.mdk executed its floor of assertions" = floorExpectation "set"
 
-test "stdlib/set_test.mdk executed >= 13 assertions" =
+test "stdlib/set_test.mdk executed its floor of assertions" =
   floorExpectation "set_test"
 
-test "stdlib/signal_test.mdk executed >= 11 assertions" =
+test "stdlib/signal_test.mdk executed its floor of assertions" =
   floorExpectation "signal_test"
 
-test "stdlib/string_stack_test.mdk executed >= 1 assertions" =
+test "stdlib/string_stack_test.mdk executed its floor of assertions" =
   floorExpectation "string_stack_test"
 
-test "stdlib/string_test.mdk executed >= 21 assertions" =
+test "stdlib/string_test.mdk executed its floor of assertions" =
   floorExpectation "string_test"
 
-test "stdlib/temp.mdk executed >= 7 assertions" = floorExpectation "temp"
+test "stdlib/temp.mdk executed its floor of assertions" =
+  floorExpectation "temp"
 
-test "stdlib/temp_test.mdk executed >= 7 assertions" =
+test "stdlib/temp_test.mdk executed its floor of assertions" =
   floorExpectation "temp_test"
 
-test "stdlib/term/style.mdk executed >= 2 assertions" =
+test "stdlib/term/style.mdk executed its floor of assertions" =
   floorExpectation "term/style"
 
-test "stdlib/term/style_test.mdk executed >= 18 assertions" =
+test "stdlib/term/style_test.mdk executed its floor of assertions" =
   floorExpectation "term/style_test"
 
-test "stdlib/term_system_test.mdk executed >= 2 assertions" =
+test "stdlib/term_system_test.mdk executed its floor of assertions" =
   floorExpectation "term_system_test"
 
-test "stdlib/term_test.mdk executed >= 6 assertions" =
+test "stdlib/term_test.mdk executed its floor of assertions" =
   floorExpectation "term_test"
 
-test "stdlib/test.mdk executed >= 77 assertions" = floorExpectation "test"
+test "stdlib/test.mdk executed its floor of assertions" =
+  floorExpectation "test"
 
-test "stdlib/test_test.mdk executed >= 5 assertions" =
+test "stdlib/test_test.mdk executed its floor of assertions" =
   floorExpectation "test_test"
 
-test "stdlib/process.mdk executed >= 1 assertions" = floorExpectation "process"
+test "stdlib/process.mdk executed its floor of assertions" =
+  floorExpectation "process"
 
-test "stdlib/process_test.mdk executed >= 3 assertions" =
+test "stdlib/process_test.mdk executed its floor of assertions" =
   floorExpectation "process_test"
 
-test "stdlib/test_process.mdk executed >= 31 assertions" =
+test "stdlib/test_process.mdk executed its floor of assertions" =
   floorExpectation "test_process"
 
-test "stdlib/time/date.mdk executed >= 33 assertions" =
+test "stdlib/time/date.mdk executed its floor of assertions" =
   floorExpectation "time/date"
 
-test "stdlib/time/date_test.mdk executed >= 43 assertions" =
+test "stdlib/time/date_test.mdk executed its floor of assertions" =
   floorExpectation "time/date_test"
 
-test "stdlib/time/date_time.mdk executed >= 64 assertions" =
+test "stdlib/time/date_time.mdk executed its floor of assertions" =
   floorExpectation "time/date_time"
 
-test "stdlib/time/date_time_test.mdk executed >= 102 assertions" =
+test "stdlib/time/date_time_test.mdk executed its floor of assertions" =
   floorExpectation "time/date_time_test"
 
-test "stdlib/time/duration.mdk executed >= 21 assertions" =
+test "stdlib/time/duration.mdk executed its floor of assertions" =
   floorExpectation "time/duration"
 
-test "stdlib/time/duration_test.mdk executed >= 20 assertions" =
+test "stdlib/time/duration_test.mdk executed its floor of assertions" =
   floorExpectation "time/duration_test"
 
-test "stdlib/time/instant_test.mdk executed >= 6 assertions" =
+test "stdlib/time/instant_test.mdk executed its floor of assertions" =
   floorExpectation "time/instant_test"
 
-test "stdlib/time/offset.mdk executed >= 5 assertions" =
+test "stdlib/time/offset.mdk executed its floor of assertions" =
   floorExpectation "time/offset"
 
-test "stdlib/time/offset_test.mdk executed >= 6 assertions" =
+test "stdlib/time/offset_test.mdk executed its floor of assertions" =
   floorExpectation "time/offset_test"
 
-test "stdlib/time/time_of_day.mdk executed >= 16 assertions" =
+test "stdlib/time/time_of_day.mdk executed its floor of assertions" =
   floorExpectation "time/time_of_day"
 
-test "stdlib/time/time_of_day_test.mdk executed >= 15 assertions" =
+test "stdlib/time/time_of_day_test.mdk executed its floor of assertions" =
   floorExpectation "time/time_of_day_test"
 
-test "stdlib/time_test.mdk executed >= 1 assertions" =
+test "stdlib/time_test.mdk executed its floor of assertions" =
   floorExpectation "time_test"
 
-test "stdlib/toml.mdk executed >= 56 assertions" = floorExpectation "toml"
+test "stdlib/toml.mdk executed its floor of assertions" =
+  floorExpectation "toml"
 
-test "stdlib/toml_stack_test.mdk executed >= 1 assertions" =
+test "stdlib/toml_stack_test.mdk executed its floor of assertions" =
   floorExpectation "toml_stack_test"
 
-test "stdlib/toml_test.mdk executed >= 9 assertions" =
+test "stdlib/toml_test.mdk executed its floor of assertions" =
   floorExpectation "toml_test"
 
-test "stdlib/u16.mdk executed >= 35 assertions" = floorExpectation "u16"
+test "stdlib/u16.mdk executed its floor of assertions" = floorExpectation "u16"
 
-test "stdlib/u32.mdk executed >= 36 assertions" = floorExpectation "u32"
+test "stdlib/u32.mdk executed its floor of assertions" = floorExpectation "u32"
 
-test "stdlib/u64.mdk executed >= 33 assertions" = floorExpectation "u64"
+test "stdlib/u64.mdk executed its floor of assertions" = floorExpectation "u64"
 
-test "stdlib/u8.mdk executed >= 29 assertions" = floorExpectation "u8"
+test "stdlib/u8.mdk executed its floor of assertions" = floorExpectation "u8"
 
-test "stdlib/validation.mdk executed >= 20 assertions" =
+test "stdlib/validation.mdk executed its floor of assertions" =
   floorExpectation "validation"
 
-test "stdlib/vector.mdk executed >= 34 assertions" = floorExpectation "vector"
+test "stdlib/vector.mdk executed its floor of assertions" =
+  floorExpectation "vector"
 
-test "stdlib/vector_test.mdk executed >= 25 assertions" =
+test "stdlib/vector_test.mdk executed its floor of assertions" =
   floorExpectation "vector_test"
 
 -- # The zero-assertion pins
@@ -1090,8 +1126,6 @@ zeroExpectation name = match selectionVerdict name
           "stdlib/\{name}.mdk now runs \{intToString ran} assertions, but it is an `exempt` row, so no floor protects them — move it into `suites` with \{intToString ran} as its floor"
           "0 assertions"
           "\{intToString ran} assertions"
-
-test "stdlib/crypto/sha1.mdk runs 0 assertions" = zeroExpectation "crypto/sha1"
 
 test "stdlib/crypto/sha256.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256"
@@ -1269,7 +1303,7 @@ test "every `suites` row has a matching `test` block" = match uncheckedRows ()
   Ok [] => Pass "no unchecked rows" "no unchecked rows"
   Ok extras =>
     Fail
-      "suites row(s) with no `test \"stdlib/<name>.mdk executed >= …\"` block grading that same name: \{debug extras} — `results` is computed for them but never turned into an assertion (#2997)"
+      "suites row(s) with no `test \"stdlib/<name>.mdk executed …\"` block grading that same name: \{debug extras} — `results` is computed for them but never turned into an assertion (#2997)"
       "no unchecked rows"
       "\{debug extras}"
 

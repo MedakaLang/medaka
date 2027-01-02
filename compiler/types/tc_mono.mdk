@@ -98,6 +98,7 @@ import support.util.{
   lenKey,
   listLen,
   isEmptyL,
+  isNonEmptyL,
   minI,
   orElseOpt,
   reverseL,
@@ -534,6 +535,30 @@ spineArgs t = go t []
     go m acc = match peelQual m
       TApp f a => go f (a :: acc)
       _ => acc
+
+-- The pairs of types, one of a place in [a] and one of the same place in [b], at which
+-- the two differ whatever their variables become: two heads that clash, found through
+-- arrows and through the arguments of one head.  Rows and authorities are not compared.
+export
+clashes : Mono -> Mono -> List (Mono, Mono)
+clashes a b = match (peelQual a, peelQual b)
+  (TFun d1 _ r1, TFun d2 _ r2) => clashes d1 d2 ++ clashes r1 r2
+  (x, y) =>
+    if headsClash x y then
+      [(x, y)]
+    else if isSome (concreteSpineHead x) && isSome (concreteSpineHead y) then
+      let (xs, ys) = (spineArgs x, spineArgs y)
+      if listLen xs == listLen ys then
+        flatMap ((s, t) => clashes s t) (zip xs ys)
+      else
+        []
+    else
+      []
+
+-- Whether nothing makes the two types one.
+export
+typesClash : Mono -> Mono -> Bool
+typesClash a b = isNonEmptyL (clashes a b)
 
 concreteSpineHead : Mono -> Option Mono
 concreteSpineHead m = match peelQual m

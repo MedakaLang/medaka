@@ -81,7 +81,7 @@
 #   sh test/capture_goldens.sh --check    DON'T write; re-derive to a temp and diff
 #                                         vs committed goldens (determinism / drift
 #                                         check).  Non-zero exit on any mismatch.
-#   sh test/capture_goldens.sh --frozen <tag> --only <fixture-or-glob>
+#   sh test/capture_goldens.sh --frozen <tag> --only <name-or-glob>
 #                                         narrow a `--frozen` regen to ONE fixture
 #                                         (or a shell-glob-matching subset) inside
 #                                         that family, instead of rewriting the
@@ -180,20 +180,26 @@ case "${1:-}" in
   --frozen)
     FROZEN_TAG="${2:-}"
     [ -n "$FROZEN_TAG" ] || {
-      echo "usage: sh test/capture_goldens.sh --frozen <fmt|lextok|lint|lint_fix|boot_typecheck|selfproc_legA|llvm_eval|build_construct|native_cli|references_correctness|test> [--only <fixture-or-glob>]"
+      echo "usage: sh test/capture_goldens.sh --frozen <fmt|lextok|lint|lint_fix|boot_typecheck|selfproc_legA|llvm_eval|build_construct|native_cli|references_correctness|test> [--only <name-or-glob>]"
       exit 2
     }
     case "${3:-}" in
       --only)
         ONLY_FILTER="${4:-}"
         [ -n "$ONLY_FILTER" ] || {
-          echo "usage: sh test/capture_goldens.sh --frozen <tag> --only <fixture-or-glob>"
+          echo "usage: sh test/capture_goldens.sh --frozen <tag> --only <name-or-glob>"
           exit 2
         }
+        case "$ONLY_FILTER" in
+          */* | *.mdk | *.golden)
+            echo "--only '$ONLY_FILTER' matches nothing: give a fixture's name without directory or extension, such as 'core' for stdlib/core.mdk, or a glob of names"
+            exit 2
+            ;;
+        esac
         ;;
       "") ;;
       *)
-        echo "usage: sh test/capture_goldens.sh --frozen <tag> [--only <fixture-or-glob>]"
+        echo "usage: sh test/capture_goldens.sh --frozen <tag> [--only <name-or-glob>]"
         exit 2
         ;;
     esac
@@ -335,9 +341,10 @@ if [ -n "$FROZEN_TAG" ]; then
     test)
       # <module>.test.golden : the `medaka test` report for each module in the
       # corpus the `test-report` block of test/diff_compiler_fmt_test.mdk
-      # grades, with this checkout's absolute root prefix stripped and the
-      # trailing Unit auto-print dropped — the same normalization that block's
-      # `testRelative` applies before comparing. Each module is its own root
+      # grades, with this checkout's absolute root prefix stripped, the
+      # trailing Unit auto-print dropped and the line number of each test left
+      # out — the same normalization that block's `testRelative` and
+      # `withoutTestLine` apply before comparing. Each module is its own root
       # (`dirname`), and each run is bounded at the same 120s the block's
       # `testReportSeconds` names, so a fixture that starts hanging fails the
       # capture instead of wedging it.
@@ -380,7 +387,8 @@ if [ -n "$FROZEN_TAG" ]; then
         only_match "$(basename "$f" .mdk)" || continue
         tr_tmp="$(mktemp)"; tr_err="$(mktemp)"
         tr_run 120 "$TESTB" "$RUNTIME" "$CORE" "$f" "$(dirname "$f")" 2>"$tr_err" \
-          | sed "s#$ROOT/##g" | strip_unit > "$tr_tmp"
+          | sed "s#$ROOT/##g" | strip_unit \
+          | sed -E 's/^(  [^:]*\.mdk):[0-9]+: /\1: /' > "$tr_tmp"
         if ! tr_captured "$tr_tmp" "$tr_err" "$f"; then
           echo "refused: the report of ${f#"$ROOT"/} ends in no summary line, so $TESTB did not finish it; ${f%.mdk}.test.golden is unchanged. Its stderr:" >&2
           cat "$tr_err" >&2

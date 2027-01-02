@@ -1,0 +1,62 @@
+import async.{Async, concurrent, run, sleep}
+import env
+import float
+import int
+import json
+import list.{indexed, sort, sortOn}
+import map.{Map}
+import string.{join, split}
+import time.duration.{millis}
+import vector
+
+data User = { name : String, email : Option String } deriving (Debug, Eq)
+
+double : Int -> Async <Clock | e> Int
+double n = defer
+  sleep (millis 10)
+  deferPure (n * 2)
+
+main =
+  let user = User { name = "Ada", email = None }
+  let other = User { name = "Bo", email = Some "bo@example.com" }
+  let users = [other, user]
+  let xs = [3, 1, 2]
+  let x = 3.14159
+  let v = Vector.fromList xs
+  let ages = Map { "ada" => 36 }
+  -- cells
+  see "\{user.name}: \{length xs}"
+  println (debug user)
+  see { user | name = "Bo" }
+  see (user == other)
+  see (optionOr "none" user.email)
+  see (map String.length user.email)
+  see (if isEmpty xs then "none" else "some")
+  each println xs
+  each ((i, x) => println "\{i}: \{x}") (indexed xs)
+  see (map (* 2) xs)
+  see (filter (> 1) xs)
+  see (fold (+) 0 xs)
+  see (find (> 1) xs)
+  see (elem 2 xs)
+  see (any (> 2) xs)
+  see (xs ++ [4])
+  see (sort xs)
+  see (sortOn (u => u.name) users)
+  Vector.pushInPlace 4 v
+  see (join ", " (map display xs))
+  see (split "," "a,b")
+  see (Map.get "ada" ages)
+  see (Map.entries ages)
+  see (Int.parse "42")
+  see (Float.toFixed 2 x)
+  see (Json.render (Json.jArray (map Json.JInt xs)))
+  see (Json.parse "[1]")
+  see (run (concurrent [double 1, double 2]))
+  see (readFile "config.json")
+  see (Env.get "NAME")
+  see (args ())
+
+-- Prints a cell that is a value, so that its result is in the recorded output.
+see : Debug a => a -> <Stdout> Unit
+see value = println (debug value)

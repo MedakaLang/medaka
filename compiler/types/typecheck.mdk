@@ -412,6 +412,7 @@ defaultDriveInputs = DriveInputs {
   diPreludeKey = None,
   diSibling = [],
   diRejected = [],
+  diAliasOccurrences = omEmpty,
   diScopeAnswers = None,
 }
 
@@ -1703,29 +1704,23 @@ withRejected inputs rp = { inputs |
   diScopeAnswers = Some (scopeAnswersOf rp),
 }
 
--- The program's runtime-stamped core and modules, with type-constructor identity
--- acquired over the whole graph (`stampGraphDecls`).
-stampedGraph : DriveInputs ->
-  ResolvedProgram ->
-  (List Decl, List (String, List Decl))
-stampedGraph inputs resolved =
-  stampGraphDecls
-    (withRejected inputs resolved)
-    (resolvedCore resolved)
-    (resolvedModules resolved)
-
 -- The program's stamped modules beside the preamble a schemes-only drive of them
 -- starts from (`checkModules`, `checkModulesPartialLast`).  Type-constructor
--- identity is acquired over the whole graph before anything typechecks, and only
--- the stamped modules come back, so no caller can read the unstamped tree.
+-- identity is acquired over the whole graph before anything typechecks
+-- (`stampGraphDecls`), and only the stamped modules come back, so no caller can read
+-- the unstamped tree.
 schemesPreamble : DriveInputs ->
   ResolvedProgram ->
   (List (String, List Decl), GraphPreamble)
 schemesPreamble inputs resolved =
-  let (coreDecls, modules) = stampedGraph inputs resolved
+  let (stamped, coreDecls, modules) =
+    stampGraphDecls
+      (withRejected inputs resolved)
+      (resolvedCore resolved)
+      (resolvedModules resolved)
   let pre =
     graphPreamble
-      (withRejected inputs resolved)
+      stamped
       GOutDiags
       (resolvedPreludeKey resolved)
       (resolvedRuntime resolved)
@@ -1908,7 +1903,7 @@ dispositionRowsOfMethods inst iface isGiven isRequired = filterMap rowOf
 -- value-main candidate and `executes` names the `async` driver of a caller that
 -- runs the trees, `None` for one that does not (`autoPrintWanted`).
 driveGraphK : GraphOut -> DriveArgs -> GraphDrive
-driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDecls coreDecls0 modulesIn) =
+driveGraphK sel (DriveArgs asked valueMain executes preludeKey keyed runtimeDecls coreDecls0 modulesIn) =
   -- IMPORT ALIASING of an interface/impl METHOD — a method is global-by-name, so an
   -- alias of one is a second SPELLING, not a second binding.  A member alias and a
   -- module alias both keep their spelling through inference and are resolved at the
@@ -1919,8 +1914,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- the origin name the restore writes an import downstream.
   -- Only the RESTORE (`resolveAliasMethodSpellings`) is tree-arm-only: it rewrites
   -- occurrences in trees the diags arm does not emit.
-  let modulesAliased =
-    renameAliasedMethods inputs.diSibling coreDecls0 modulesIn
+  let modulesAliased = renameAliasedMethods asked.diSibling coreDecls0 modulesIn
   -- #1110: acquire type-constructor identity over the whole graph before anything
   -- typechecks; the rebind shadows the raw params so no line below can read the
   -- unstamped tree.  It is HERE, not in the preamble, because this is the seam the
@@ -1930,7 +1924,8 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- renaming comes first: it is a name rewrite on VALUES and cannot move a type
   -- head, so the graph reaches identity minting in its final shape and no later
   -- pass has to re-mint.
-  let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
+  let (inputs, coreDecls, modules) =
+    stampGraphDecls asked coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
     graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules
   let capture = captureModulesOf inputs executes

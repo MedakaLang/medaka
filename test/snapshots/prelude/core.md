@@ -1,10 +1,10 @@
 # META
-source_lines=2732
+source_lines=2781
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
-{- | The prelude: the types, interfaces, and functions every Medaka program
-   can use without an import.
+{- | The prelude: the basic types and interfaces, and the functions that work
+   on them.
 
    This module defines `Option`, `Result`, and `Ordering`; the interface
    hierarchy (`Eq`, `Ord`, `Semigroup`, `Monoid`, `Debug`, `Display`,
@@ -13,7 +13,10 @@ diagnostics=TYPES
    `Index`, `Slice`, `FromEntries`) with instances for the built-in types;
    and the standalone helpers for booleans, options, results, and functions.
    The container-specific operations live in their own modules (`list`,
-   `array`, `map`, and so on). -}
+   `array`, `map`, and so on).
+
+   The guide's [interfaces chapter](../guide/05-interfaces.md) explains what an
+   interface is and what `impl` and `=>` mean. -}
 
 -- Loaded as the implicit prelude (stdlib/runtime.mdk + stdlib/core.mdk, read
 -- from MEDAKA_ROOT at startup).  Interfaces appear in dependency order, each
@@ -939,7 +942,14 @@ export impl Hashable (a, b, c, d, e) requires Hashable a, Hashable b, Hashable c
 
    The value is rendered with `display`, so strings print without quotes
    and a `map.Map` prints as `Map { 1 => 10 }`. For the `debug` rendering, use
-   `io.inspect`. -}
+   `io.inspect`.
+
+   ```medaka
+   main =
+     println "ready"
+     println [1, 2, 3]
+     println "\{6 * 7} items"
+   ``` -}
 -- Ordinary Medaka functions over the string-only `putStr`/`putStrLn`
 -- externs: the `Display` constraint has to live in Medaka, where dict-passing
 -- works (an extern can't receive a dictionary).
@@ -1269,17 +1279,30 @@ map3 f fa fb fc = ap (ap (map f fa) fb) fc
 export interface Thenable m requires Applicative m where
   andThen : m a -> (a -> <e> m b) -> <e> m b
 
--- | `andThen` with its arguments swapped.
+{- | `andThen` with its arguments swapped.
+
+   > flatMap (n => [n, n * 10]) [1, 2]
+   [1, 10, 2, 20] -}
 export
 flatMap : Thenable m => (a -> <e> m b) -> m a -> <e> m b
 flatMap f ma = andThen ma f
 
--- | Removes one level of nesting: `Some (Some 1)` becomes `Some 1`.
+{- | Removes one level of nesting: `Some (Some 1)` becomes `Some 1`.
+
+   > flat [[1, 2], [], [3]]
+   [1, 2, 3] -}
 export
 flat : Thenable m => m (m a) -> m a
 flat x = andThen x identity
 
--- | Runs an action only when the condition holds.
+{- | Runs an action only when the condition holds.
+
+   ```medaka
+   checkName : Bool -> String -> Result String String
+   checkName strict name = do
+     when (strict && name == "") (Err "no name")
+     Ok name
+   ``` -}
 export
 when : Thenable m => Bool -> m Unit -> m Unit
 when b m = if b then m else pure ()
@@ -1307,7 +1330,10 @@ unless b m = if b then pure () else m
 
    The method names differ from `map` and `andThen` so that each block form
    picks one family: a `defer` block desugars to `deferThen` and `deferPure`
-   the way a `do` block desugars to `andThen` and `pure`. -}
+   the way a `do` block desugars to `andThen` and `pure`.
+
+   On an `async.Async`, a `deferMap` is a step of its own, and another task may
+   run before it. -}
 export interface DeferredMappable (f : Effect -> Type -> Type) where
   deferMap : (a -> <e> b) -> f e a -> f e b
 
@@ -1322,7 +1348,10 @@ export interface DeferredApplicative (f : Effect -> Type -> Type) requires Defer
 {- | Deferred containers that can be sequenced.
 
    `deferThen ma f` records `f` to run on the value of `ma`. A `defer` block
-   desugars to it. -}
+   desugars to it.
+
+   On an `async.Async`, each `deferThen` is a step of its own, and another task
+   may run between `ma` and `f`. -}
 export interface DeferredThenable (f : Effect -> Type -> Type) requires DeferredApplicative f where
   deferThen : f e a -> (a -> <e> f e b) -> f e b
 
@@ -1976,7 +2005,10 @@ export
 elem : (Foldable t, Eq a) => a -> t a -> Bool
 elem a xs = foldUntil (_ x => if x == a then Break True else anyMiss) False xs
 
--- | Whether the value does not occur in the container.
+{- | Whether the value does not occur in the container.
+
+   > filter (w => notElem w ["a", "the"]) ["the", "red", "fox"]
+   ["red", "fox"] -}
 export
 notElem : (Foldable t, Eq a) => a -> t a -> Bool
 notElem a xs = not (elem a xs)
@@ -2022,7 +2054,15 @@ export impl Filterable List where
 
 -- # Booleans
 
--- | `True`, for the final guard of a guard chain.
+{- | `True`, for the final guard of a guard chain.
+
+   ```medaka
+   size : Int -> String
+   size n
+     | n < 10 = "small"
+     | n < 100 = "medium"
+     | otherwise = "large"
+   ``` -}
 export
 otherwise : Bool
 otherwise = True
@@ -2231,7 +2271,10 @@ mapErr _ (Ok a) = Ok a
 
 -- # Functions
 
--- | Its argument, unchanged.
+{- | Its argument, unchanged.
+
+   > filterMap identity [Some 1, None, Some 3]
+   [1, 3] -}
 export
 identity : a -> a
 identity x = x
@@ -2307,13 +2350,19 @@ discard : Mappable f => f a -> f Unit
 discard fa = map (_ => ()) fa
 
 {- | Right-to-left composition: `compose g f` applies `f`, then `g`. The
-   `<<` operator. -}
+   `<<` operator.
+
+   > compose (+ 1) (* 2) 5
+   11 -}
 export
 compose : (b -> <e> c) -> (a -> <e> b) -> a -> <e> c
 compose g f a = g (f a)
 
 {- | Left-to-right composition: `pipe f g` applies `f`, then `g`. The `>>`
-   operator. -}
+   operator.
+
+   > pipe (+ 1) (* 2) 5
+   12 -}
 export
 pipe : (a -> <e> b) -> (b -> <e> c) -> a -> <e> c
 pipe f g a = g (f a)

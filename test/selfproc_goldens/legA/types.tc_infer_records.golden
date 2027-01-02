@@ -53,6 +53,7 @@ pairRecordByName : ModuleCtx -> String -> Option (String, RecordInfo)
 paramRenaming : Mono -> Mono -> MethodInstantiationSubst -> MethodInstantiationSubst
 pushCtorFieldConflict : ModuleCtx -> String -> String -> CtorFieldConflict -> Unit
 pushUndeclaredField : ModuleCtx -> String -> Mono -> Unit
+pushUnknownFieldAssigned : ModuleCtx -> String -> String -> List String -> Unit
 pushUnknownFieldMaybeSuggest : ModuleCtx -> String -> String -> List String -> Unit
 receiverDeclaresField : ModuleCtx -> Mono -> String -> Bool
 receiverTypeIdent : Mono -> Option Ident
@@ -77,6 +78,7 @@ slotOtherThan : Int -> List CtorFieldSlot -> Option (String, Int)
 stampedRecordHead : String -> RecordInfo -> String
 substRecordField : GraphCtx -> RecordSubst -> Mono -> Mono
 suggestField : String -> List String -> Option String
+suggestFieldInReach : ModuleCtx -> String -> Option String
 typeOtherThan : GraphCtx -> String -> String -> RecordInfo -> Mono -> List CtorFieldSlot -> Option CtorFieldConflict
 unknownFieldFresh : ModuleCtx -> String -> String -> List String -> Mono
 unknownRecordFresh : ModuleCtx -> String -> Mono

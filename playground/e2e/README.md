@@ -12,13 +12,11 @@ instead of relying only on headless-logic tests
 
 1. The page loads and CodeMirror 6 mounts (`.cm-editor .cm-content` present,
    no legacy `<textarea>`).
-2. The funnel strip (`#funnel-strip`) renders on first load, dismisses on
-   `#funnel-dismiss` click, and stays dismissed across a reload
-   (`localStorage`-backed).
+2. The introduction shows at desktop and phone widths, with its Install link.
 3. Syntax highlighting is active (>5 highlighted `<span>`s, >=3 distinct
    token colors).
 4. The default sample program runs (`#run-btn` click) and the unified
-   `#console` pane shows the expected stdout plus a "compiled & ran in NN ms"
+   `#console` pane shows the expected stdout plus a "Compiled and ran in NN ms"
    meta line.
 5. Injecting a type-error buffer (`main = println (1 + "hello")`) produces an
    inline squiggle (`.cm-lintRange-error`), a gutter marker
@@ -36,6 +34,32 @@ instead of relying only on headless-logic tests
    that document their output with a `medaka-expect` fence actually print it
    when Run in the browser.
 
+### Documentation pages and search (`tests/docs.spec.mjs`, site mode only)
+
+One page of each template, at 1300, 800, 390 and 320 px in both themes: axe finds
+nothing, the page does not scroll sideways, a block is a tab stop when it scrolls and
+only then, and no request goes to another host. Then the tab order of a library page, and
+search: the header field, results and address while typing, Back, a symbol, a narrow
+window, no script, and an index that does not load.
+
+`docs_quick.mjs` runs part of it (seven pages, the light theme, 1300 and 320 px, and the
+tab order) over sets rendered without a wasm build. `test/diff_compiler_guide_render.sh`
+runs that on pull requests.
+
+### Accessibility (`accessibility.spec.mjs`)
+
+Keyboard, zoom and announcements, in system Chrome: a visible focus ring on every
+tab stop; Escape then Tab leaves the editor, and the page says so; Ctrl+Enter
+leaves the program unchanged; a type error reaches the live region and the list of
+problems, and F8 goes to it; F2 gives the type at the cursor and Escape closes it;
+an edited program survives a change of example unless the visitor agrees, and is
+still there after Back, a reload and a link to the page, while a `#code=` or
+`#example=` link shows what it names; a shared link on a phone opens at the editor;
+a problem links its code to the error reference and prints the CLI's column; the
+editor and the console stay usable at 320x256; the code stays readable under a
+selection; a browser without WasmGC gets an alert; and a Run after a failed download
+starts over.
+
 ### Cross-engine smoke (`smoke.spec.mjs`)
 
 The checks above drive Chrome only. `smoke.spec.mjs` runs a short smoke under
@@ -47,8 +71,8 @@ the worker script, so a missing `_headers` rule kills Run on every iOS browser
 while every Chrome check stays green (#3881). Per engine it asserts:
 
 1. the page is `crossOriginIsolated`;
-2. the default program prints `areas: [3.14159, 12.0]` and the `✓ compiled &
-   ran` line (`compiler-worker.js`);
+2. the default program prints `total: 47` and the `Compiled and ran in`
+   line (`compiler-worker.js`);
 3. a type error gets an inline squiggle without clicking Run
    (`language-worker.js`, the other module worker);
 4. `test/async_fixtures/overlap_sleeps.mdk` prints `overlapped`;
@@ -83,7 +107,7 @@ harness stayed green through a `build_site.sh` that shipped a broken site, so
 prefer `SITE=1` when a change could touch the deploy.
 
 `SITE=1` requires `playground/site/` to exist and to contain `guide/`
-(`bash playground/build_site.sh`); a missing or guide-less `site/` is a loud
+(`bash playground/build_site.sh --preview`); a missing or guide-less `site/` is a loud
 failure, never a silent fall-back to the dev tree. It also sets
 `E2E_EXPECT_GUIDE=1`, which turns check 9 from skipped into mandatory — export
 that by hand to demand the guide of a live origin too:
@@ -95,7 +119,7 @@ E2E_EXPECT_GUIDE=1 node playground/e2e/tests/playground.spec.mjs https://medaka-
 **This harness does not gate a PR.** It is nightly-only
 (`.github/workflows/nightly.yml`, `playground-e2e`; `test/preflight.sh` keeps
 `playground/e2e/run.sh` in `LOCAL_SKIP`). That job assembles the deployable tree
-(`bash playground/build_site.sh`) and then runs `SITE=1 bash
+(`bash playground/build_site.sh --preview`) and then runs `SITE=1 bash
 playground/e2e/run.sh`, so the guide-route checks above run MANDATORY nightly —
 they are not skipped there. The PR-gating check for the guide is
 `test/diff_compiler_guide_render.sh`, which is static — it never opens a
@@ -142,8 +166,9 @@ server: `node tests/playground.spec.mjs http://localhost:8099/ ./screenshots`.
   `dist/playground.wasm`. Build it (`bash playground/build_playground_wasm.sh`)
   or copy an already-built `playground/dist/` over before running this
   harness.
-- **The Run button is disabled until the WasmGC module finishes loading** —
-  tests wait for `#run-btn:not([disabled])` before clicking it.
+- **Run, Stop and Pause are marked `aria-disabled` while unavailable, never
+  `disabled`** (a disabled button drops the keyboard focus). Tests wait for
+  `#run-btn:not([aria-disabled="true"])`.
 - **Editor content is set via a debug hook, not simulated typing.**
   `playground/main.js` exposes `window.__mdkView` (the CM6 `EditorView`);
   tests set the buffer with

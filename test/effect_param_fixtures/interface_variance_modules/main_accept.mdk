@@ -1,0 +1,7 @@
+-- A private interface that only takes its parameter in, met through a context.
+import lib.{useHidden}
+
+held : Ref (String @FileRead "cfg/*")
+held = Ref "cfg/b"
+
+main = println (useHidden held)

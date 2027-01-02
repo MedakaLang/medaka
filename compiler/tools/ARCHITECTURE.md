@@ -60,7 +60,13 @@ set of entries (#4141).
 | `lint_settings.mdk` | `medaka-lint.toml`: which settings file holds a linted file, and what it says | `settingsOf` |
 | `lint_changed.mdk` | `medaka lint --changed`: the findings a change added, by linting each changed file as it is and as the commit has it | `changedTargets`, `lintChanged` |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
+| `codemod_decl.mdk` | A file's text without a declaration, or with another text in its place | `deleteDecls`, `replaceDecl` |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
+| `doc_names.mdk` | `medaka doc --check`: the names in a page's prose that the page does not show | `pageFaults`, `namesEverywhere` |
+| `docs_cmd.mdk` | `medaka docs`: what a topic selects in the installed documentation, and how it is printed | `docsHelpText`, `runDocsCmd` |
+| `docs_catalog.mdk` | The documentation read from a directory as entries: library names, guide and syntax sections, diagnostic codes, idioms. `medaka docs` and `agent-service/` both read it here | `Catalog`, `DocEntry`, `loadInstalled` |
+| `docs_search.mdk` | The ranked search over those entries | `search`, `Hit`, `namesOf` |
+| `docs_text.mdk` | One entry as Markdown | `entryText`, `importLine` |
 | `lsp.mdk` | The language server `medaka lsp`: the capabilities it advertises, the dispatch of each request and notification, the code actions of a document, and the session loop | `runServer` |
 | `lsp_message.mdk` | The JSON-RPC messages of the server: framing, envelopes, field access, cancellation, and the session log | `writeMessage`, `waitingMessages` |
 | `lsp_documents.mdk` | What the server holds between messages (`Docs`), and the source and parse caches its project loads read | `Docs`, `docsGet`, `bufferDecls` |
@@ -134,7 +140,7 @@ set of entries (#4141).
 | `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
 | `vm_run.mdk` | Compiles and executes checked run trees, closed or linked against the package in the binary. The linker normally lowers only user modules. For stdlib modules served from interfaces, it uses declaration identities from the same typecheck drive. Named whole-program cases request a full drive. | `PreparedVm`, `ClosedVmInput`, `compilePreparedVm`, `prepareExecutedVm`, `prepareExternalVm`, `LinkCounts`, `LinkLowering`, `runPreparedVm`, `prepareRunVm`, `runPreparedReporting`, `VmLinkPolicy`, `LinkVerdict`, `vmLinkVerdict`, `ServedStdlib`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
-| `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
+| `new_cmd.mdk` | `medaka new`: project scaffolding, and the README and `AGENTS.md` a project starts with | `newProject` |
 | `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks; the one module that runs a networked `git` | `runFetch`, `remoteRefs`, `fetchEntry`, `isNotFetched` |
 | `add_cmd.mdk` | `medaka add`: pins one git dependency of the working directory's project, fetching it and what it needs | `runAdd` |
 | `regions_cmd.mdk` | `medaka regions`: runs a program built with no region site, and built with every function one, chooses the functions whose regions hold much and copy out little, and writes them as the placement `medaka build` reads | `runRegions`, `chosenSites`, `limitsFor` |
@@ -164,6 +170,7 @@ set of entries (#4141).
 | `native_props.mdk` | The native property runner: one probe per target | native engine |
 | `native_probe.mdk` | One probe build for all the native arms of a file, run once per arm, with per-arm fallbacks | `runMergedNativeArms` |
 | `probe_transcript.mdk` | The sentinel-delimited stdout format both native engines read back | transcript format |
+| `probe_watch.mdk` | One test program started under the limit `--timeout` sets on each of its tests | `runWatched` |
 | `prop_plan.mdk` | Engine-neutral property planning: parameter types, constructors, shrink order | plan layer |
 | `prop_helpers.mdk` | Typed bridge bindings for custom `Arbitrary` parameters | bridge bindings |
 | `prop_runner.mdk` | The interpreted property runner: generate, check, shrink | `PropResult` |

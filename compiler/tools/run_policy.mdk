@@ -472,10 +472,10 @@ policyFileBounds domains policy =
 -- (`medakaConfineRun`, runtime/medaka_rt.c): one line for each grant of a
 -- label the kernel can hold, `R`, `W`, `X` for a label granted whole and
 -- `r`, `w`, `x` before one element; `N` for some grant of `Net` and `L` for
--- `FileLink`.  A grant by axes counts as the whole label: the profile may be
--- wider than the policy and never narrower.  The `Err` is an element with a
--- line break in it, which no line can carry, or a NUL, where the text ends
--- for the runtime.
+-- `FileLink`; and `P` before the policy's file, which a refusal names.  A grant
+-- by axes counts as the whole label: the profile may be wider than the policy and
+-- never narrower.  The `Err` is an element with a line break in it, which no line
+-- can carry, or a NUL, where the text ends for the runtime.
 export
 policyProfile : RunPolicy -> Result String String
 policyProfile policy =
@@ -485,14 +485,15 @@ policyProfile policy =
     None => []
   let flag line label =
     if isSome (lookupAssoc label policy.grants) then [line] else []
+  let carried line =
+    isNone (stringIndexOf "\n" line) && isNone (stringIndexOf "\u{0}" line)
   let lines =
     fileLines "R" "r" "FileRead"
       ++ fileLines "W" "w" "FileWrite"
       ++ fileLines "X" "x" "Exec"
       ++ flag "N" "Net"
       ++ flag "L" "FileLink"
-  let carried line =
-    isNone (stringIndexOf "\n" line) && isNone (stringIndexOf "\u{0}" line)
+      ++ (if carried policy.file then ["P\{policy.file}"] else [])
   if not (all carried lines) then
     Err
       "an element holds a line break or a NUL, which the kernel's profile of the run cannot carry"

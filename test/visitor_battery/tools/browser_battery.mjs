@@ -35,15 +35,16 @@ page.on('pageerror', (e) => pageErrors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error') pageErrors.push('console.error: ' + m.text()); });
 await page.goto(baseUrl, { waitUntil: 'load' });
 await page.waitForSelector('.cm-editor .cm-content', { timeout: 30000 });
-await page.waitForSelector('#run-btn:not([disabled])', { timeout: 60000 });
+await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 60000 });
 
-// Count the Run button's disabled -> enabled transitions: playground/main.js
-// disables it when a run starts and re-enables it on every way a run can end.
+// Count the Run button's unavailable -> available transitions: playground/main.js
+// marks it `aria-disabled` when a run starts and clears that on every way a run can
+// end.
 await page.evaluate(() => {
   window.__runsFinished = 0;
   new MutationObserver((records) => {
-    for (const r of records) if (r.oldValue !== null) window.__runsFinished++;
-  }).observe(document.getElementById('run-btn'), { attributes: true, attributeFilter: ['disabled'], attributeOldValue: true });
+    for (const r of records) if (r.oldValue === 'true') window.__runsFinished++;
+  }).observe(document.getElementById('run-btn'), { attributes: true, attributeFilter: ['aria-disabled'], attributeOldValue: true });
 });
 
 const summary = [];
@@ -55,7 +56,7 @@ for (const f of files) {
     const v = window.__mdkView;
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s } });
   }, src);
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: 30000 });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 30000 });
   const runsBefore = await page.evaluate(() => window.__runsFinished);
   const t0 = Date.now();
   await page.click('#run-btn');

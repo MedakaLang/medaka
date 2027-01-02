@@ -4,8 +4,10 @@
    `test/effect_hole_fixtures/INDEX.tsv` lists every historical hole in the
    effect rules. A row with a Medaka side names a pair of programs: the hole,
    which the compiler must refuse with the row's diagnostic code, and a
-   control that differs in one place and must check clean. A row with a core
-   side has an entry in `formal/effect-core/EffectCore/Corpus.lean`;
+   control that differs in one place and must check clean. A code
+   `run:<word>` is a hole the run closes: the checker does not see the path, so
+   it accepts the hole, and the run must refuse the read and print the word
+   while the control's read goes through. A row with a core side has an entry in `formal/effect-core/EffectCore/Corpus.lean`;
    `test/formal_effect_core.sh` holds those rows to the entries Lean lists.
 
    Runs under `medaka test --native`: it starts the compiler under test. -}
@@ -14,7 +16,7 @@ import fs.{listDir}
 import list.{sort, unique}
 import string.{contains, lines, split, startsWith, stripPrefix}
 import test.{Expectation, expectAtLeast, expectEach, expectEqual, fail, pass}
-import test_process.{boundedVerb, medakaBin, underRoot}
+import test_process.{boundedVerb, medakaBin, medakaRoot, underRoot}
 
 dirRel : String
 dirRel = "test/effect_hole_fixtures"
@@ -26,7 +28,7 @@ historicalHoles = 39
 -- The rows with a Medaka side when this floor was last raised. With none,
 -- the two sweeps below would pass having run nothing.
 medakaFloor : Int
-medakaFloor = 18
+medakaFloor = 22
 
 data Hole = Hole { issue : String, core : String, stem : String, code : String }
 
@@ -64,9 +66,46 @@ checked name = boundedVerb (medakaBin ()) [
   underRoot "\{dirRel}/\{name}.mdk",
 ]
 
+-- What a program of the corpus prints, run from the root its bound is written from.
+printed : String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String, String)
+printed name = boundedVerb "sh" [
+  "-c",
+  "cd \"$1\" && exec \"$2\" run \"$3\"",
+  "sh",
+  medakaRoot (),
+  medakaBin (),
+  "\{dirRel}/\{name}.mdk",
+]
+
 -- The hole of a row is refused with the row's code.
 refused : Hole -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-refused h = match checked "\{h.stem}_hole"
+refused h = match stripPrefix "run:" h.code
+  Some word => refusedByRun word h
+  None => refusedByChecker h
+
+-- The hole's read is refused where the control's, on the same bound, is not.
+refusedByRun : String ->
+  Hole ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+refusedByRun word h = match (
+  accepted h "hole",
+  printed "\{h.stem}_hole",
+  printed "\{h.stem}_control",
+)
+  (_, Err e, _) | (_, _, Err e) => fail e
+  (seen, Ok (0, hole, _), Ok (0, control, _)) =>
+    if not (startsWith "refused: \{word}" hole) then
+      fail "the run does not refuse the hole with \{word}: \{hole}"
+    else if control /= "read\n" then
+      fail "the run does not carry out the control: \{control}"
+    else
+      seen
+  (_, Ok (a, out, err), Ok (b, out2, err2)) =>
+    fail "the hole exited \{a}, its control \{b}: \{out}\{err}\{out2}\{err2}"
+
+refusedByChecker : Hole -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+refusedByChecker h = match checked "\{h.stem}_hole"
   Err e => fail e
   Ok (0, out, _) => fail "the hole is accepted: \{out}"
   Ok (_, out, err) =>
@@ -75,17 +114,17 @@ refused h = match checked "\{h.stem}_hole"
     else
       fail "refused, but not with \{h.code}: \{out}\{err}"
 
--- The control of a row checks with no diagnostic.
-accepted : Hole -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-accepted h = match checked "\{h.stem}_control"
+-- A side of a row, `hole` or `control`, checks with no diagnostic.
+accepted : Hole -> String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+accepted h side = match checked "\{h.stem}_\{side}"
   Err e => fail e
   Ok (0, out, _) =>
     if contains "\"diagnostics\":[]" out then
       pass
     else
-      fail "the control has a diagnostic: \{out}"
+      fail "the \{side} has a diagnostic: \{out}"
   Ok (code, out, err) =>
-    fail "the control is refused (exit \{code}): \{out}\{err}"
+    fail "the \{side} is refused (exit \{code}): \{out}\{err}"
 
 test "the index lists every historical hole" =
   withIndex (holes => expectAtLeast historicalHoles (length holes))
@@ -94,7 +133,8 @@ test "the compiler refuses each hole with its code" = withIndex (holes =>
   expectEach (map (h => ("#\{h.issue}", refused h)) (filter hasMedaka holes)))
 
 test "the compiler accepts each control" = withIndex (holes =>
-  expectEach (map (h => ("#\{h.issue}", accepted h)) (filter hasMedaka holes)))
+  expectEach
+    (map (h => ("#\{h.issue}", accepted h "control")) (filter hasMedaka holes)))
 
 test "the directory holds the programs the index names and no other" = withIndex
   (holes => match listDir (underRoot dirRel)

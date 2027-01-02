@@ -546,6 +546,12 @@ and `<base>.bytes.mjs`, which reads the bytes with `node:fs/promises` for Bun.
   engines corpus restricted to the programs whose manifest the profile admits —
   a set derived by §5.4, not listed. One real deploy is verified by hand before
   T5 closes and the procedure is written under `docs/ops/`.
+- The generated loader passes no `bind js` bindings, and the build warns when the
+  program reaches an extern that needs one (`W-BINDING-NOT-SUPPLIED`). Adopted
+  (decision-triage, 2027-01-01), not built: the root manifest names the module that
+  exports them, `[target] bindings = "./b.mjs"`, and the loader imports it. §7.2 makes
+  the `bind js` string a JavaScript name and not a module path, and
+  `[foreign-libraries]` splits C the same way.
 
 Issue: #3674 (edge profile).
 

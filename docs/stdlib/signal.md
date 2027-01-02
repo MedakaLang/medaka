@@ -1,6 +1,16 @@
 # signal
 
-Signals: the short messages by which the operating system, or another
+Handling signals, such as the one Ctrl-C sends, so that a program can
+clean up before it ends.
+
+Import it in either form:
+
+```
+import signal               -- Signal.withCancel
+import signal.{withCancel}  -- withCancel
+```
+
+A signal is a short message by which the operating system, or another
 program, asks this one to do something, most often to end.
 
 `withCancel` runs a task with a `CancelToken` of the `async.cancel_token`
@@ -70,6 +80,8 @@ decides.
 
 Instances: `Eq`, `Ord`, `Debug`
 
+[Source of `Signal`](../../stdlib/signal.mdk#L64)
+
 ## `Watch`
 
 ```
@@ -78,12 +90,16 @@ data Watch  -- abstract: the constructors are not exported
 
 An open watch: the signals a program asked for, from `withWatch`.
 
+[Source of `Watch`](../../stdlib/signal.mdk#L80)
+
 ## `withCancel`
 
 ```
 withCancel : List Signal -> (CancelToken -> Async <Clock, Signal | e> (Result IoError a)) -> Async <Clock, Signal | e> (Result IoError a)
 withCancel signals body
 ```
+
+Types: [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Runs `body` with a token that is cancelled when one of `signals`
 arrives.
@@ -94,12 +110,33 @@ not kept waiting by a `body` that is slow to stop. When `body` has
 finished, the signals have their earlier effect again. The result is that
 of `body`, or the error that kept the signals from being watched.
 
+```medaka
+import async.{Async, awaitAny, liftIO}
+import async.cancel_token as CancelToken
+import io_error.{IoError}
+import signal.{Signal(..), withCancel}
+
+-- Runs until Ctrl-C, and then says goodbye.
+untilStopped : Async <Clock, Signal, Stdout> (Result IoError Unit)
+untilStopped =
+  withCancel
+    [Interrupt, Terminate]
+    (token => defer
+      awaitAny [CancelToken.wait token]
+      liftIO (_ => putStrLn "stopping")
+      deferPure (Ok ()))
+```
+
+[Source of `withCancel`](../../stdlib/signal.mdk#L112)
+
 ## `withWatch`
 
 ```
 withWatch : List Signal -> (Watch -> Async <Clock, Signal | e> (Result IoError a)) -> Async <Clock, Signal | e> (Result IoError a)
 withWatch signals body
 ```
+
+Types: [`Watch`](#watch), [`Async`](async.md#async-1), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Runs `body` while watching for `signals`, which `next` reports.
 
@@ -108,6 +145,8 @@ effect again, and `next` answers `None` to a task that is still asking. A
 signal that was not taken by then is dropped. The result is that of `body`,
 or the error that kept the signals from being watched.
 
+[Source of `withWatch`](../../stdlib/signal.mdk#L135)
+
 ## `next`
 
 ```
@@ -115,8 +154,34 @@ next : Watch -> Async <Clock, Signal | e> (Option Signal)
 next watch
 ```
 
+Types: [`Watch`](#watch), [`Async`](async.md#async-1), [`Option`](core.md#option)
+
 The next signal `watch` was asked for, or `None` once the watch is over.
 
 The task parks until one arrives. When two tasks ask, each signal goes to
 one of them.
+
+```medaka
+import async.{Async}
+import io_error.{IoError}
+import signal.{Signal(..), Watch, next, withWatch}
+
+-- Runs an action each time the program is sent a hangup signal.
+reloadOnHangup : Async <Clock, Signal | e> Unit ->
+  Async <Clock, Signal | e> (Result IoError Unit)
+reloadOnHangup reload = withWatch [Hangup] (go reload)
+
+go : Async <Clock, Signal | e> Unit ->
+  Watch ->
+  Async <Clock, Signal | e> (Result IoError Unit)
+go reload watch = defer
+  got <- next watch
+  match got
+    None => deferPure (Ok ())
+    Some _ => defer
+      reload
+      go reload watch
+```
+
+[Source of `next`](../../stdlib/signal.mdk#L174)
 

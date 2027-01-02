@@ -483,15 +483,18 @@ envsOf m ds = envsOfModules m [("m", ds)]
 -- The same over several modules, the first at ordinal `moduleOrdinal` and each next one after it.
 export
 envsOfModules : ModuleCtx -> List (String, List Decl) -> (ClassEnv, ImplEnv)
-envsOfModules m modules =
+envsOfModules = envsOfModulesFrom moduleOrdinal
+
+-- The same with the first module at ordinal [first]: 0 for the prelude.
+export
+envsOfModulesFrom : Int ->
+  ModuleCtx ->
+  List (String, List Decl) ->
+  (ClassEnv, ImplEnv)
+envsOfModulesFrom first m modules =
   let dms =
     map
-      (p =>
-        declEnvModule
-          m.mcGraph
-          (moduleOrdinal + fst p)
-          (fst (snd p))
-          (snd (snd p)))
+      (p => declEnvModule m.mcGraph (first + fst p) (fst (snd p)) (snd (snd p)))
       (zip (range 0 (length modules)) modules)
   let ce = buildClassEnvGo m.mcGraph [] omEmpty dms emptyClassEnv
   (

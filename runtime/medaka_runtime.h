@@ -182,6 +182,10 @@ void mdk_signal_channel_open(void);
 void mdk_signal_channel_close(void);
 int mdk_signal_channel_asked(void);
 void mdk_signal_end_as(int sig);
+
+/* Called before a program an interpreter of this process runs: from then on
+   SIGINT and SIGTERM write out standard output before the process dies. */
+void mdk_signal_end_interpreted(void);
 #ifdef MDK_PROCESS_TESTING
 /* How long an ending signal waits before the next has its default effect. */
 void mdk_signal_test_grace(long long ms);
@@ -235,14 +239,22 @@ enum mdk_bound_kind {
    the last of an array has kind -1.  A file element also has `written`, the
    absolute text of its directory (a pattern) or of itself (an exact element)
    with no link read; a pattern has `dir`, its directory's canonical path, and
-   `stem`.  An exact element that was a link with no target has `pointed`, the
-   canonical form of the place the link named, which only a read is judged by.
-   Any of the texts is absent when it could not be read. */
+   `stem`.  An element, or a pattern's directory, that led to nothing through a
+   link with no target has `pointed`, the canonical form of the place the path
+   pointed at, which a read is judged by and which admits no write.
+   Any of the texts is absent when it could not be read, and when a bound
+   around this one refuses the way to it (mdk_fixed_leave; mdk_program_judged
+   for `Exec`).  `returns` is set on an `Exec` path element whose own links
+   went back by a `..` when it was fixed (mdk_program_way).  `links` is the
+   links the element was fixed through, or absent when its own text has none
+   (mdk_way_kept). */
 struct mdk_fixed_element {
   int kind;
   const char *followed, *named;
   const char *written, *dir, *stem;
   const char *pointed;
+  int returns;
+  const char *links;
 };
 
 struct mdk_file_bound {
@@ -273,6 +285,11 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
    absolute path into `file` (PATH_MAX bytes): 1 when there is one, else 0
    with errno ENOENT or EACCES. */
 int mdk_program_file(const char *name, char *file);
+/* Whether a start of `file` that failed with EACCES was refused by the kernel
+   profile this process has taken, and not by the system for a reason of its
+   own; then `why` says so of `called`, the program as the call named it, or
+   of "it" for NULL. */
+int mdk_start_refused(const char *file, const char *called, char *why, size_t size);
 
 struct mdk_args_scope {
   long long arguments;

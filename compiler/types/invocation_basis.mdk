@@ -1,7 +1,7 @@
 import types.tc_types.{TcEnv(..), ModuleCtx(..)}
 import types.tc_decl_envs.{
   InvocationBasis(..), InvocationView(..), PublishedInvocationView(..),
-  Polarity(..), Kind(..), PolarityTable
+  Polarity(..), Kind(..), PolarityIndex, PolarityTable
 }
 import types.tc_drive.{DriveOutputs(..), DriveInputs(..), manifestDriverFor}
 import frontend.ast.{
@@ -128,7 +128,7 @@ varianceOf : Polarity -> Variance
 varianceOf PCo = VCo
 varianceOf PContra = VContra
 varianceOf PInv = VInv
--- never published (`publishedPolarity`); read as the phantom it means
+-- nothing fills the slot, so what it is read as adds no effect
 varianceOf PPhantom = VCo
 
 -- Every constructor under its result head: the head's arguments as the
@@ -164,10 +164,8 @@ arrowParts m = match normalize m
     (dom :: rest, result)
   other => ([], other)
 
--- The same read against an EXPLICIT table — the form `inferParamPolarities`
--- uses, so the graph-wide seed builder (`declEnvPolarityChain`) and the per-run
--- reader apply the SAME write-channel seed.  Two copies of the seed is exactly
--- the drift this split exists to prevent.
+-- The polarities a table gives a key.  `Ref` and `Array` have no declaration to infer
+-- them from, so every read, this one and the one over the index, answers for the two.
 export
 paramPolaritiesIn : List (TabKey, List Polarity) ->
   TabKey ->
@@ -181,9 +179,7 @@ paramPolaritiesIn tab key
 -- only the entries spelled like [key] are scanned, in table order, so the
 -- answer is the first match of the full table.
 export
-paramPolaritiesByName : OrdMap (List (TabKey, List Polarity)) ->
-  TabKey ->
-  Option (List Polarity)
+paramPolaritiesByName : PolarityIndex -> TabKey -> Option (List Polarity)
 paramPolaritiesByName idx key
   | tabKeyEq key refKey = Some [PInv]
   | tabKeyEq key arrayKey = Some [PInv]
@@ -214,7 +210,12 @@ extendPolarityTable : List (TabKey, List Polarity) ->
   PolarityTable ->
   PolarityTable
 extendPolarityTable entries (tab, idx) =
-  (entries ++ tab, fold pushIndexed idx (reverseL entries))
+  (entries ++ tab, indexPolarities entries idx)
+
+-- [entries] in order, ahead of [idx]'s rows.
+export
+indexPolarities : List (TabKey, List Polarity) -> PolarityIndex -> PolarityIndex
+indexPolarities entries idx = fold indexPolarity idx (reverseL entries)
 
 -- Prepend [entries] in order, ahead of the current table.
 export
@@ -227,10 +228,9 @@ pushPolarityEntries mctx entries =
       mctx.mcCells.dataParamPolarityIdxRef.value,
     ))
 
-pushIndexed : OrdMap (List (TabKey, List Polarity)) ->
-  (TabKey, List Polarity) ->
-  OrdMap (List (TabKey, List Polarity))
-pushIndexed idx entry =
+export
+indexPolarity : PolarityIndex -> (TabKey, List Polarity) -> PolarityIndex
+indexPolarity idx entry =
   let name = tabKeyName (fst entry)
   omInsert name (entry :: optionOr [] (omLookup name idx)) idx
 

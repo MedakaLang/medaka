@@ -1,5 +1,5 @@
 # META
-source_lines=708
+source_lines=713
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
 
 import support.opcount.{opBump}
 import support.path.{dirOf}
-import list.{last, reverse, sortBy, zip}
+import list.{last, reverse, sortBy, take, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
@@ -354,13 +354,18 @@ minI : Int -> Int -> Int
 minI a b = if a <= b then a else b
 
 -- The help of a field that the record [owner] lacks: the nearest of its [fields] when
--- there is one, and else all of them.
+-- there is one, and else the first `listedFields` of them.
 export
 fieldsHelp : String -> Option String -> List String -> String
 fieldsHelp _ (Some sug) _ = "did you mean `\{sug}`?"
 fieldsHelp owner None [field] = "`\{owner}` has one field, `\{field}`"
 fieldsHelp owner None fields =
-  "`\{owner}` has the fields \{joinWith ", " (map (f => "`\{f}`") fields)}"
+  let more = listLen fields - listedFields
+  let rest = if more > 0 then ", and \{intToString more} more" else ""
+  "`\{owner}` has the fields \{joinWith ", " (map (f => "`\{f}`") (take listedFields fields))}\{rest}"
+
+listedFields : Int
+listedFields = 16
 
 -- The slips between two spellings of a name, or `None` past [limit]: a letter put in,
 -- left out or replaced, or two neighbours in the other order.
@@ -714,7 +719,7 @@ envOr name dflt = match getEnv name
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sortBy" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
@@ -817,7 +822,9 @@ envOr name dflt = match getEnv name
 (DTypeSig true "fieldsHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "fieldsHelp" (PWild (PCon "Some" (PVar "sug")) PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))
 (DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PList (PVar "field"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has one field, `"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "`"))))
-(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PVar "fields")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has the fields "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "fields"))))) (ELit (LString ""))))
+(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PVar "fields")) (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EVar "listLen") (EVar "fields")) (EVar "listedFields"))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString ", and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has the fields "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (EVar "listedFields")) (EVar "fields")))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))))
+(DTypeSig false "listedFields" (TyCon "Int"))
+(DFunDef false "listedFields" () (ELit (LInt 16)))
 (DTypeSig true "typoWithin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "typoWithin" ((PVar "limit") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "stringToChars") (EVar "a"))) (DoLet false false (PVar "ys") (EApp (EVar "stringToChars") (EVar "b"))) (DoLet false false (PVar "slips") (EIf (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (ELit (LInt 1)) (EApp (EApp (EApp (EVar "editsUpTo") (EVar "limit")) (EVar "xs")) (EVar "ys")))) (DoExpr (EIf (EBinOp "<=" (EVar "slips") (EVar "limit")) (EApp (EVar "Some") (EVar "slips")) (EVar "None")))))
 (DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool"))))
@@ -907,7 +914,7 @@ envOr name dflt = match getEnv name
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sortBy" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
@@ -1010,7 +1017,9 @@ envOr name dflt = match getEnv name
 (DTypeSig true "fieldsHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "fieldsHelp" (PWild (PCon "Some" (PVar "sug")) PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))
 (DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PList (PVar "field"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has one field, `"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "`"))))
-(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PVar "fields")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has the fields "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "fields"))))) (ELit (LString ""))))
+(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PVar "fields")) (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EVar "listLen") (EVar "fields")) (EVar "listedFields"))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString ", and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has the fields "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (EVar "listedFields")) (EVar "fields")))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))))
+(DTypeSig false "listedFields" (TyCon "Int"))
+(DFunDef false "listedFields" () (ELit (LInt 16)))
 (DTypeSig true "typoWithin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "typoWithin" ((PVar "limit") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "stringToChars") (EVar "a"))) (DoLet false false (PVar "ys") (EApp (EVar "stringToChars") (EVar "b"))) (DoLet false false (PVar "slips") (EIf (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (ELit (LInt 1)) (EApp (EApp (EApp (EVar "editsUpTo") (EVar "limit")) (EVar "xs")) (EVar "ys")))) (DoExpr (EIf (EBinOp "<=" (EVar "slips") (EVar "limit")) (EApp (EVar "Some") (EVar "slips")) (EVar "None")))))
 (DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool"))))

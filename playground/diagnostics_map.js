@@ -40,7 +40,7 @@ export function diagnosticsFromFiles(src, files) {
         from,
         to,
         severity: d.severity === 2 ? 'warning' : 'error',
-        message: d.message || '',
+        message: (d.message || '') + (d.help ? '\nhelp: ' + d.help : ''),
         source: d.source || 'medaka',
       });
     }
@@ -48,4 +48,55 @@ export function diagnosticsFromFiles(src, files) {
   // CM6 requires diagnostics sorted by `from`.
   out.sort((a, b) => a.from - b.from || a.to - b.to);
   return out;
+}
+
+// The same diagnostics as the page lists them: one entry for each mistake, in
+// source order, with its place as `medaka check` prints it (line from 1, column from
+// 0), its message, its code and its help line ('' when the compiler gave none).  Another place of a mistake already listed (`repeatOf`) is
+// left to the editor, which marks it.
+export function problemList(src, files) {
+  const starts = lineStarts(src);
+  const out = [];
+  for (const f of files || []) {
+    for (const d of f.diagnostics || []) {
+      if (d.repeatOf) continue;
+      const s = d.range && d.range.start;
+      const e = (d.range && d.range.end) || s;
+      out.push({
+        severity: d.severity === 2 ? 'warning' : 'error',
+        line: s ? s.line + 1 : null,
+        column: s ? s.character : null,
+        from: s ? lcToOffset(src, starts, s.line, s.character) : 0,
+        to: s ? lcToOffset(src, starts, e.line, e.character) : 0,
+        message: d.message || '',
+        help: d.help || '',
+        code: d.code || '',
+      });
+    }
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+// Codes with no entry in docs/reference/errors.md: each reports a fault of the
+// compiler, or a state the playground cannot reach. squiggle_test.mjs fails when
+// this list and the page disagree.
+export const UNEXPLAINED = new Set([
+  'E-AMBIGUOUS-DISPATCH', 'E-APPEND-UNROUTED', 'E-BYTEBLOCK-APPEND', 'E-DISPATCH-NO-IMPL',
+  'E-NO-MAIN', 'E-NOT-A-FUNCTION', 'E-PHYS-DUPLICATE', 'E-PHYS-SHAPE', 'E-PHYS-UNCHECKED',
+  'E-PHYS-UNDECLARED-FUNCREF', 'E-PHYS-UNDECLARED-TYPE', 'E-PHYS-UNDEFINED', 'E-VM-FAILURE',
+  'R-UNKNOWN-MODULE', 'T-INTERNAL-ORDINAL', 'T-INTERNAL-ROOT', 'T-INTERNAL-STAMP',
+  'T-MANIFEST-ENTRY', 'T-MANIFEST-INVALID', 'T-MANIFEST-WRAPPER', 'T-RESIDUAL', 'T-UNBOUND',
+  'T-UNKNOWN-CTOR',
+]);
+
+// Where the reference explains `code`, or null.
+export function explanationUrl(code) {
+  return code && !UNEXPLAINED.has(code) ? '/reference/errors#' + code.toLowerCase() : null;
+}
+
+// "1 error, 2 warnings", or 'no problems'.
+export function problemCount(problems) {
+  const count = (severity) => problems.filter((p) => p.severity === severity).length;
+  const part = (n, word) => (n ? [n + ' ' + word + (n === 1 ? '' : 's')] : []);
+  return [...part(count('error'), 'error'), ...part(count('warning'), 'warning')].join(', ') || 'no problems';
 }

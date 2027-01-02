@@ -4,12 +4,12 @@
 
 import eval.abort.{runtimePanic}
 import eval.canonical_path.{
-  confinePath, confineForms, ElementForm(..), resolveElement, canonPath
+  confinePath, confineForms, ElementForm(..), patternForm, canonPath
 }
 import eval.expr.{apply}
 import eval.file_place.{
-  Leaf(..), Held, Said(..), Authority(..), Judged(..), Spelt(..), endsInName,
-  heldElement, pointedOf, judge, spelt
+  Leaf(..), Held(..), Said(..), Authority(..), Judged(..), Spelt(..),
+  endsInName, heldElement, heldWithin, judge, spelt, walkStopped, writtenText
 }
 import eval.marshal.{tokenErr, unString}
 import eval.performed_log.{asEvaluator}
@@ -108,22 +108,29 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
   if any ((w, held, _, _) => w == write && held == grant) saved then
     apply thunk VUnit
   else
-    let held =
-      asEvaluator (_ => map (heldElement canonPath (workingDir ())) grant)
-    let taken = asEvaluator (_ => map (resolveElement True) grant)
-    let forms = if write then taken else readForms taken held
-    fileBounds := (write, grant, forms, held) :: saved
+    let around =
+      filterMap
+        ((w, elems, _, held) =>
+          if w == write && isNonEmptyL elems then Some held else None)
+        saved
+    let fix element =
+      heldWithin write around (heldElement canonPath (workingDir ()) element)
+    let held = asEvaluator (_ => map fix grant)
+    fileBounds := (write, grant, map (formOf write) held, held) :: saved
     let result = apply thunk VUnit
     fileBounds := saved
     result))
 
--- `mdk_file_bound_admits`: a read under a bound is admitted at the place an
--- element that was a link with no target pointed at when it was fixed.
-readForms : List ElementForm -> List Held -> List ElementForm
-readForms ((ExactForm followed named _) :: forms) (element :: held) =
-  ExactForm followed named (pointedOf element) :: readForms forms held
-readForms (form :: forms) (_ :: held) = form :: readForms forms held
-readForms forms _ = forms
+-- An element as a canonical form is compared with it (`mdk_file_bound_admits`):
+-- a read under a bound is admitted at the place an element that led to nothing
+-- through a link pointed at when it was fixed.
+formOf : Bool -> Held -> ElementForm
+formOf _ HeldAll = AdmitsAll
+formOf write (HeldExact _ followed named pointed) =
+  ExactForm followed named (if write then None else pointed)
+formOf _ (HeldPattern _ (Some dir) stem _) = patternForm dir stem
+formOf False (HeldPattern _ None stem (Some dir)) = patternForm dir stem
+formOf _ (HeldPattern _ None _ _) = PatternForm None None
 
 confined : Bool ->
   Confine ->
@@ -202,6 +209,24 @@ confineFileBounds write leaf grant path = asEvaluator
       Goes
     else
       confinedAs write leaf grant path (judge path leaf write asked))
+
+-- `mdk_stream_name_judged`: the name of an open stream.  Its file is held, so a
+-- name that leads to no file ends no stream: such a name, one the walk admits
+-- and one that is its own canonical form are judged by that form.  Any other
+-- is judged by the walk first, which that form cannot stand for.
+export
+confineStream : Bool ->
+  List String ->
+  String ->
+  <FileRead, FileWrite | e> Confined
+confineStream write grant path = asEvaluator (_ =>
+  let form = canonPath False path
+  let linkless = isSome form && form == writtenText (workingDir ()) path
+  let asked = if linkless then [] else authorities write grant
+  match if isEmptyL asked then Plain else judge path Followed write asked
+    Refused elems why => RefusedWith (refusalText path elems why)
+    HostFailed token said if not (walkStopped token) => FailsWith token said
+    _ => refusal (confineCanonical path write Followed grant path))
 
 -- What `judge` said of `path`, or of a part of it, as the call's answer.
 confinedAs : Bool ->
@@ -295,7 +320,8 @@ refusalText path elems why =
 -- `mdk_confine_canonical`: a path under /proc, or one of the names /dev has
 -- for the process's own descriptors, is judged by its canonical form.  A
 -- refusal names [shown]: the call's own path, of which [path] can be a part.
-export
+-- It is the refusal of the outermost authority that refuses, for the reason the
+-- runtime states.
 confineCanonical : String ->
   Bool ->
   Leaf ->
@@ -308,28 +334,24 @@ confineCanonical shown write leaf grant path =
       None
     else
       confinePath shown (leaf == AsEntry) grant path
-  match own
-    Some msg => Some msg
-    None => confineEnclosing shown write leaf path fileBounds.value
+  confineEnclosing shown write leaf path own fileBounds.value
 
 confineEnclosing : String ->
   Bool ->
   Leaf ->
   String ->
+  Option String ->
   List (Bool, List String, List ElementForm, List Held) ->
   <FileRead | e> Option String
-confineEnclosing shown write leaf path modes0 = go modes0
+confineEnclosing shown write leaf path own modes = go own modes
   where
-    go [] = None
-    go ((mode, grant, forms, _) :: rest) =
-      let refused =
-        if mode == write && isNonEmptyL grant then
-          confineForms shown (leaf == AsEntry) grant forms path
-        else
-          None
-      match refused
-        Some msg => Some msg
-        None => go rest
+    go refused [] = refused
+    go refused ((mode, grant, forms, _) :: rest) =
+      if mode /= write || isEmptyL grant then
+        go refused rest
+      else match confineForms shown (leaf == AsEntry) grant forms path
+        None => go refused rest
+        said => go said rest
 
 export
 refusal : Option String -> Confined

@@ -38,7 +38,8 @@ import tools.eval_props.{
   decodeEvalPropRows, decodeEvalPropPrefix, startEvalPropWorker,
   takeEvalPropBootstrap
 }
-import tools.probe_transcript.{abortLine, testSeedRef, runUnderSeed}
+import tools.probe_transcript.{abortLine, runningMedaka, timedOutText}
+import tools.probe_watch.{WatchFrom(..), runWatched}
 import tools.test_pins.{TargetPins}
 import tools.test_runner.{NamedTest(..), runOneTestEnv, uncapableExternsEnv}
 import support.util.{isNonEmptyL, joinNl, splitNl}
@@ -48,7 +49,7 @@ import json.{Json(..), asString, parse as parseJson, render}
 import args.{Args(..)}
 import driver.cli_diagnostics.{dieMsg}
 import list.{drop, indexed, zipWith}
-import string.{splitOnce, trimAscii}
+import string.{splitOnce, startsWith, trimAscii}
 import tools.test_decls.{rootTestsOf, uncapableExternsMsg}
 import tools.test_gate.{TestReportError, gateRefusal}
 import tools.test_options.{PhaseScope(..), TestOptions, hasInterpEngine}
@@ -117,17 +118,12 @@ interpretedDoctests options prelude target batch =
 -- process, so refs and memoized globals stay shared between them. A panic
 -- aborts the process: the rows it finished stand, the first request without one
 -- takes the abort detail, and the rest run in a fresh child with a fresh root
--- environment. The worker is the binary the user ran when this process is the
--- `medaka test` CLI (the one caller that adopts a run seed, `initTestSeed`), so
--- its verdicts are that binary's own. A frozen test entry that calls this
--- shared library is not the CLI: its worker is the CLI beside the caller's
--- stdlib root. Either way the worker reads that same stdlib root, which
+-- environment. The worker is the running `medaka` (`runningMedaka`), and it
+-- reads the caller's stdlib root, which
 -- `superviseEvalWorker` hands it as MEDAKA_ROOT; the environment never names
 -- the worker.
 propWorkerCli : String -> <IO> String
-propWorkerCli stdlibDir = match !testSeedRef
-  Some _ => executablePath ()
-  None => joinPath (dirOf stdlibDir) "medaka"
+propWorkerCli stdlibDir = runningMedaka (dirOf stdlibDir)
 
 appendWorkerRows : EvalWorkerRows -> EvalWorkerRows -> EvalWorkerRows
 appendWorkerRows (EvalWorkerRows props tests) (EvalWorkerRows moreProps moreTests) =
@@ -162,7 +158,8 @@ superviseEvalWorker medaka root target filterOpt requests0 = run requests0
     run requests =
       let argv =
         ["test", "--eval-worker"] ++ workerPositionals target filterOpt requests
-      match runUnderSeed (["MEDAKA_ROOT=\{root}", medaka] ++ argv)
+      let words = ["MEDAKA_ROOT=\{root}", medaka] ++ argv
+      match runWatched FromFirstMark words
         Err message =>
           workerRuntimeRequestRows
             requests
@@ -226,7 +223,10 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
         (workerRuntimeRequestRows
           [culprit]
           propDetail
-          "\{testDetail}; the abort happened while this \{requestNoun culprit} was running"),
+          (if startsWith "timed out: " testDetail then
+            testDetail
+          else
+            "\{testDetail}; the abort happened while this \{requestNoun culprit} was running")),
       later,
     )
 
@@ -240,9 +240,11 @@ workerAbortDetail summary code stderr =
   match splitOnce "[E-PANIC]: unbound identifier: " quoted
     Some (_, name) =>
       "the interpreter does not provide the extern `\{name}`, which the run reached; `medaka test --engines native` compiles it"
-    None =>
-      "\{summary} (exit \{intToString code})"
-        ++ (if quoted == "" then "" else " — \{quoted}")
+    None => match timedOutText quoted
+      Some text => text
+      None =>
+        "\{summary} (exit \{intToString code})"
+          ++ (if quoted == "" then "" else " — \{quoted}")
 
 requestNoun : EvalWorkerRequest -> String
 requestNoun (EvalExampleRequest _ _ _) = "example"
@@ -454,7 +456,7 @@ runEvalWorkerSource target nonce filterOpt requests inputs =
       treeUse = TreesAsWritten,
       examples = [],
       stdlibTrees = FromSource,
-      held = False,
+      held = _ => False,
     }
     match prepared
       Err err => evalWorkerDie (gateRefusal target err)
@@ -503,7 +505,7 @@ exampleTrees prelude target examples
         treeUse = TreesWithExamples,
         examples = examples,
         stdlibTrees = FromShippedFiles,
-        held = False,
+        held = _ => False,
       })
   | otherwise =
     let (batch, program) = singleExamplesResolved prelude target examples

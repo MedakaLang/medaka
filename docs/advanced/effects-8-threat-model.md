@@ -49,11 +49,11 @@ bound the body must fit. An effect cannot be hidden inside a function that
 claims not to have it:
 
 ```
-error: quiet.mdk:3:20: performs <Stderr> where only <> is allowed
+error: quiet.mdk:3:20: performs <Stderr> where only <> is allowed [T-EFFECT-LEAK]
   |
 3 |   let _ = ePutStrLn "tallying"
   |                     ^
-  help: `tally`'s signature declares no effects; write `<Stderr>` before its result type, or leave the signature off
+  help: `tally`'s signature declares no effects; write `<Stderr>` before its result type, or leave the signature off; `Stderr` comes from `ePutStrLn`
 ```
 
 This holds through callbacks, interfaces, and data that stores a function, which
@@ -69,7 +69,7 @@ do anything:
 
 ```
 $ medaka run --policy policy.toml wide.mdk
-error: wide.mdk:1:0: `main` performs <FileRead "/etc/hostname">, which the policy `policy.toml` does not grant; the policy grants FileRead "notes/*"
+error: wide.mdk:1:0: `main` performs <FileRead "/etc/hostname">, which the policy `policy.toml` does not grant; the policy grants FileRead "notes/*" [T-RUN-POLICY]
 ```
 
 The file paths a policy grants also bound the run itself, as real paths. A
@@ -155,11 +155,13 @@ gives in full:
   make the file through the link. A call on the link itself (`entryKind`,
   `readLink`, `removeFile`) follows nothing, so it is made. A name that
   simply does not exist inside the bound is `ENOENT`.
-- A permission that names one link exactly (`FileRead "cfg/latest"`) names
-  what the link leads to, wherever that is. When the link leads to no file as
+- A permission spelled through a link (`FileRead "cfg/latest"`, or
+  `FileRead "current/*"` where `current` is a link) names
+  what the link leads to, wherever that is. When the link leads to nothing as
   the bound is entered, a read is at the place the link points at: it finds
   no file until one is made there, and reads that file afterwards. When the
-  link is pointed elsewhere after that, the read is refused. On Linux the
+  link is pointed elsewhere after that, the read is refused, in the same
+  words whether or not anything is at the new place. On Linux the
   kernel has its own rule for a file made after the run starts
   ([chapter IX](effects-9-kernel-backstop.md)).
 - A name on the way that is absent, is no directory, or may not be searched

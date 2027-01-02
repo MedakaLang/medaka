@@ -1,4 +1,5 @@
 addCellHead	Decl	1/14
+aliasOccurrencesOf	Decl	1/14
 appArgExpr	Expr	2/43
 appArgLoc	Expr	2/43
 appCalleeExpr	Expr	2/43
@@ -11,6 +12,7 @@ bareDecl	Decl	1/14
 baseName	Expr	2/43
 buildsValue	Expr	8/43
 builtCtor	Expr	2/43
+checkAliasText	Decl	1/14
 checkDeclAuthorityUsesDecl	Decl	1/14
 checkEffectParamsDecl	Decl	2/14
 checkExternAliasesDecl	Decl	1/14
@@ -57,6 +59,7 @@ importLocReaching	Decl	1/14
 importedContextRows	Decl	2/14
 infer	Expr	31/43
 inferExpected	Expr	7/43
+inferHead	Expr	1/43
 inferOneIfaceDefaults	Decl	2/14
 inferTails	Expr	6/43
 interfaceRow	Decl	2/14
@@ -69,12 +72,12 @@ isEmptyStringLit	Expr	2/43
 isEvaluated	Expr	2/43
 isFallthrough	Expr	1/43
 isInterfaceDecl	Decl	2/14
-isLambda	Expr	1/43
 isLambda	Expr	2/43
 isOmittedElse	Expr	1/43
 isReference	Expr	1/43
 isSetIndexMethod	Expr	9/43
 isWholeGrant	Expr	1/43
+judgeAliasRhs	Decl	1/14
 lamUnderLoc	Expr	2/43
 leftmostPart	Expr	1/43
 methodConstraintNamesOfDecl	Decl	2/14
@@ -99,9 +102,11 @@ sourceBindingArity	Expr	6/43
 spineArguments	Expr	3/43
 spineNode	Expr	6/43
 tailDeclFaults	Decl	3/14
+takesAPartsValue	Expr	2/43
 takesEvidence	Expr	2/43
 tupleArgElems	Expr	2/43
 useModuleId	Decl	1/14
 valueReferences	Expr	8/43
 valueSpanLoc	Expr	4/43
 wholeDomainExpr	Expr	1/43
+writtenFunction	Expr	2/43

@@ -1,5 +1,5 @@
 # META
-source_lines=775
+source_lines=818
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for unit tests.
@@ -365,6 +365,20 @@ expectWithin expected actual eps =
   else
     Fail "expected \{a} within \{debug eps} of \{e}" e a
 
+-- The most characters of a searched text a failure message shows.
+searchedShown : Int
+searchedShown = 1000
+
+-- The text an assertion searched, rendered, from its start up to
+-- `searchedShown` characters.
+searched : String -> String
+searched text =
+  let extra = stringLength text - searchedShown
+  if extra <= 0 then
+    debug text
+  else
+    "\{debug (stringSlice 0 searchedShown text)} [\{intToString extra} later characters omitted]"
+
 missingTextNeedles : List String -> String -> List String
 missingTextNeedles needles actual =
   filter (needle => not (contains needle actual)) needles
@@ -372,20 +386,29 @@ missingTextNeedles needles actual =
 {- | Passes when `actual` contains every string in `needles`.
 
    An empty `needles` list passes. On failure the message names the first
-   missing string, and the operands are the full requirement and the text.
+   missing string and shows the text, cut when it is long, and the operands are
+   the full requirement and the whole text.
 
    > expectationTag (expectTextContainsAll ["alpha", "gamma"] "alpha beta gamma")
    "Pass"
    > expectationMessage (expectTextContainsAll ["alpha", "delta"] "alpha beta gamma")
-   "expected text containing \"delta\"" -}
+   "expected text containing \"delta\" but got \"alpha beta gamma\"" -}
 export
 expectTextContainsAll : List String -> String -> Expectation
 expectTextContainsAll needles actual =
   let expected = debug needles
   match missingTextNeedles needles actual
     [] => Pass expected actual
-    missing :: _ =>
-      Fail "expected text containing \{debug missing}" expected actual
+    missing :: _ => notContained missing expected actual
+
+-- The failure of a text that lacks `missing`, one string of the requirement
+-- `expected`.
+notContained : String -> String -> String -> Expectation
+notContained missing expected actual =
+  Fail
+    "expected text containing \{debug missing} but got \{searched actual}"
+    expected
+    actual
 
 lineContainsAll : List String -> String -> Bool
 lineContainsAll needles line = match missingTextNeedles needles line
@@ -396,12 +419,15 @@ lineContainsAll needles line = match missingTextNeedles needles line
 
    The strings must occur on the same line, in any order, so a source
    location and its diagnostic can be required together rather than found
-   in different parts of a report.
+   in different parts of a report. On failure the message shows the strings and
+   the text, cut when it is long.
 
    > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "error: file.mdk:3: bad type\nhelp")
    "Pass"
    > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "file.mdk:3:\nbad type")
-   "Fail" -}
+   "Fail"
+   > expectationMessage (expectLineContainsAll ["a", "b"] "a\nb")
+   "expected one line containing every string of [\"a\", \"b\"] but got \"a\\nb\"" -}
 export
 expectLineContainsAll : List String -> String -> Expectation
 expectLineContainsAll needles actual =
@@ -409,7 +435,10 @@ expectLineContainsAll needles actual =
   if any (lineContainsAll needles) (lines actual) then
     Pass expected actual
   else
-    Fail "expected one line containing every required string" expected actual
+    Fail
+      "expected one line containing every string of \{expected} but got \{searched actual}"
+      expected
+      actual
 
 {- | Passes when `actual` begins with `prefix` and contains every string in
    `needles`.
@@ -423,11 +452,13 @@ expectTextStartsWithAndContains : String -> List String -> String -> Expectation
 expectTextStartsWithAndContains prefix needles actual =
   let expected = "prefix \{debug prefix}, substrings \{debug needles}"
   if not (startsWith prefix actual) then
-    Fail "expected text starting with \{debug prefix}" expected actual
+    Fail
+      "expected text starting with \{debug prefix} but got \{searched actual}"
+      expected
+      actual
   else match missingTextNeedles needles actual
     [] => Pass expected actual
-    missing :: _ =>
-      Fail "expected text containing \{debug missing}" expected actual
+    missing :: _ => notContained missing expected actual
 
 -- Strips a trailing "()" suffix if present, else drops the last line when
 -- it is exactly "0" (the auto-printed Unit value or exit code a probe's last
@@ -704,7 +735,19 @@ goTests ((name, thunk) :: rest) passed failed = match thunk ()
 {- | Runs a list of named tests, printing each result and a summary.
 
    Each test is a name and a function from `Unit` to an `Expectation`.
-   Returns `True` when every test passes. -}
+   Returns `True` when every test passes.
+
+   ```medaka
+   import test as Test
+   import test.{expectEqual}
+
+   main =
+     let passed = Test.run [
+       ("adds", _ => expectEqual 5 (2 + 3)),
+       ("joins", _ => expectEqual "ab" ("a" ++ "b")),
+     ]
+     exit (if passed then 0 else 1)
+   ``` -}
 export
 run : List (String, Unit -> Expectation) -> <Stdout> Bool
 run tests = goTests tests 0 0
@@ -836,16 +879,22 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
 (DFunDef false "expectNone" ((PVar "o")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "o"))) (DoExpr (EMatch (EVar "o") (arm (PCon "None") () (EApp (EApp (EVar "Pass") (ELit (LString "None"))) (EVar "a"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected None but got ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (ELit (LString "None"))) (EVar "a")))))))
 (DTypeSig true "expectWithin" (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyCon "Expectation")))))
 (DFunDef false "expectWithin" ((PVar "expected") (PVar "actual") (PVar "eps")) (EBlock (DoLet false false (PVar "e") (EApp (EVar "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "approxEq") (EVar "expected")) (EVar "actual")) (EVar "eps")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " within "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "eps")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "e")) (EVar "a"))))))
+(DTypeSig false "searchedShown" (TyCon "Int"))
+(DFunDef false "searchedShown" () (ELit (LInt 1000)))
+(DTypeSig false "searched" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "searched" ((PVar "text")) (EBlock (DoLet false false (PVar "extra") (EBinOp "-" (EApp (EVar "stringLength") (EVar "text")) (EVar "searchedShown"))) (DoExpr (EIf (EBinOp "<=" (EVar "extra") (ELit (LInt 0))) (EApp (EVar "debug") (EVar "text")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "searchedShown")) (EVar "text"))))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "extra")))) (ELit (LString " later characters omitted]")))))))
 (DTypeSig false "missingTextNeedles" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "missingTextNeedles" ((PVar "needles") (PVar "actual")) (EApp (EApp (EVar "filter") (ELam ((PVar "needle")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "needle")) (EVar "actual"))))) (EVar "needles")))
 (DTypeSig true "expectTextContainsAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Expectation"))))
-(DFunDef false "expectTextContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EVar "debug") (EVar "needles"))) (DoExpr (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected text containing ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "missing")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")))))))
+(DFunDef false "expectTextContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EVar "debug") (EVar "needles"))) (DoExpr (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "notContained") (EVar "missing")) (EVar "expected")) (EVar "actual")))))))
+(DTypeSig false "notContained" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Expectation")))))
+(DFunDef false "notContained" ((PVar "missing") (PVar "expected") (PVar "actual")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected text containing ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "missing")))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EVar "searched") (EVar "actual")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")))
 (DTypeSig false "lineContainsAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "lineContainsAll" ((PVar "needles") (PVar "line")) (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "line")) (arm (PList) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "expectLineContainsAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Expectation"))))
-(DFunDef false "expectLineContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EVar "debug") (EVar "needles"))) (DoExpr (EIf (EApp (EApp (EVar "any") (EApp (EVar "lineContainsAll") (EVar "needles"))) (EApp (EVar "lines") (EVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")) (EApp (EApp (EApp (EVar "Fail") (ELit (LString "expected one line containing every required string"))) (EVar "expected")) (EVar "actual"))))))
+(DFunDef false "expectLineContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EVar "debug") (EVar "needles"))) (DoExpr (EIf (EApp (EApp (EVar "any") (EApp (EVar "lineContainsAll") (EVar "needles"))) (EApp (EVar "lines") (EVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected one line containing every string of ")) (EApp (EVar "$core.display") (EVar "expected"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EVar "searched") (EVar "actual")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual"))))))
 (DTypeSig true "expectTextStartsWithAndContains" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Expectation")))))
-(DFunDef false "expectTextStartsWithAndContains" ((PVar "prefix") (PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "prefix ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "prefix")))) (ELit (LString ", substrings "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "needles")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected text starting with ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "prefix")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")) (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected text containing ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "missing")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual"))))))))
+(DFunDef false "expectTextStartsWithAndContains" ((PVar "prefix") (PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "prefix ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "prefix")))) (ELit (LString ", substrings "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "needles")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected text starting with ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "prefix")))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EVar "searched") (EVar "actual")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")) (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "notContained") (EVar "missing")) (EVar "expected")) (EVar "actual"))))))))
 (DTypeSig false "normalizeTrailingUnit" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "normalizeTrailingUnit" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "()"))) (EVar "s")) (arm (PCon "Some" (PVar "s2")) () (EVar "s2")) (arm (PCon "None") () (EMatch (EApp (EVar "last") (EApp (EVar "lines") (EVar "s"))) (arm (PCon "Some" (PLit (LString "0"))) () (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "0"))) (EVar "s")))) (arm PWild () (EVar "s"))))))
 (DTypeSig false "remainingCountMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -972,16 +1021,22 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
 (DFunDef false "expectNone" ((PVar "o")) (EBlock (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "o"))) (DoExpr (EMatch (EVar "o") (arm (PCon "None") () (EApp (EApp (EVar "Pass") (ELit (LString "None"))) (EVar "a"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected None but got ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (ELit (LString "None"))) (EVar "a")))))))
 (DTypeSig true "expectWithin" (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyCon "Expectation")))))
 (DFunDef false "expectWithin" ((PVar "expected") (PVar "actual") (PVar "eps")) (EBlock (DoLet false false (PVar "e") (EApp (EMethodRef "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "approxEq") (EVar "expected")) (EVar "actual")) (EVar "eps")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " within "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "eps")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "e")) (EVar "a"))))))
+(DTypeSig false "searchedShown" (TyCon "Int"))
+(DFunDef false "searchedShown" () (ELit (LInt 1000)))
+(DTypeSig false "searched" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "searched" ((PVar "text")) (EBlock (DoLet false false (PVar "extra") (EBinOp "-" (EApp (EVar "stringLength") (EVar "text")) (EVar "searchedShown"))) (DoExpr (EIf (EBinOp "<=" (EVar "extra") (ELit (LInt 0))) (EApp (EMethodRef "debug") (EVar "text")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "searchedShown")) (EVar "text"))))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "extra")))) (ELit (LString " later characters omitted]")))))))
 (DTypeSig false "missingTextNeedles" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "missingTextNeedles" ((PVar "needles") (PVar "actual")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "needle")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "needle")) (EVar "actual"))))) (EVar "needles")))
 (DTypeSig true "expectTextContainsAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Expectation"))))
-(DFunDef false "expectTextContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EMethodRef "debug") (EVar "needles"))) (DoExpr (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected text containing ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "missing")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")))))))
+(DFunDef false "expectTextContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EMethodRef "debug") (EVar "needles"))) (DoExpr (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "notContained") (EVar "missing")) (EVar "expected")) (EVar "actual")))))))
+(DTypeSig false "notContained" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Expectation")))))
+(DFunDef false "notContained" ((PVar "missing") (PVar "expected") (PVar "actual")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected text containing ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "missing")))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EVar "searched") (EVar "actual")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")))
 (DTypeSig false "lineContainsAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "lineContainsAll" ((PVar "needles") (PVar "line")) (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "line")) (arm (PList) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "expectLineContainsAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Expectation"))))
-(DFunDef false "expectLineContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EMethodRef "debug") (EVar "needles"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "lineContainsAll") (EVar "needles"))) (EApp (EVar "lines") (EVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")) (EApp (EApp (EApp (EVar "Fail") (ELit (LString "expected one line containing every required string"))) (EVar "expected")) (EVar "actual"))))))
+(DFunDef false "expectLineContainsAll" ((PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EApp (EMethodRef "debug") (EVar "needles"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "lineContainsAll") (EVar "needles"))) (EApp (EVar "lines") (EVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected one line containing every string of ")) (EApp (EVar "$core.display") (EVar "expected"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EVar "searched") (EVar "actual")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual"))))))
 (DTypeSig true "expectTextStartsWithAndContains" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Expectation")))))
-(DFunDef false "expectTextStartsWithAndContains" ((PVar "prefix") (PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "prefix ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "prefix")))) (ELit (LString ", substrings "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "needles")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected text starting with ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "prefix")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")) (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected text containing ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "missing")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual"))))))))
+(DFunDef false "expectTextStartsWithAndContains" ((PVar "prefix") (PVar "needles") (PVar "actual")) (EBlock (DoLet false false (PVar "expected") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "prefix ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "prefix")))) (ELit (LString ", substrings "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "needles")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected text starting with ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "prefix")))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EVar "searched") (EVar "actual")))) (ELit (LString "")))) (EVar "expected")) (EVar "actual")) (EMatch (EApp (EApp (EVar "missingTextNeedles") (EVar "needles")) (EVar "actual")) (arm (PList) () (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual"))) (arm (PCons (PVar "missing") PWild) () (EApp (EApp (EApp (EVar "notContained") (EVar "missing")) (EVar "expected")) (EVar "actual"))))))))
 (DTypeSig false "normalizeTrailingUnit" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "normalizeTrailingUnit" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "()"))) (EVar "s")) (arm (PCon "Some" (PVar "s2")) () (EVar "s2")) (arm (PCon "None") () (EMatch (EApp (EVar "last") (EApp (EVar "lines") (EVar "s"))) (arm (PCon "Some" (PLit (LString "0"))) () (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "0"))) (EVar "s")))) (arm PWild () (EVar "s"))))))
 (DTypeSig false "remainingCountMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))

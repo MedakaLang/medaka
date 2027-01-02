@@ -2,10 +2,19 @@
 
 Medaka is a small functional language for everyday programming. It has algebraic
 data types, pattern matching that the compiler checks for completeness, type
-inference, interfaces for overloading, and an effect system that records in a
-function's type what that function is allowed to touch. Programs compile to native
-code through LLVM or to WebAssembly, and the compiler, formatter, linter, test
-runner, and language server all live in one `medaka` binary.
+inference, and interfaces for overloading. Programs compile to native code through
+LLVM or to WebAssembly, and the compiler, formatter, linter, test runner, and
+language server all live in one `medaka` binary.
+
+A function's type also records its effects: what it may do outside the program, and
+to which files or hosts. Given the type
+`String -> <FileRead "config/*"> Result String Config`, you know without reading the
+body that the function reads only files under `config/` and never touches the
+network. You can use that to decide whether to run code you did not write, such as a
+package or the output of a coding agent.
+
+Medaka is experimental (0.1.0 preview). The language and its library still change
+between commits, and you [install it by building from source](install.md).
 
 This guide is for people who already know how to program in some language. It does
 not assume which one. It teaches how things are done in Medaka rather than
@@ -14,6 +23,14 @@ programming from scratch, so it moves quickly and skips the parts you already kn
 > **Coming from Haskell or OCaml?** You already have most of the concepts. The
 > [delta sheet](haskell-ocaml-delta.md) lists the places where the spelling or the
 > rules differ, and you can skim the rest of the guide.
+>
+> **Coming from Python?** The [table of idioms](from-python.md) puts common Python and
+> shell lines beside their Medaka form. There are pages for [Rust](from-rust.md) and
+> [TypeScript](from-typescript.md) too.
+
+[Medaka in one page](one-page.md) has the syntax, the everyday library names and the
+effect labels together, to keep open while you write your first programs.
+[Recipes](recipes.md) has complete programs for common jobs.
 
 ## A first look
 
@@ -43,8 +60,8 @@ Reading it top to bottom: `Expense` is a type with three constructors. `cost` is
 function written as three clauses, one per constructor. `main` builds a list, sends it
 through `map` and `sum` with the pipe operator, and prints two lines using string
 interpolation. Each of those gets a chapter. The expense tracker comes back throughout
-the guide as its running example, and by chapter 8 it reads its data from a file and
-parses it.
+the guide as its running example: chapter 7 reads the log from a file, and chapter 8
+parses its lines.
 
 ## What you get
 
@@ -87,8 +104,8 @@ The chapters build on each other, so the first time through, read them in order.
    files.
 10. [Tooling & Workflow](10-tooling-and-workflow.md). The `check`, `fmt`, `lint`,
     and `test` loop.
-11. [Writing a script in Medaka](11-writing-scripts.md). Four worked scripts, the
-    mistakes that cost a failed run, and a sheet of Python and shell idioms.
+11. [Writing a script in Medaka](11-writing-scripts.md). Worked scripts, and the
+    mistakes that are easy to make the first time.
 
 When you have finished, [Advanced Topics](../advanced/00-about.md) goes deeper
 into one feature at a time, starting with effects.

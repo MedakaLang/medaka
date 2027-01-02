@@ -1,0 +1,303 @@
+-- Tests of `types.tc_effect_origin`: which function the help of an effect report says a
+-- label comes from.  Each program is checked whole, since the functions are found in the
+-- tree by the types a module's check gives their names.
+
+import driver.diagnostic_value.{Diag(..), Severity(..)}
+import driver.diagnostics.{analyzeProjectReport, freshLoad, openQuery}
+import driver.stdlib_exports.{noStdlibExports}
+import frontend.ast.{Loc(..)}
+import support.util.{joinNl}
+import list.{sort}
+import test_process.{withScratchDir}
+import test.{Expectation, expectAll, expectEqual, fail}
+
+-- [wanted] is the line and column of each error of the program [ls], with its help.
+helps : List String -> List (Int, Int, Option String) -> <IO> Expectation
+helps ls wanted = withScratchDir (dir => match errorsIn dir ls
+  Err e => fail e
+  Ok errs => expectEqual wanted errs)
+
+errorsIn : String ->
+  List String ->
+  <IO> Result String (List (Int, Int, Option String))
+errorsIn dir ls = do
+  writeFile "\{dir}/main.mdk" (joinNl ls)
+  runtime <- readFile "stdlib/runtime.mdk"
+  core <- readFile "stdlib/core.mdk"
+  let (_, results) =
+    analyzeProjectReport
+      noStdlibExports
+      (openQuery
+        (freshLoad (_ => None) "\{dir}/main.mdk" [dir, "stdlib"] runtime core))
+  Ok (sort (map errorRow (filter isError (flatMap snd results))))
+
+isError : Diag -> Bool
+isError (Diag severity _ _ _ _ _ _) = severity == SevError
+
+errorRow : Diag -> (Int, Int, Option String)
+errorRow (Diag _ _ _ loc help _ _) = match loc
+  Some (Loc _ line col _ _) => (line, col, help)
+  None => (0, 0, help)
+
+-- `apply` takes a function that performs nothing.
+apply : List String
+apply = ["apply : (Int -> Int) -> Int", "apply f = f 1", ""]
+
+test "a function that takes its effects from its body is named with what brings the label there" = helps
+  (apply
+    ++ [
+      "helper x =",
+      "  println \"working\"",
+      "  x",
+      "",
+      "main = println (apply helper)",
+    ])
+  [
+    (
+      8,
+      22,
+      Some
+        "`Stdout` comes from `helper`, through `println`, and the type of `apply` does not allow it there",
+    ),
+  ]
+
+test "a label the call around the place brings is laid to the head of that call" =
+  helps
+    [
+      "import async.{Async, timeout}",
+      "import time.duration as Duration",
+      "",
+      "task : Async <> Unit",
+      "task = deferPure ()",
+      "",
+      "bounded : Async <> (Option Unit)",
+      "bounded = timeout (Duration.seconds 1) task",
+    ]
+    [
+      -- At `timeout` itself: the place names the function already.
+      (8, 10, None),
+      (
+        8,
+        39,
+        Some
+          "`Clock` comes from `timeout`, and the signature of `bounded` does not allow it there",
+      ),
+    ]
+
+test "a row in the type returned is told from the row of the function" =
+  let stamp = [
+    "import async.{Async}",
+    "import time.instant as Instant",
+    "",
+    "stamp : Instant.Instant -> Async <Clock | e> Unit",
+    "stamp _ = deferPure ()",
+    "",
+  ]
+  expectAll [
+    helps
+      (stamp
+        ++ [
+          "go : Unit -> Async <Clock | e> Unit",
+          "go _ = stamp (Instant.now ())",
+        ])
+      [
+        (
+          8,
+          26,
+          Some
+            "`go`'s signature declares no effects before its result: `<Clock | e>` is what running the `Async` performs, and `<Clock>` is performed while making it; write `<Clock>` before the result type, or make the call a step of the `Async`, as in `liftIO (_ => ...)`, or leave the signature off; `Clock` comes from `Instant.now`",
+        ),
+      ],
+    helps
+      (stamp
+        ++ [
+          "go : Unit -> <Clock> Async <Clock | e> Unit",
+          "go _ = stamp (Instant.now ())",
+        ])
+      [],
+  ]
+
+test "a signature with no row anywhere is told it declares no effects" =
+  helps
+    ["shout : String -> Int", "shout s =", "  println s", "  1"]
+    [
+      (
+        3,
+        10,
+        Some
+          "`shout`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off; `Stdout` comes from `println`",
+      ),
+    ]
+
+-- The row holds the label and the value is out of its bound: no function brought it.
+test "a label the place allows under another bound is laid to no function" =
+  helps
+    [
+      "reader : (p : String) -> <FileRead p> Int",
+      "reader _ = 1",
+      "",
+      "g : Unit -> <FileRead \"cfg/*\"> Int",
+      "g _ = reader \"etc/a\"",
+    ]
+    [
+      (
+        5,
+        13,
+        Some
+          "`g`'s signature declares <FileRead \"cfg/*\">, and a signature names every effect its body performs",
+      ),
+    ]
+
+test "labels that come from one function are told of together" =
+  helps
+    [
+      "both : Int -> <Stdout, Stderr> Int",
+      "both n = n",
+      "",
+      "h : Unit -> Int",
+      "h _ = both 1",
+    ]
+    [
+      (
+        5,
+        11,
+        Some
+          "`h`'s signature declares no effects; write `<Stderr, Stdout>` before its result type, or leave the signature off; `Stderr`, `Stdout` come from `both`",
+      ),
+    ]
+
+-- As above, with a `>` in the bound that stands first in the row allowed.
+test "a bound that holds the sign that ends a row hides no label after it" =
+  helps
+    [
+      "reader : (p : String) -> <FileRead p> Int",
+      "reader _ = 1",
+      "",
+      "g : Unit -> <Exec \"a>b\", FileRead \"cfg/*\"> Int",
+      "g _ = reader \"etc/a\"",
+    ]
+    [
+      (
+        5,
+        13,
+        Some
+          "`g`'s signature declares <Exec \"a>b\", FileRead \"cfg/*\">, and a signature names every effect its body performs",
+      ),
+    ]
+
+-- ── a bound a local function loses ────────────────────────────────────────
+
+childrenOf : List String
+childrenOf = [
+  "import fs.{listDir}",
+  "",
+  "top : (root : String @FileRead*) -> <FileRead root> List (String @root)",
+]
+
+underNote : Option String
+underNote =
+  Some
+    "what the local function `under` returns is not read, so it keeps no bound; write it as a lambda where it is used, or as a top-level function that takes `root` and returns a `String @root`; or widen the declared row to the label bare"
+
+extendNote : String
+extendNote =
+  "build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`, since the argument may be a directory spelled with no `/` at its end"
+
+test "a local function that builds the value from the root is named, and how to keep the bound" = expectAll
+  [
+    helps
+      (childrenOf
+        ++ [
+          "top root = map under (resultOr [] (listDir root))",
+          "  where",
+          "    under name = \"\\{root}/\\{name}\"",
+        ])
+      [(4, 11, underNote)],
+    helps
+      (childrenOf
+        ++ [
+          "top root =",
+          "  let under = name => root ++ \"/\" ++ name",
+          "  map under (resultOr [] (listDir root))",
+        ])
+      [(6, 2, underNote)],
+  ]
+
+test "the lambda and the top-level function the help names are accepted" = expectAll
+  [
+    helps
+      (childrenOf
+        ++ [
+          "top root = map (name => \"\\{root}/\\{name}\") (resultOr [] (listDir root))",
+        ])
+      [],
+    helps
+      (childrenOf
+        ++ [
+          "top root = map (under root) (resultOr [] (listDir root))",
+          "",
+          "under : (root : String @FileRead*) -> String -> String @root",
+          "under root name = \"\\{root}/\\{name}\"",
+        ])
+      [],
+  ]
+
+-- A lambda or a top-level function of these texts is refused too.
+test "a local function whose text leaves the root gets the help of any other value" = helps
+  (childrenOf
+    ++ [
+      "top root = map under (resultOr [] (listDir root))",
+      "  where",
+      "    under name = \"\\{root}/../\\{name}\"",
+    ])
+  [(4, 11, Some "\{extendNote}; or widen the declared row to the label bare")]
+
+test "a value out of its bound beside a local function that is not at the place keeps its help" = helps
+  (childrenOf
+    ++ [
+      "top root = map (name => root ++ name) (resultOr [] (listDir root))",
+      "  where",
+      "    under name = \"\\{root}/\\{name}\"",
+    ])
+  [(4, 21, Some "\{extendNote}; or widen the declared row to the label bare")]
+
+-- The use in `top` reaches what the function does, so it is not told of again.
+test "a local function that calls itself under its root is told its calls share one root" = helps
+  (childrenOf
+    ++ [
+      "top root = names 2 root",
+      "  where",
+      "    names : Int -> (r : String @FileRead*) -> <FileRead r> List (String @r) = n r =>",
+      "      if n > 0 then flatMap (name => names (n - 1) \"\\{r}/\\{name}\") (resultOr [] (listDir r)) else [r]",
+    ])
+  [
+    (
+      6,
+      82,
+      Some
+        "`names` is a local function that calls itself with another `r`, and the calls a local function makes to itself share one; write `names` as a top-level function with the same signature; or widen the declared row to the label bare",
+    ),
+  ]
+
+test "the same function at the top level, and a local one that calls itself at the same root, are accepted" = expectAll
+  [
+    helps
+      (childrenOf
+        ++ [
+          "top root = names 2 root",
+          "",
+          "names : Int -> (r : String @FileRead*) -> <FileRead r> List (String @r)",
+          "names n r =",
+          "  if n > 0 then flatMap (name => names (n - 1) \"\\{r}/\\{name}\") (resultOr [] (listDir r)) else [r]",
+        ])
+      [],
+    helps
+      (childrenOf
+        ++ [
+          "top root = names 2 root",
+          "  where",
+          "    names : Int -> (r : String @FileRead*) -> <FileRead r> List (String @r) = n r =>",
+          "      if n > 0 then flatMap (_ => names (n - 1) r) (resultOr [] (listDir r)) else [r]",
+        ])
+      [],
+  ]

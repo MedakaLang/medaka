@@ -1,10 +1,10 @@
 running doctests in test/compiler_test_fixtures/mixed.mdk
-  ok   test/compiler_test_fixtures/mixed.mdk:4: double 21
-  FAIL test/compiler_test_fixtures/mixed.mdk:10: triple 2
+  ok   test/compiler_test_fixtures/mixed.mdk: double 21
+  FAIL test/compiler_test_fixtures/mixed.mdk: triple 2
        expected: 7
          actual: 6
      differs at: character 1, U+0037 expected and U+0036 actual
-  ok   test/compiler_test_fixtures/mixed.mdk:16: addOne 4
+  ok   test/compiler_test_fixtures/mixed.mdk: addOne 4
 
 test/compiler_test_fixtures/mixed.mdk: 2/3 passed (1 failed, 0 errors)
 Testing "double is add-to-self" [eval] ... OK (100 tests passed)

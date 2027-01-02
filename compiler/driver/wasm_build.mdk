@@ -14,7 +14,7 @@ import driver.kept_ir.{effectiveKeepIr, keepIrOutcome, keptIrPath}
 import driver.link_inputs.{EntryPlace(..), judgedFirst}
 import driver.emitter_call.{
   askedEnvelope, stripTrailingUnit, underNoProfile, dropTrailingNewline,
-  forwardEmitterStderr, withStrictEmit, runEmitterFor
+  forwardEmitterStderr, runEmitterFor
 }
 import support.path.{hostTextAt, dirOf, baseOf, chopExt, joinPath}
 import support.util.{envOr}
@@ -61,9 +61,8 @@ runBuildWasmIn run = runBuildWasmRootsGo { run |
 
 -- The wasm twin of `runBuildNativeRoots`, for `medaka test`'s wasm engine: its
 -- synthesized entry sits in a scratch dir, so `boExtraRoots` carries the real
--- project's roots, `boRealTarget` the file the entry stands for, and
--- `boStrictEmit` arms `MEDAKA_STRICT=1` for the emitter child.  Like the native
--- entry it runs under no target profile.
+-- project's roots, and `boRealTarget` the file the entry stands for.  Like the
+-- native entry it runs under no target profile.
 export
 runBuildWasmRoots : BuildPaths ->
   String ->
@@ -118,48 +117,42 @@ runBuildWasmRootsGo run =
       else match probeWasmTools ()
         None =>
           buildErr "error: wasm-tools not found on PATH; \{wasmToolsRemedy}"
-        Some _ =>
-          let (emitProg, emitArgs) =
-            if options.boStrictEmit then
-              withStrictEmit wasmEmitter emitArgsBase
-            else
-              (wasmEmitter, emitArgsBase)
-          match runEmitterFor run diagPath emitProg emitArgs
-            Err e =>
+        Some _ => match runEmitterFor run diagPath wasmEmitter emitArgsBase
+          Err e =>
+            buildErr
+              "error: could not run the wasm emitter `\{wasmEmitter}`: \{e}\{otherEmitterNote wasmEmitter}"
+          Ok (code, watRaw, emitRaw) =>
+            let emitErr = forwardStageLines emitRaw
+            let envelope = askedEnvelope frontGate diagPath
+            if code == emitDiagExitCode then
+              refusedWith envelope (dropTrailingNewline emitErr)
+            else if code /= 0 then
               buildErr
-                "error: could not run the wasm emitter `\{wasmEmitter}`: \{e}"
-            Ok (code, watRaw, emitRaw) =>
-              let emitErr = forwardStageLines emitRaw
-              let envelope = askedEnvelope frontGate diagPath
-              if code == emitDiagExitCode then
-                refusedWith envelope (dropTrailingNewline emitErr)
-              else if code /= 0 then
+                "error: wasm emitter failed compiling \{inputAbs}\n\{emitErr}\{otherEmitterNote wasmEmitter}"
+            else
+              forwardEmitterStderr options.boQuietEmit emitErr
+              let wat = stripTrailingUnit watRaw
+              if stringLength wat == 0 then
                 buildErr
-                  "error: wasm emitter failed compiling \{inputAbs}\n\{emitErr}"
-              else
-                forwardEmitterStderr options.boQuietEmit emitErr
-                let wat = stripTrailingUnit watRaw
-                if stringLength wat == 0 then
-                  buildErr
-                    "error: wasm emitter produced empty WAT for \{inputAbs}\n\{emitErr}"
-                else match writeFile watPath wat
-                  Err e => buildErr (couldNotWrite "WAT" e)
-                  Ok _ =>
-                    -- Copied after the assembly, as the native build copies its IR after the link.
-                    let res =
-                      flatMap
-                        (r => match writeEdgeLoader root outPath
-                          Some e => buildErr e
-                          None => Ok r)
-                        (wasmAssemble watPath outPath inputAbs)
-                    let (keptIr, keepNotes) =
-                      if effectiveKeepIr options.boKeepIr then
-                        keepIrOutcome (keptIrPath TWasm outPath) wat
-                      else
-                        (None, [])
-                    withEnvelopeOk
-                      envelope
-                      (withBuildNotes keptIr "" keepNotes res)
+                  "error: wasm emitter produced empty WAT for \{inputAbs}\n\{emitErr}\{otherEmitterNote wasmEmitter}"
+              else match writeFile watPath wat
+                Err e => buildErr (couldNotWrite "WAT" e)
+                Ok _ =>
+                  -- Copied after the assembly, as the native build copies its IR after the link.
+                  let res =
+                    flatMap
+                      (r => match writeEdgeLoader root outPath
+                        Some e => buildErr e
+                        None => Ok r)
+                      (wasmAssemble watPath outPath inputAbs)
+                  let (keptIr, keepNotes) =
+                    if effectiveKeepIr options.boKeepIr then
+                      keepIrOutcome (keptIrPath TWasm outPath) wat
+                    else
+                      (None, [])
+                  withEnvelopeOk
+                    envelope
+                    (withBuildNotes keptIr "" keepNotes res)
 
 -- Whether `wasm-tools` can be run.
 probeWasmTools : Unit -> <IO> Option Unit
@@ -180,7 +173,22 @@ toolReachable tool = match runCommand tool ["--version"]
 export
 wasmEmitterUnset : String -> String
 wasmEmitterUnset verb =
-  "\{verb} needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path"
+  "\{verb} needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to the path of test/bin/\{wasmEmitterProgram}"
+
+-- The one program of that script's that takes the arguments a build gives.
+wasmEmitterProgram : String
+wasmEmitterProgram = "wasm_emit_modules_main"
+
+-- What a failed run adds when MEDAKA_WASM_EMITTER names a program of another
+-- name: one that reads its arguments differently fails on the program it is
+-- given, and its message names no emitter.
+export
+otherEmitterNote : String -> String
+otherEmitterNote path =
+  if baseOf path == wasmEmitterProgram then
+    ""
+  else
+    "\nnote: MEDAKA_WASM_EMITTER names `\{path}`; a build needs `\{wasmEmitterProgram}`, which `sh test/wasm/build_wasm_oracle.sh` writes to test/bin/"
 
 export
 wasmEmitterMissing : String -> String

@@ -842,6 +842,7 @@ def narrowPat (i : Nat) : Pat → Pat
   | .pre [] => .pre (s "cfg/")
   | .pre t => [Pat.exact t, .exact (t ++ ['a']), .pre (t ++ ['a'])][i % 3]!
   | .exact t => .exact (t ++ ['x'])
+  | .dir d => .dir (d ++ ['/', 'a'])
 
 inductive Mut where
   | dropOut | dropLit | narrowLit | dropVar | dropTail | qualRes | swapRows | toVar | addOut
@@ -1314,6 +1315,7 @@ def cap : Nat := 4096
 def Pat.admits : Pat → Str → Bool
   | .exact t, p => t == p && p.length < cap
   | .pre t, p => t.isPrefixOf p
+  | .dir d, p => Path.admits d p
 
 /-- Whether a request is outside a row with no variable. -/
 def outside (r : Row) : Ev → Bool

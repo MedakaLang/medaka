@@ -1,8 +1,8 @@
 # META
-source_lines=1988
+source_lines=2098
 stages=DESUGAR,MARK
 # SOURCE
-{- | Operations on `String`.
+{- | Operations on text: splitting, joining, searching, replacing and trimming.
 
    A string is an immutable sequence of Unicode codepoints, and a `Char` is
    one codepoint. Positions and lengths count codepoints, not bytes and not
@@ -15,7 +15,10 @@ stages=DESUGAR,MARK
 
    The tests on one character, such as `char.isDigit`, are in `char`. A
    number is read from text and written as text by its own module:
-   `int.parse`, `int.toString`, `float.parse`, `float.toFixed`. -}
+   `int.parse`, `int.toString`, `float.parse`, `float.toFixed`.
+
+   The guide's [section on strings](../guide/06-working-with-data.md#strings)
+   covers splitting, joining, trimming and interpolation. -}
 
 -- Performance posture: under the hood this module favors what the machine
 -- likes, a contiguous `Array Char` with O(1) indexing and the direct string
@@ -37,7 +40,7 @@ stages=DESUGAR,MARK
 -- List/Array duals: `arrayFromList` and the prelude's `toList` convert in one call.
 
 import core.{Ordering(..), Option}
-import char.{isDigit, isSpace, isUpperAscii}
+import char.{isAlphaNumAscii, isDigit, isSpace, isUpperAscii}
 import seq.{Seq, unfold}
 
 -- `Debug String`/`Debug Char` and the other primitive instances live in the
@@ -680,6 +683,108 @@ replaceExactly count old new s =
   else
     Err (occurrenceError count old s found)
 
+{- | The string with every occurrence of the word `old` replaced by `new`,
+   provided there are exactly `count`.
+
+   An occurrence counts when no ASCII letter, digit or `_` runs on from it: a
+   longer word that holds `old` is not counted and stays. An end of `old` that
+   is none of these itself needs nothing beside it. `Err` when the count is
+   another, which also says how many occurrences are inside longer words.
+
+   > replaceWordExactly 2 "n" "m" "n + n in"
+   Ok "m + m in"
+   > replaceWordExactly 1 "cat" "dog" "concat cats"
+   Err "expected 1 occurrence of the word `cat`, found 0, and 2 inside longer words"
+   > replaceWordExactly 1 "--old" "--new" "a --old b"
+   Ok "a --new b" -}
+export
+replaceWordExactly : Int -> String -> String -> String -> Result String String
+replaceWordExactly count old new s = go (if old == "" then [s] else split old s) "" 0 0 []
+  where
+    -- The pieces are what is between the occurrences of `old`. `left` is the
+    -- text before the next piece, read when the piece is empty. `acc` holds
+    -- the output so far, latest first.
+    go (piece :: rest@(next :: others)) left found held acc =
+      let before = if piece == "" then left else piece
+      let after = if next == "" && not (isEmpty others) then old else next
+      if joinsWord before old || joinsWord old after then
+        go rest old found (held + 1) (old :: piece :: acc)
+      else
+        go rest old (found + 1) held (new :: piece :: acc)
+    go pieces _ found held acc =
+      if found == count then
+        Ok (stringConcat (reversedList acc ++ pieces))
+      else
+        Err (wordCountError count old found held)
+
+wordCountError : Int -> String -> Int -> Int -> String
+wordCountError wanted old found held =
+  let noun = if wanted == 1 then "occurrence" else "occurrences"
+  let inside = match held
+    0 => ""
+    1 => ", and 1 inside a longer word"
+    _ => ", and \{held} inside longer words"
+  "expected \{wanted} \{noun} of the word `\{quotedNeedle old}`, found \{found}\{inside}"
+
+-- Whether the last character of `a` and the first of `b` are of one word.
+joinsWord : String -> String -> Bool
+joinsWord a b =
+  let n = stringLength a
+  a /= ""
+    && b /= ""
+    && isWordText (stringSlice (n - 1) n a)
+    && isWordText (stringSlice 0 1 b)
+
+isWordText : String -> Bool
+isWordText c = c == "_" || any isAlphaNumAscii c
+
+{- | The string with its lines `first` to `last` replaced by `new`, provided
+   line `first` is `expected`. Lines count from 1.
+
+   `new` is whole lines, each with its line break, and `""` deletes the
+   lines. `Err` when line `first` is another text, which says what it is and
+   which line is `expected` when one is, or when the string has no such lines.
+
+   > replaceLines 2 3 "b" "x\n" "a\nb\nc\nd\n"
+   Ok "a\nx\nd\n"
+   > replaceLines 2 2 "b" "" "a\nb\nc\n"
+   Ok "a\nc\n"
+   > replaceLines 1 2 "b" "" "a\nb\nc\n"
+   Err "expected line 1 to be \"b\", found \"a\"; line 2 is"
+   > replaceLines 2 9 "b" "" "a\nb\nc\n"
+   Err "no lines 2 to 9 in a text of 3 lines" -}
+export
+replaceLines : Int -> Int -> String -> String -> String -> Result String String
+replaceLines first last expected new s =
+  let rows = split "\n" s
+  let total = listLength rows - (if s == "" || endsWith "\n" s then 1 else 0)
+  if first < 1 || last < first || last > total then
+    Err
+      "no lines \{first} to \{last} in a text of \{total} \{if total == 1 then "line" else "lines"}"
+  else
+    let found = nthOr "" (first - 1) rows
+    if found == expected then
+      let (above, rest) = splitRows (first - 1) rows []
+      let (_, below) = splitRows (last - first + 1) rest []
+      Ok (stringConcat [unlines above, new, join "\n" below])
+    else
+      let elsewhere = match rowOf expected rows 1
+        Some n => "; line \{n} is"
+        None => ""
+      Err
+        "expected line \{first} to be \{debug expected}, found \{debug found}\{elsewhere}"
+
+-- The first `n` of `rows`, and the rest. `acc` is the rows taken, latest first.
+splitRows : Int -> List String -> List String -> (List String, List String)
+splitRows n (row :: rest) acc
+  | n > 0 = splitRows (n - 1) rest (row :: acc)
+splitRows _ rows acc = (reversedList acc, rows)
+
+-- The place of `row` in the rows, the first of which is `n`.
+rowOf : String -> List String -> Int -> Option Int
+rowOf _ [] _ = None
+rowOf row (r :: rest) n = if r == row then Some n else rowOf row rest (n + 1)
+
 {- | The string after every pair's replacement, made in order: each pair is
    an `old` text and the `new` text that takes its place.
 
@@ -1252,20 +1357,25 @@ unwords parts = join " " parts
 
 {- | The text with the indentation its lines share removed.
 
-   Drops one leading `\n` first, so a raw block whose text starts on the line
-   after its opening quotes reads naturally. Then, as Python's
-   `dedent`: a line of spaces and tabs only becomes empty, and the
-   longest run of leading spaces and tabs that every other line starts with is
-   removed. A tab is not a space, so a margin that mixes the two removes
-   nothing. Lines end at `\n` alone, so a `\r` before it is ordinary content.
+   Drops one leading `\n` first. Then, as Python's `dedent`: a line of spaces
+   and tabs only becomes empty, and the longest run of leading spaces and tabs
+   that every other line starts with is removed. A tab is not a space, so a
+   margin that mixes the two removes nothing. Lines end at `\n` alone, so a
+   `\r` before it is ordinary content.
 
-   That leading newline is what lets a raw block be indented under its
-   opening quotes:
+   A raw block can start on the line after its opening quotes, indented:
 
-       dedent r"""
-           foo = 1
-           bar = 2
-           """
+   ```medaka
+   import string.{dedent}
+
+   settings : String
+   settings =
+     dedent
+       r"""
+       foo = 1
+       bar = 2
+       """
+   ```
 
    > dedent "\n    foo = 1\n    bar = 2\n"
    "foo = 1\nbar = 2\n" -}
@@ -1993,7 +2103,7 @@ propRows =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Option" false))))
-(DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "isSpace" false) (mem "isUpperAscii" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false) (mem "isDigit" false) (mem "isSpace" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DTypeSig true "fromChar" (TyFun (TyCon "Char") (TyCon "String")))
 (DFunDef false "fromChar" ((PVar "c")) (EApp (EVar "charToStr") (EVar "c")))
@@ -2091,6 +2201,22 @@ propRows =
 (DFunDef false "replaceOnce" ((PVar "old") (PVar "new") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 1))) (EVar "old")) (EVar "new")) (EVar "s")))
 (DTypeSig true "replaceExactly" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "replaceExactly" ((PVar "count") (PVar "old") (PVar "new") (PVar "s")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "countOccurrences") (EVar "old")) (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "found") (EVar "count")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "replaceAll") (EVar "old")) (EVar "new")) (EVar "s"))) (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "occurrenceError") (EVar "count")) (EVar "old")) (EVar "s")) (EVar "found")))))))
+(DTypeSig true "replaceWordExactly" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "replaceWordExactly" ((PVar "count") (PVar "old") (PVar "new") (PVar "s")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "piece") (PAs "rest" (PCons (PVar "next") (PVar "others")))) (PVar "left") (PVar "found") (PVar "held") (PVar "acc")) (EBlock (DoLet false false (PVar "before") (EIf (EBinOp "==" (EVar "piece") (ELit (LString ""))) (EVar "left") (EVar "piece"))) (DoLet false false (PVar "after") (EIf (EBinOp "&&" (EBinOp "==" (EVar "next") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "others")))) (EVar "old") (EVar "next"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "joinsWord") (EVar "before")) (EVar "old")) (EApp (EApp (EVar "joinsWord") (EVar "old")) (EVar "after"))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "old")) (EVar "found")) (EBinOp "+" (EVar "held") (ELit (LInt 1)))) (EBinOp "::" (EVar "old") (EBinOp "::" (EVar "piece") (EVar "acc")))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "old")) (EBinOp "+" (EVar "found") (ELit (LInt 1)))) (EVar "held")) (EBinOp "::" (EVar "new") (EBinOp "::" (EVar "piece") (EVar "acc")))))))) (clause ((PVar "pieces") PWild (PVar "found") (PVar "held") (PVar "acc")) (EIf (EBinOp "==" (EVar "found") (EVar "count")) (EApp (EVar "Ok") (EApp (EVar "stringConcat") (EBinOp "++" (EApp (EVar "reversedList") (EVar "acc")) (EVar "pieces")))) (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "wordCountError") (EVar "count")) (EVar "old")) (EVar "found")) (EVar "held"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EListLit (EVar "s")) (EApp (EApp (EVar "split") (EVar "old")) (EVar "s")))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))
+(DTypeSig false "wordCountError" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))))
+(DFunDef false "wordCountError" ((PVar "wanted") (PVar "old") (PVar "found") (PVar "held")) (EBlock (DoLet false false (PVar "noun") (EIf (EBinOp "==" (EVar "wanted") (ELit (LInt 1))) (ELit (LString "occurrence")) (ELit (LString "occurrences")))) (DoLet false false (PVar "inside") (EMatch (EVar "held") (arm (PLit (LInt 0)) () (ELit (LString ""))) (arm (PLit (LInt 1)) () (ELit (LString ", and 1 inside a longer word"))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString ", and ")) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString " inside longer words")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString " of the word `"))) (EApp (EVar "$core.display") (EApp (EVar "quotedNeedle") (EVar "old")))) (ELit (LString "`, found "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "inside"))) (ELit (LString ""))))))
+(DTypeSig false "joinsWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "joinsWord" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "a") (ELit (LString ""))) (EBinOp "/=" (EVar "b") (ELit (LString "")))) (EApp (EVar "isWordText") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "a")))) (EApp (EVar "isWordText") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "b")))))))
+(DTypeSig false "isWordText" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isWordText" ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "_"))) (EApp (EApp (EVar "any") (EVar "isAlphaNumAscii")) (EVar "c"))))
+(DTypeSig true "replaceLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
+(DFunDef false "replaceLines" ((PVar "first") (PVar "last") (PVar "expected") (PVar "new") (PVar "s")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "s"))) (DoLet false false (PVar "total") (EBinOp "-" (EApp (EVar "listLength") (EVar "rows")) (EIf (EBinOp "||" (EBinOp "==" (EVar "s") (ELit (LString ""))) (EApp (EApp (EVar "endsWith") (ELit (LString "\n"))) (EVar "s"))) (ELit (LInt 1)) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "first") (ELit (LInt 1))) (EBinOp "<" (EVar "last") (EVar "first"))) (EBinOp ">" (EVar "last") (EVar "total"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no lines ")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " to "))) (EApp (EVar "$core.display") (EVar "last"))) (ELit (LString " in a text of "))) (EApp (EVar "$core.display") (EVar "total"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EVar "total") (ELit (LInt 1))) (ELit (LString "line")) (ELit (LString "lines"))))) (ELit (LString "")))) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "nthOr") (ELit (LString ""))) (EBinOp "-" (EVar "first") (ELit (LInt 1)))) (EVar "rows"))) (DoExpr (EIf (EBinOp "==" (EVar "found") (EVar "expected")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "rest")) (EApp (EApp (EApp (EVar "splitRows") (EBinOp "-" (EVar "first") (ELit (LInt 1)))) (EVar "rows")) (EListLit))) (DoLet false false (PTuple PWild (PVar "below")) (EApp (EApp (EApp (EVar "splitRows") (EBinOp "+" (EBinOp "-" (EVar "last") (EVar "first")) (ELit (LInt 1)))) (EVar "rest")) (EListLit))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "unlines") (EVar "above")) (EVar "new") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "below"))))))) (EBlock (DoLet false false (PVar "elsewhere") (EMatch (EApp (EApp (EApp (EVar "rowOf") (EVar "expected")) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; line ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " is")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected line ")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " to be "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "expected")))) (ELit (LString ", found "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "found")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "elsewhere"))) (ELit (LString "")))))))))))))
+(DTypeSig false "splitRows" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "splitRows" ((PVar "n") (PCons (PVar "row") (PVar "rest")) (PVar "acc")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "splitRows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "row") (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "splitRows" (PWild (PVar "rows") (PVar "acc")) (ETuple (EApp (EVar "reversedList") (EVar "acc")) (EVar "rows")))
+(DTypeSig false "rowOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "rowOf" (PWild (PList) PWild) (EVar "None"))
+(DFunDef false "rowOf" ((PVar "row") (PCons (PVar "r") (PVar "rest")) (PVar "n")) (EIf (EBinOp "==" (EVar "r") (EVar "row")) (EApp (EVar "Some") (EVar "n")) (EApp (EApp (EApp (EVar "rowOf") (EVar "row")) (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DTypeSig true "replaceEach" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "replaceEach" ((PVar "pairs") (PVar "s")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "text")) (EApp (EVar "Ok") (EVar "text"))) (clause ((PVar "i") (PCons (PTuple (PVar "old") (PVar "new")) (PVar "rest")) (PVar "text")) (EMatch (EApp (EApp (EApp (EVar "replaceOnce") (EVar "old")) (EVar "new")) (EVar "text")) (arm (PCon "Ok" (PVar "next")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "next"))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "replacement ")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 1))) (EVar "pairs")) (EVar "s"))))
 (DTypeSig true "insertAfter" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
@@ -2374,7 +2500,7 @@ propRows =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Option" false))))
-(DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "isSpace" false) (mem "isUpperAscii" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false) (mem "isDigit" false) (mem "isSpace" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DTypeSig true "fromChar" (TyFun (TyCon "Char") (TyCon "String")))
 (DFunDef false "fromChar" ((PVar "c")) (EApp (EVar "charToStr") (EVar "c")))
@@ -2472,6 +2598,22 @@ propRows =
 (DFunDef false "replaceOnce" ((PVar "old") (PVar "new") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 1))) (EVar "old")) (EVar "new")) (EVar "s")))
 (DTypeSig true "replaceExactly" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "replaceExactly" ((PVar "count") (PVar "old") (PVar "new") (PVar "s")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "countOccurrences") (EVar "old")) (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "found") (EDictApp "count")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "replaceAll") (EVar "old")) (EVar "new")) (EVar "s"))) (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "occurrenceError") (EDictApp "count")) (EVar "old")) (EVar "s")) (EVar "found")))))))
+(DTypeSig true "replaceWordExactly" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "replaceWordExactly" ((PVar "count") (PVar "old") (PVar "new") (PVar "s")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "piece") (PAs "rest" (PCons (PVar "next") (PVar "others")))) (PVar "left") (PVar "found") (PVar "held") (PVar "acc")) (EBlock (DoLet false false (PVar "before") (EIf (EBinOp "==" (EVar "piece") (ELit (LString ""))) (EVar "left") (EVar "piece"))) (DoLet false false (PVar "after") (EIf (EBinOp "&&" (EBinOp "==" (EVar "next") (ELit (LString ""))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "others")))) (EVar "old") (EVar "next"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "joinsWord") (EVar "before")) (EVar "old")) (EApp (EApp (EVar "joinsWord") (EVar "old")) (EVar "after"))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "old")) (EVar "found")) (EBinOp "+" (EVar "held") (ELit (LInt 1)))) (EBinOp "::" (EVar "old") (EBinOp "::" (EVar "piece") (EVar "acc")))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "old")) (EBinOp "+" (EVar "found") (ELit (LInt 1)))) (EVar "held")) (EBinOp "::" (EVar "new") (EBinOp "::" (EVar "piece") (EVar "acc")))))))) (clause ((PVar "pieces") PWild (PVar "found") (PVar "held") (PVar "acc")) (EIf (EBinOp "==" (EVar "found") (EDictApp "count")) (EApp (EVar "Ok") (EApp (EVar "stringConcat") (EBinOp "++" (EApp (EVar "reversedList") (EVar "acc")) (EVar "pieces")))) (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "wordCountError") (EDictApp "count")) (EVar "old")) (EVar "found")) (EVar "held"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EListLit (EVar "s")) (EApp (EApp (EVar "split") (EVar "old")) (EVar "s")))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))
+(DTypeSig false "wordCountError" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))))
+(DFunDef false "wordCountError" ((PVar "wanted") (PVar "old") (PVar "found") (PVar "held")) (EBlock (DoLet false false (PVar "noun") (EIf (EBinOp "==" (EVar "wanted") (ELit (LInt 1))) (ELit (LString "occurrence")) (ELit (LString "occurrences")))) (DoLet false false (PVar "inside") (EMatch (EVar "held") (arm (PLit (LInt 0)) () (ELit (LString ""))) (arm (PLit (LInt 1)) () (ELit (LString ", and 1 inside a longer word"))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString ", and ")) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString " inside longer words")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString " of the word `"))) (EApp (EVar "$core.display") (EApp (EVar "quotedNeedle") (EVar "old")))) (ELit (LString "`, found "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "inside"))) (ELit (LString ""))))))
+(DTypeSig false "joinsWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "joinsWord" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "a") (ELit (LString ""))) (EBinOp "/=" (EVar "b") (ELit (LString "")))) (EApp (EVar "isWordText") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "a")))) (EApp (EVar "isWordText") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "b")))))))
+(DTypeSig false "isWordText" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isWordText" ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "_"))) (EApp (EApp (EDictApp "any") (EVar "isAlphaNumAscii")) (EVar "c"))))
+(DTypeSig true "replaceLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
+(DFunDef false "replaceLines" ((PVar "first") (PVar "last") (PVar "expected") (PVar "new") (PVar "s")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "s"))) (DoLet false false (PVar "total") (EBinOp "-" (EApp (EVar "listLength") (EVar "rows")) (EIf (EBinOp "||" (EBinOp "==" (EVar "s") (ELit (LString ""))) (EApp (EApp (EVar "endsWith") (ELit (LString "\n"))) (EVar "s"))) (ELit (LInt 1)) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "first") (ELit (LInt 1))) (EBinOp "<" (EVar "last") (EVar "first"))) (EBinOp ">" (EVar "last") (EVar "total"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no lines ")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " to "))) (EApp (EVar "$core.display") (EVar "last"))) (ELit (LString " in a text of "))) (EApp (EVar "$core.display") (EVar "total"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EVar "total") (ELit (LInt 1))) (ELit (LString "line")) (ELit (LString "lines"))))) (ELit (LString "")))) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "nthOr") (ELit (LString ""))) (EBinOp "-" (EVar "first") (ELit (LInt 1)))) (EVar "rows"))) (DoExpr (EIf (EBinOp "==" (EVar "found") (EVar "expected")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "rest")) (EApp (EApp (EApp (EVar "splitRows") (EBinOp "-" (EVar "first") (ELit (LInt 1)))) (EVar "rows")) (EListLit))) (DoLet false false (PTuple PWild (PVar "below")) (EApp (EApp (EApp (EVar "splitRows") (EBinOp "+" (EBinOp "-" (EVar "last") (EVar "first")) (ELit (LInt 1)))) (EVar "rest")) (EListLit))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "unlines") (EVar "above")) (EVar "new") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "below"))))))) (EBlock (DoLet false false (PVar "elsewhere") (EMatch (EApp (EApp (EApp (EVar "rowOf") (EVar "expected")) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; line ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " is")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected line ")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " to be "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "expected")))) (ELit (LString ", found "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "found")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "elsewhere"))) (ELit (LString "")))))))))))))
+(DTypeSig false "splitRows" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "splitRows" ((PVar "n") (PCons (PVar "row") (PVar "rest")) (PVar "acc")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "splitRows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "row") (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "splitRows" (PWild (PVar "rows") (PVar "acc")) (ETuple (EApp (EVar "reversedList") (EVar "acc")) (EVar "rows")))
+(DTypeSig false "rowOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "rowOf" (PWild (PList) PWild) (EVar "None"))
+(DFunDef false "rowOf" ((PVar "row") (PCons (PVar "r") (PVar "rest")) (PVar "n")) (EIf (EBinOp "==" (EVar "r") (EVar "row")) (EApp (EVar "Some") (EVar "n")) (EApp (EApp (EApp (EVar "rowOf") (EVar "row")) (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DTypeSig true "replaceEach" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "replaceEach" ((PVar "pairs") (PVar "s")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "text")) (EApp (EVar "Ok") (EVar "text"))) (clause ((PVar "i") (PCons (PTuple (PVar "old") (PVar "new")) (PVar "rest")) (PVar "text")) (EMatch (EApp (EApp (EApp (EVar "replaceOnce") (EVar "old")) (EVar "new")) (EVar "text")) (arm (PCon "Ok" (PVar "next")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "next"))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "replacement ")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 1))) (EVar "pairs")) (EVar "s"))))
 (DTypeSig true "insertAfter" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))

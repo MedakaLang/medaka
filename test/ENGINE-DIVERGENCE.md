@@ -575,7 +575,7 @@ its own gaps, which is to its credit. Distinct causes, by frequency:
 
 | n | gap |
 |---|---|
-| 5 | `ref-mode: unbound variable 'writeFile'` (and `statFile`, …) — the I/O externs, same set as §4.1. Now refused before emission: `wasm: runtime extern 'writeFile' is not available on the wasm backend (WASM-GAP: …)` (`compiler/backend/core_validate.mdk`); a `PERMANENT` extern such as `runCommand` is `wasm:capability-wall` (§4.8) |
+| 5 | `ref-mode: unbound variable 'writeFile'` (and `statFile`, …) — the I/O externs, same set as §4.1. Now refused before emission: `wasm: runtime extern 'writeFile' is not available on the wasm backend (WASM-GAP: …)` (`compiler/backend/core_validate.mdk`), and under `medaka test` as `T-TARGET-NOT-PROVIDED` at the test's own line; a `PERMANENT` extern such as `runCommand` is `wasm:capability-wall` (§4.8) |
 | 4 | `wasm-tools parse: unknown func $mdk_char_to_str` — the preamble omits a helper it emits calls to |
 | 4 | `ref-mode: unsupported pattern in match arm` |
 | 4 | `ref-mode: unbound variable 'index'` |

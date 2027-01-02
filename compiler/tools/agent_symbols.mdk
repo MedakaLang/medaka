@@ -20,7 +20,7 @@
 
 import array.{get as arrayAt}
 import driver.search_roots.{DerivedProject(..), deriveProject, projectDirOf}
-import driver.module_mint.{canonicalPathId}
+import driver.module_mint.{canonicalPathIds}
 import driver.import_edges.{importSpellings, rekeyImports}
 import driver.import_spelling.{moduleFileOf}
 import driver.project_manifest.{readDeps}
@@ -472,7 +472,10 @@ snapshotFrom : StoreFor ->
 snapshotFrom storeFor buffers session stdlibDir root =
   let files = gatherFiles buffers stdlibDir root
   let id = digestOf root files
-  match find (s => s.snId == id && s.snRoot == root) !session
+  -- [id] says nothing of the files a walk cut short did not read, and a check may
+  -- have read one of them, so what was found then can be out of date.
+  let isSame s = files.flWhole && s.snId == id && s.snRoot == root
+  match find isSame !session
     Some snap =>
       session := snap :: filter (s => s.snId /= id) !session
       snap
@@ -585,7 +588,8 @@ gatherFiles buffers stdlibDir root =
       (root :: map (p => p.pkRoot) deps ++ [stdlibDir])
   let unsaved = filterMap (unsavedFile seen (reverse !others) own) buffers
   let project = onDisk ++ unsaved
-  let nested = allNested whole isDependency (reverse !others)
+  let nested =
+    allNested whole isDependency (canonicalOrSelf root) (reverse !others)
   Files {
     flRows = project ++ read,
     flSecond = reverse !second,
@@ -602,22 +606,33 @@ gatherFiles buffers stdlibDir root =
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
   }
 
--- The projects [dirs] and those below them.
-allNested : Ref Bool -> (String -> <IO> Bool) -> List String -> <IO> List String
-allNested whole isDependency = go
-  where
-    go dirs = flatMap below dirs
-    below dir =
-      let found = Ref []
-      let closed sub =
-        if manifestThere sub then
-          if not (isDependency sub) then found := sub :: !found
-          True
-        else
-          False
-      let (_, complete) = enumerateWithin walkLimit closed dir
-      if not complete then whole := False
-      dir :: go (reverse !found)
+-- The projects [dirs] and those below them, each once: a link can lead to one that is
+-- met already, or back to the project at the real path [own].
+allNested : Ref Bool ->
+  (String -> <IO> Bool) ->
+  String ->
+  List String ->
+  <IO> List String
+allNested whole isDependency own dirs =
+  let met = hmNew ()
+  hmSet own () met
+  let isNew dir =
+    let real = canonicalOrSelf dir
+    let new = isNone (hmGet real met)
+    hmSet real () met
+    new
+  let below dir =
+    let found = Ref []
+    let closed sub =
+      if manifestThere sub then
+        if not (isDependency sub) then found := sub :: !found
+        True
+      else
+        False
+    let (_, complete) = enumerateWithin walkLimit closed dir
+    if not complete then whole := False
+    dir :: flatMap below (filter isNew (reverse !found))
+  flatMap below (filter isNew dirs)
 
 dependsOn : String -> String -> <IO> Bool
 dependsOn root dir =
@@ -670,10 +685,20 @@ filesOf : HashMap String String ->
 filesOf texts seen second whole closed isLibrary pkg =
   let (paths, complete) = enumerateWithin walkLimit closed pkg.pkRoot
   if not complete then whole := False
+  let found = map (path => (path, canonicalOrSelf path)) paths
+  -- A file is held under its own path, and a link to it gives a second one, whichever
+  -- the walk met first.
+  let top = canonicalOrSelf pkg.pkRoot
+  let isOwn (path, real) =
+    map (rest => "\{top}/\{rest}") (stripPrefix "\{pkg.pkRoot}/" path)
+      == Some real
+  let held = hmNew ()
+  each ((path, real) => if isOwn (path, real) then hmSet real path held) found
+  let isSecond path real =
+    isSome (hmGet real seen) || any (/= path) (hmGet real held)
   filterMap
-    (path =>
-      let real = canonicalOrSelf path
-      if isSome (hmGet real seen) then
+    ((path, real) =>
+      if isSecond path real then
         if not isLibrary then second := (path, real) :: !second
         None
       else if isLibrary && endsWith "_test.mdk" path then
@@ -689,7 +714,7 @@ filesOf texts seen second whole closed isLibrary pkg =
             Some text => Some text
             None => toOption (readFile path),
         })
-    paths
+    found
 
 digestOfText : Option String -> String
 digestOfText text = optionOr "?" (map hashStringHex text)
@@ -715,8 +740,8 @@ buildSnapshot stdlibDir root id files kept =
   let byReal = hmNew ()
   let packages = hmNew ()
   let sites = hmNew ()
-  let ids =
-    map (f => (canonicalPathId files.flDeps roots f.gaPath, f)) files.flRows
+  let idOf = canonicalPathIds files.flDeps roots
+  let ids = map (f => (idOf f.gaPath, f)) files.flRows
   each
     ((mid, f) =>
       hmSet f.gaReal f.gaPath byReal
@@ -2009,6 +2034,8 @@ public export data Filter = Filter {
   fiText : String,
   fiKind : Option SymbolKind,
   fiScope : Scope,
+  -- Whether only what another module can import is kept.
+  fiExported : Bool,
 }
 
 -- The symbols [filter] keeps: a whole-name match first, then a prefix, then the rest,
@@ -2034,6 +2061,7 @@ search snap wanted =
   let keep s =
     (wanted.fiKind == None || wanted.fiKind == Some s.syKind)
       && inScope wanted.fiScope s
+      && (s.syPublic || not wanted.fiExported)
       && (inModule == ""
         || s.syModule == inModule
         || endsWith ".\{inModule}" s.syModule)

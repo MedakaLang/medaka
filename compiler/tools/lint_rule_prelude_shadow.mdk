@@ -34,7 +34,7 @@ rule =
       summary =
         "a module declares a top-level `isOk`/`isErr`/`isSome`/`isNone`, shadowing the prelude function of that name (suggest-only)",
       doc =
-        "A module that declares a top-level `isOk`, `isErr`, `isSome` or `isNone` shadows the prelude function of that name for the rest of the file, while every other module keeps calling the prelude one. A module that declares the `Option` or `Result` type itself, as the prelude does, is not shadowing the names over that type. Suggest-only. Delete the local copy when it behaves like the prelude one; otherwise rename it to say what it tests.\n\nBefore:\n  isSome o = o == 1\nAfter:\n  isOne o = o == 1",
+        "A top-level function called `isOk`, `isErr`, `isSome` or `isNone`. These names come with every module, and in this file they now mean something else. Delete the function if it does the same as the library's. Otherwise give it a name that says what it tests.\n\nBefore:\n  isOk : Int -> Bool\n  isOk status = status == 200\n\n  main = println (isOk 404)\nAfter:\n  isSuccess : Int -> Bool\n  isSuccess status = status == 200\n\n  main = println (isSuccess 404)",
       category = Suspicious,
       scope = Universal,
       ratchet = Gated,

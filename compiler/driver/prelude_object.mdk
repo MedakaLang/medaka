@@ -2,7 +2,7 @@
 -- build link one.
 
 import driver.build_report.{BuildReport(..), buildErr, withBuildNotes}
-import driver.install_root.{defaultMedakaEmitter}
+import driver.install_root.{emitterCommand}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.clang_flags.{
   gcSectionsCflags, probeClang, clangMissingError, clangOptFlag
@@ -64,8 +64,6 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir =
       match writeFile stubPath "main = ()\n"
         Err e => buildErr (couldNotWrite "the prelude-object entry stub" e)
         Ok _ =>
-          let emitter =
-            joinPath root "compiler/entries/llvm_emit_modules_main.mdk"
           let emitArgsBase = [
             joinPath root "stdlib/runtime.mdk",
             joinPath root "stdlib/core.mdk",
@@ -74,12 +72,9 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir =
             joinPath root "compiler",
             joinPath root "stdlib",
           ]
-          let emitter2 = envOr "MEDAKA_EMITTER" (defaultMedakaEmitter ())
-          let useNative = emitter2 /= ""
-          let emitProg0 = if useNative then emitter2 else medaka
-          let emitArgs0 =
-            if useNative then emitArgsBase else "run" :: emitter :: emitArgsBase
-          let (emitProg, emitArgs) = withEmitHalf "prelude" emitProg0 emitArgs0
+          let (emitProg0, emitterArgs) = emitterCommand medaka
+          let (emitProg, emitArgs) =
+            withEmitHalf "prelude" emitProg0 (emitterArgs ++ emitArgsBase)
           match runCommand emitProg emitArgs
             Err e =>
               buildErr "error: could not run the emitter `\{emitProg}`: \{e}"

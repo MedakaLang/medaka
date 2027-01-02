@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/policy/reads_outside.mdk:2:0: `main` performs <FileRead "/etc/hostname">, which the policy `<fixtures>/policy/data_only.toml` does not grant; the policy grants FileRead "data/"
+error: <fixtures>/policy/reads_outside.mdk:2:0: `main` performs <FileRead "/etc/hostname">, which the policy `<fixtures>/policy/data_only.toml` does not grant; the policy grants FileRead "data/" [T-RUN-POLICY]
   |
 2 | main = match readFile "/etc/hostname"
   | ^

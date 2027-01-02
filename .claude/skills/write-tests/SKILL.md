@@ -63,7 +63,7 @@ carrying the rendered operands — so a failure shows the values, never just a
 verdict. Never declare a per-file outcome type of your own, and never
 hand-roll a verb this table already names: the hand-rolled form is what keeps
 losing the operand, the label or the reason. Signatures are in
-`docs/stdlib/index.md`, name by name, generated from the source.
+`docs/stdlib/all-names.md`, name by name, generated from the source.
 
 Three of the rows below are also enforced, syntactically, by
 `compiler/tools/lint.mdk` (#3235): `rule-test-bool-literal-equal`
@@ -255,7 +255,8 @@ measured, per-corpus decisions, not defaults.
 ## Verify
 
 ```sh
-./medaka test <file_or_sibling>.mdk     # doctests, test blocks and props native
+./medaka test --quiet <file_or_sibling>.mdk   # doctests, test blocks and props native;
+                                         # --quiet prints failures and totals, no line per pass
 ./medaka test --engines eval,native <file>.mdk   # both engines; exit is the AND
 ./medaka check <file_or_sibling>.mdk    # typechecks cleanly
 ./medaka fmt --check <file>.mdk && ./medaka lint <file>.mdk

@@ -3,6 +3,13 @@
 Operations on `Float`: its text forms, rounding to an integer, and the
 tests for NaN and infinity.
 
+Import it in either form:
+
+```
+import float            -- Float.toFixed
+import float.{toFixed}  -- toFixed
+```
+
 A `Float` is an IEEE 754 double. Arithmetic, comparison, `abs`, `min`,
 `max`, and the libm functions (`sqrt`, `pow`, `floor`, `round` and the
 rest, each from `Float` to `Float`) are in scope without an import; the
@@ -35,12 +42,16 @@ toString x
 "1e+21"
 ```
 
+[Source of `toString`](../../stdlib/float.mdk#L26)
+
 ### `parse`
 
 ```
 parse : String -> Option Float
 parse s
 ```
+
+Types: [`Option`](core.md#option)
 
 The floating-point number written in `s`, or `None` when `s` is not
 one.
@@ -64,6 +75,8 @@ None
 > parse "nope"
 None
 ```
+
+[Source of `parse`](../../stdlib/float.mdk#L50)
 
 ### `toFixed`
 
@@ -91,6 +104,8 @@ negative value that rounds to zero keeps its `-`.
 > toFixed (-3) 7.5
 "8"
 ```
+
+[Source of `toFixed`](../../stdlib/float.mdk#L71)
 
 ### `toSignificant`
 
@@ -126,6 +141,8 @@ is `0` and negative zero is `-0`; `NaN` and the infinities print as
 "2"
 ```
 
+[Source of `toSignificant`](../../stdlib/float.mdk#L99)
+
 ## Rounding to integers
 
 ### `truncInt`
@@ -147,6 +164,8 @@ gives `0`.
 -3
 ```
 
+[Source of `truncInt`](../../stdlib/float.mdk#L114)
+
 ### `roundInt`
 
 ```
@@ -165,6 +184,8 @@ gives `0`.
 > roundInt (-2.5)
 -3
 ```
+
+[Source of `roundInt`](../../stdlib/float.mdk#L132)
 
 ### `floorInt`
 
@@ -185,6 +206,8 @@ gives `0`.
 -1
 ```
 
+[Source of `floorInt`](../../stdlib/float.mdk#L154)
+
 ### `ceilInt`
 
 ```
@@ -204,6 +227,8 @@ gives `0`.
 0
 ```
 
+[Source of `ceilInt`](../../stdlib/float.mdk#L172)
+
 ## Predicates
 
 ### `isNaN`
@@ -220,6 +245,8 @@ Whether `x` is NaN, the one value not equal to itself.
 False
 ```
 
+[Source of `isNaN`](../../stdlib/float.mdk#L187)
+
 ### `isInfinite`
 
 ```
@@ -233,6 +260,8 @@ Whether `x` is positive or negative infinity.
 > isInfinite 1.0
 False
 ```
+
+[Source of `isInfinite`](../../stdlib/float.mdk#L196)
 
 ### `isFinite`
 
@@ -248,6 +277,8 @@ Whether `x` is an ordinary number: neither NaN nor infinite.
 True
 ```
 
+[Source of `isFinite`](../../stdlib/float.mdk#L204)
+
 ## Instances
 
 - `Float`: `Eq`, [`Ord`](#ord-float), `Debug`, `Display`, `Hashable`, `Num`, `Arbitrary`, `Generic`
@@ -257,6 +288,8 @@ True
 ```
 impl Ord Float
 ```
+
+Types: [`Ord`](core.md#ord)
 
 Floats are totally ordered, NaN included:
 
@@ -271,4 +304,6 @@ on data that contains NaN.
 
 `lt`, `gt`, `lte`, and `gte` are the IEEE comparisons, and are all `False`
 when either operand is NaN.
+
+[Source of `Ord Float`](../../stdlib/core.mdk#L251)
 

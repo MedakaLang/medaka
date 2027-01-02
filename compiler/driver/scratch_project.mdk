@@ -10,7 +10,7 @@ import support.util.{joinNl}
 import driver.search_roots.{findProjectRootOrSelf}
 import driver.project_manifest.{readDeps}
 import driver.package_graph.{PackageGraph, entryDirOf}
-import driver.link_libraries.{ForeignLib(..)}
+import driver.link_libraries.{ForeignLib(..), shownNote}
 import support.manifest.{keyValueLine}
 import support.path.{joinPath, canonicalOrSelf}
 
@@ -85,11 +85,16 @@ writeProbeShim probe =
         joinPath dir "medaka.toml",
         "[package]\nname = \"\{probe.spRuntimeDep}\"\n",
       ),
-      (joinPath dir "rt.mdk", "export import runtime.*\n"),
+      (joinPath dir "rt.mdk", rtShim),
       (joinPath dir "sys.mdk", "export import env.*\n"),
     ]
       Some e => Err e
       None => Ok (canonicalOrSelf dir)
+
+-- `flushStdout` is written out, as `runtime` does not export it.
+rtShim : String
+rtShim =
+  "export import runtime.*\n\nexport\nflushOut : Unit -> <Stdout> Unit\nflushOut _ = flushStdout ()\n"
 
 -- The libraries a probe's scratch manifest carries as root lines.  A probe that
 -- is linked ([spLinks]) reads the target's plan and prints its notes; any other
@@ -120,7 +125,7 @@ noteOne note =
     ()
   else
     printedNotes := note :: !printedNotes
-    ePutStrLn note
+    ePutStrLn (shownNote note)
 
 -- Why a native probe has no scratch manifest: the target project's packages
 -- are invalid (the fault as `check` words it) or its libraries cannot be

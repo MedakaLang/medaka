@@ -1,0 +1,17 @@
+-- A private interface that gives its parameter back, and one whose method takes
+-- an abstract type that holds a private cell.
+import lib.{useGive, slot, BySlot, bySlot}
+
+held : Ref (String @FileRead "cfg/*")
+held = Ref "cfg/b"
+
+atResult : Unit -> String @FileRead "cfg/*"
+atResult _ = useGive held
+
+filling : BySlot a => Ref a -> Unit
+filling r = bySlot (slot r)
+
+atSlot : Unit -> Unit
+atSlot _ = filling held
+
+main = println "x"

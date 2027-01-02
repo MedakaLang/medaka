@@ -2,6 +2,13 @@
 
 Assertions for unit tests.
 
+Import it in either form:
+
+```
+import test                -- Test.expectEqual
+import test.{expectEqual}  -- expectEqual
+```
+
 An assertion produces an `Expectation`, `Pass` or `Fail`, carrying the
 rendered operands it compared, so a report shows the values and not only
 a verdict. Write a test as `test "name" = expectEqual expected actual`
@@ -26,6 +33,8 @@ show (`pass`, `fail`) renders both as the empty string.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Expectation`](../../stdlib/test.mdk#L20)
+
 ## Assertions
 
 ### `pass`
@@ -34,12 +43,16 @@ Instances: `Eq`, `Debug`
 pass : Expectation
 ```
 
+Types: [`Expectation`](#expectation)
+
 An assertion that always passes.
 
 ```medaka
 > pass
 Pass "" ""
 ```
+
+[Source of `pass`](../../stdlib/test.mdk#L32)
 
 ### `fail`
 
@@ -48,6 +61,8 @@ fail : String -> Expectation
 fail msg
 ```
 
+Types: [`Expectation`](#expectation)
+
 An assertion that fails with a message.
 
 ```medaka
@@ -55,11 +70,15 @@ An assertion that fails with a message.
 Fail "not ready" "" ""
 ```
 
+[Source of `fail`](../../stdlib/test.mdk#L40)
+
 ### `expectTrue`
 
 ```
 expectTrue : Bool -> Expectation
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when the value is `True`.
 
@@ -70,11 +89,15 @@ Pass "True" "True"
 Fail "expected True but got False" "True" "False"
 ```
 
+[Source of `expectTrue`](../../stdlib/test.mdk#L50)
+
 ### `expectFalse`
 
 ```
 expectFalse : Bool -> Expectation
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when the value is `False`.
 
@@ -85,12 +108,16 @@ Pass "False" "False"
 Fail "expected False but got True" "False" "True"
 ```
 
+[Source of `expectFalse`](../../stdlib/test.mdk#L61)
+
 ### `expectSatisfies`
 
 ```
 expectSatisfies : Debug a => String -> (a -> Bool) -> a -> Expectation
 expectSatisfies what p x
 ```
+
+Types: [`Debug`](core.md#debug), [`Expectation`](#expectation)
 
 Passes when `x` satisfies `p`, naming the property as `what`.
 
@@ -105,12 +132,16 @@ Pass "a positive number" "3"
 Fail "expected a positive number but got 0" "a positive number" "0"
 ```
 
+[Source of `expectSatisfies`](../../stdlib/test.mdk#L76)
+
 ### `expectEqual`
 
 ```
 expectEqual : (Eq a, Debug a) => a -> a -> Expectation
 expectEqual expected actual
 ```
+
+Types: [`Eq`](core.md#eq), [`Debug`](core.md#debug), [`Expectation`](#expectation)
 
 Passes when the two values are equal.
 
@@ -128,12 +159,16 @@ Pass "42" "42"
 Fail "expected 1 but got 2" "1" "2"
 ```
 
+[Source of `expectEqual`](../../stdlib/test.mdk#L95)
+
 ### `expectNotEqual`
 
 ```
 expectNotEqual : (Eq a, Debug a) => a -> a -> Expectation
 expectNotEqual expected actual
 ```
+
+Types: [`Eq`](core.md#eq), [`Debug`](core.md#debug), [`Expectation`](#expectation)
 
 Passes when the two values differ.
 
@@ -144,12 +179,16 @@ Pass "1" "2"
 Fail "expected values to differ but both were 1" "1" "1"
 ```
 
+[Source of `expectNotEqual`](../../stdlib/test.mdk#L171)
+
 ### `expectLessThan`
 
 ```
 expectLessThan : (Ord a, Debug a) => a -> a -> Expectation
 expectLessThan expected actual
 ```
+
+Types: [`Ord`](core.md#ord), [`Debug`](core.md#debug), [`Expectation`](#expectation)
 
 Passes when `actual` is less than `expected`.
 
@@ -160,12 +199,16 @@ Pass "10" "3"
 Fail "expected 15 < 10" "10" "15"
 ```
 
+[Source of `expectLessThan`](../../stdlib/test.mdk#L187)
+
 ### `expectGreaterThan`
 
 ```
 expectGreaterThan : (Ord a, Debug a) => a -> a -> Expectation
 expectGreaterThan expected actual
 ```
+
+Types: [`Ord`](core.md#ord), [`Debug`](core.md#debug), [`Expectation`](#expectation)
 
 Passes when `actual` is greater than `expected`.
 
@@ -176,12 +219,16 @@ Pass "0" "5"
 Fail "expected 3 > 10" "10" "3"
 ```
 
+[Source of `expectGreaterThan`](../../stdlib/test.mdk#L200)
+
 ### `expectAtLeast`
 
 ```
 expectAtLeast : (Ord a, Debug a) => a -> a -> Expectation
 expectAtLeast floor actual
 ```
+
+Types: [`Ord`](core.md#ord), [`Debug`](core.md#debug), [`Expectation`](#expectation)
 
 Passes when `actual` is at least `floor`.
 
@@ -196,12 +243,16 @@ Pass "3" "5"
 Fail "expected 2 >= 3" "3" "2"
 ```
 
+[Source of `expectAtLeast`](../../stdlib/test.mdk#L217)
+
 ### `expectAtMost`
 
 ```
 expectAtMost : (Ord a, Debug a) => a -> a -> Expectation
 expectAtMost ceiling actual
 ```
+
+Types: [`Ord`](core.md#ord), [`Debug`](core.md#debug), [`Expectation`](#expectation)
 
 Passes when `actual` is at most `ceiling`.
 
@@ -212,12 +263,16 @@ Pass "3" "2"
 Fail "expected 5 <= 3" "3" "5"
 ```
 
+[Source of `expectAtMost`](../../stdlib/test.mdk#L230)
+
 ### `expectOk`
 
 ```
 expectOk : (Debug e, Debug a) => Result e a -> Expectation
 expectOk r
 ```
+
+Types: [`Debug`](core.md#debug), [`Result`](core.md#result), [`Expectation`](#expectation)
 
 Passes when the result is `Ok`.
 
@@ -228,12 +283,16 @@ Pass "Ok _" "Ok 1"
 Fail "expected Ok but got Err \"boom\"" "Ok _" "Err \"boom\""
 ```
 
+[Source of `expectOk`](../../stdlib/test.mdk#L243)
+
 ### `expectErr`
 
 ```
 expectErr : (Debug e, Debug a) => Result e a -> Expectation
 expectErr r
 ```
+
+Types: [`Debug`](core.md#debug), [`Result`](core.md#result), [`Expectation`](#expectation)
 
 Passes when the result is `Err`.
 
@@ -244,12 +303,16 @@ Pass "Err _" "Err \"boom\""
 Fail "expected Err but got Ok 1" "Err _" "Ok 1"
 ```
 
+[Source of `expectErr`](../../stdlib/test.mdk#L257)
+
 ### `expectErrContains`
 
 ```
 expectErrContains : (Debug e, Debug a, Display e) => String -> Result e a -> Expectation
 expectErrContains needle r
 ```
+
+Types: [`Debug`](core.md#debug), [`Display`](core.md#display), [`Result`](core.md#result), [`Expectation`](#expectation)
 
 Passes when the result is an `Err` whose message contains `needle`.
 
@@ -265,12 +328,16 @@ Fail "expected the error to contain \"no such column\" but got \"syntax error\""
 Fail "expected Err but got Ok 1" "Err containing \"no such column\"" "Ok 1"
 ```
 
+[Source of `expectErrContains`](../../stdlib/test.mdk#L276)
+
 ### `expectOkThen`
 
 ```
 expectOkThen : (Debug x, Display x) => (a -> <e> Expectation) -> Result x a -> <e> Expectation
 expectOkThen k _
 ```
+
+Types: [`Debug`](core.md#debug), [`Display`](core.md#display), [`Expectation`](#expectation), [`Result`](core.md#result)
 
 Runs `k` on the `Ok` payload, or fails naming the error.
 
@@ -288,12 +355,16 @@ Fail "expected Ok but got Err boom" "Ok _" "Err \"boom\""
 Fail "expected Ok but got Err (Some 7)" "Ok _" "Err (Some 7)"
 ```
 
+[Source of `expectOkThen`](../../stdlib/test.mdk#L308)
+
 ### `expectSome`
 
 ```
 expectSome : Debug a => Option a -> Expectation
 expectSome o
 ```
+
+Types: [`Debug`](core.md#debug), [`Option`](core.md#option), [`Expectation`](#expectation)
 
 Passes when the option is `Some`.
 
@@ -304,12 +375,16 @@ Pass "Some _" "Some 1"
 Fail "expected Some but got None" "Some _" "None"
 ```
 
+[Source of `expectSome`](../../stdlib/test.mdk#L326)
+
 ### `expectNone`
 
 ```
 expectNone : Debug a => Option a -> Expectation
 expectNone o
 ```
+
+Types: [`Debug`](core.md#debug), [`Option`](core.md#option), [`Expectation`](#expectation)
 
 Passes when the option is `None`.
 
@@ -320,12 +395,16 @@ Pass "None" "None"
 Fail "expected None but got Some 1" "None" "Some 1"
 ```
 
+[Source of `expectNone`](../../stdlib/test.mdk#L340)
+
 ### `expectWithin`
 
 ```
 expectWithin : Float -> Float -> Float -> Expectation
 expectWithin expected actual eps
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when `actual` is within `eps` of `expected`.
 
@@ -336,6 +415,8 @@ Pass "1.0" "1.0005"
 Fail "expected 2.0 within 0.01 of 1.0" "1.0" "2.0"
 ```
 
+[Source of `expectWithin`](../../stdlib/test.mdk#L354)
+
 ### `expectTextContainsAll`
 
 ```
@@ -343,17 +424,22 @@ expectTextContainsAll : List String -> String -> Expectation
 expectTextContainsAll needles actual
 ```
 
+Types: [`Expectation`](#expectation)
+
 Passes when `actual` contains every string in `needles`.
 
 An empty `needles` list passes. On failure the message names the first
-missing string, and the operands are the full requirement and the text.
+missing string and shows the text, cut when it is long, and the operands are
+the full requirement and the whole text.
 
 ```medaka
 > expectationTag (expectTextContainsAll ["alpha", "gamma"] "alpha beta gamma")
 "Pass"
 > expectationMessage (expectTextContainsAll ["alpha", "delta"] "alpha beta gamma")
-"expected text containing \"delta\""
+"expected text containing \"delta\" but got \"alpha beta gamma\""
 ```
+
+[Source of `expectTextContainsAll`](../../stdlib/test.mdk#L392)
 
 ### `expectLineContainsAll`
 
@@ -362,18 +448,25 @@ expectLineContainsAll : List String -> String -> Expectation
 expectLineContainsAll needles actual
 ```
 
+Types: [`Expectation`](#expectation)
+
 Passes when one line of `actual` contains every string in `needles`.
 
 The strings must occur on the same line, in any order, so a source
 location and its diagnostic can be required together rather than found
-in different parts of a report.
+in different parts of a report. On failure the message shows the strings and
+the text, cut when it is long.
 
 ```medaka
 > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "error: file.mdk:3: bad type\nhelp")
 "Pass"
 > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "file.mdk:3:\nbad type")
 "Fail"
+> expectationMessage (expectLineContainsAll ["a", "b"] "a\nb")
+"expected one line containing every string of [\"a\", \"b\"] but got \"a\\nb\""
 ```
+
+[Source of `expectLineContainsAll`](../../stdlib/test.mdk#L427)
 
 ### `expectTextStartsWithAndContains`
 
@@ -381,6 +474,8 @@ in different parts of a report.
 expectTextStartsWithAndContains : String -> List String -> String -> Expectation
 expectTextStartsWithAndContains prefix needles actual
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when `actual` begins with `prefix` and contains every string in
 `needles`.
@@ -392,12 +487,16 @@ Passes when `actual` begins with `prefix` and contains every string in
 "Fail"
 ```
 
+[Source of `expectTextStartsWithAndContains`](../../stdlib/test.mdk#L446)
+
 ### `expectEqualText`
 
 ```
 expectEqualText : String -> String -> Expectation
 expectEqualText expected actual
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when two texts are equal after removing one trailing
 auto-printed Unit from each: a trailing `()`, or a last line that is
@@ -418,12 +517,16 @@ Pass "result" "result"
 Fail "line 1: expected \"value: 10\" but got \"value: 1\"" "value: 10" "value: 1"
 ```
 
+[Source of `expectEqualText`](../../stdlib/test.mdk#L509)
+
 ### `expectEqualLines`
 
 ```
 expectEqualLines : String -> String -> Expectation
 expectEqualLines expected actual
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when two texts are equal, naming the first line at which they
 diverge.
@@ -441,12 +544,16 @@ Fail "line 2: expected \"b\" but got \"c\"" "a\nb" "a\nc"
 Fail "line 2: expected nothing but got \"b\" (1 line remaining)" "a" "a\nb"
 ```
 
+[Source of `expectEqualLines`](../../stdlib/test.mdk#L529)
+
 ### `expectAll`
 
 ```
 expectAll : List Expectation -> Expectation
 expectAll es
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when every expectation in the list passes.
 
@@ -463,12 +570,16 @@ Fail "member 2 of 3: oops" "" ""
 Fail "member 2 of 3: expected 2 but got 3" "2" "3"
 ```
 
+[Source of `expectAll`](../../stdlib/test.mdk#L557)
+
 ### `labelFail`
 
 ```
 labelFail : String -> Expectation -> Expectation
 labelFail label _
 ```
+
+Types: [`Expectation`](#expectation)
 
 The expectation with `label` prefixed onto its message when it is a
 `Fail`, and unchanged when it is a `Pass`.
@@ -483,12 +594,16 @@ Pass "" ""
 Fail "t1: mismatch" "" ""
 ```
 
+[Source of `labelFail`](../../stdlib/test.mdk#L576)
+
 ### `expectEach`
 
 ```
 expectEach : List (String, Expectation) -> Expectation
 expectEach rows
 ```
+
+Types: [`Expectation`](#expectation)
 
 Passes when every labelled expectation passes, naming the first that
 does not.
@@ -503,6 +618,8 @@ Pass "" ""
 Fail "b: oops" "" ""
 ```
 
+[Source of `expectEach`](../../stdlib/test.mdk#L591)
+
 ## Grading a check's findings
 
 ### `expectNoFindings`
@@ -511,6 +628,8 @@ Fail "b: oops" "" ""
 expectNoFindings : String -> Result String (List String) -> Expectation
 expectNoFindings what _
 ```
+
+Types: [`Result`](core.md#result), [`Expectation`](#expectation)
 
 Passes when a check ran and reported nothing.
 
@@ -528,12 +647,16 @@ Fail "hardening:\n  pds.service: no MemoryDenyWriteExecute\n" "no findings" "1 f
 Fail "hardening: could not read pds.service" "no findings" "the check could not run"
 ```
 
+[Source of `expectNoFindings`](../../stdlib/test.mdk#L617)
+
 ### `expectFindings`
 
 ```
 expectFindings : String -> Result String (List String) -> Expectation
 expectFindings what _
 ```
+
+Types: [`Result`](core.md#result), [`Expectation`](#expectation)
 
 Passes when a check ran and reported at least one finding.
 
@@ -550,6 +673,8 @@ Fail "injected secret: nothing was reported" "a finding" "no findings"
 Fail "injected secret: could not read shell.mdk" "a finding" "the check could not run"
 ```
 
+[Source of `expectFindings`](../../stdlib/test.mdk#L640)
+
 ## Reading an expectation
 
 ### `holds`
@@ -557,6 +682,8 @@ Fail "injected secret: could not read shell.mdk" "a finding" "the check could no
 ```
 holds : Expectation -> Bool
 ```
+
+Types: [`Expectation`](#expectation)
 
 Whether an expectation passed.
 
@@ -578,11 +705,15 @@ True
 False
 ```
 
+[Source of `holds`](../../stdlib/test.mdk#L672)
+
 ### `expectationTag`
 
 ```
 expectationTag : Expectation -> String
 ```
+
+Types: [`Expectation`](#expectation)
 
 The name of the outcome's constructor, `"Pass"` or `"Fail"`.
 
@@ -593,11 +724,15 @@ The name of the outcome's constructor, `"Pass"` or `"Fail"`.
 "Fail"
 ```
 
+[Source of `expectationTag`](../../stdlib/test.mdk#L683)
+
 ### `expectationMessage`
 
 ```
 expectationMessage : Expectation -> String
 ```
+
+Types: [`Expectation`](#expectation)
 
 The failure message, empty for a `Pass`.
 
@@ -608,11 +743,15 @@ The failure message, empty for a `Pass`.
 ""
 ```
 
+[Source of `expectationMessage`](../../stdlib/test.mdk#L694)
+
 ### `expectationExpected`
 
 ```
 expectationExpected : Expectation -> String
 ```
+
+Types: [`Expectation`](#expectation)
 
 The expected operand as the assertion rendered it.
 
@@ -621,11 +760,15 @@ The expected operand as the assertion rendered it.
 "1"
 ```
 
+[Source of `expectationExpected`](../../stdlib/test.mdk#L703)
+
 ### `expectationActual`
 
 ```
 expectationActual : Expectation -> String
 ```
+
+Types: [`Expectation`](#expectation)
 
 The actual operand as the assertion rendered it.
 
@@ -633,6 +776,8 @@ The actual operand as the assertion rendered it.
 > expectationActual (expectEqual 1 2)
 "2"
 ```
+
+[Source of `expectationActual`](../../stdlib/test.mdk#L712)
 
 ## Running tests
 
@@ -643,10 +788,26 @@ run : List (String, Unit -> Expectation) -> <Stdout> Bool
 run tests
 ```
 
+Types: [`Expectation`](#expectation)
+
 Runs a list of named tests, printing each result and a summary.
 
 Each test is a name and a function from `Unit` to an `Expectation`.
 Returns `True` when every test passes.
+
+```medaka
+import test as Test
+import test.{expectEqual}
+
+main =
+  let passed = Test.run [
+    ("adds", _ => expectEqual 5 (2 + 3)),
+    ("joins", _ => expectEqual "ab" ("a" ++ "b")),
+  ]
+  exit (if passed then 0 else 1)
+```
+
+[Source of `run`](../../stdlib/test.mdk#L747)
 
 ## Golden files
 
@@ -656,6 +817,8 @@ Returns `True` when every test passes.
 expectGolden : (path : String) -> String -> <FileRead path> Expectation
 expectGolden path actual
 ```
+
+Types: [`Expectation`](#expectation)
 
 Compares `actual` against the contents of the golden file at `path`,
 via `expectEqualText`.
@@ -667,4 +830,6 @@ that does not exist yet, is a `Fail` naming the path.
 > expectGolden "stdlib/no-such-golden-doctest-fixture.golden" "hello"
 Fail "expected golden: ENOENT: stdlib/no-such-golden-doctest-fixture.golden: No such file or directory" "" "hello"
 ```
+
+[Source of `expectGolden`](../../stdlib/test.mdk#L761)
 

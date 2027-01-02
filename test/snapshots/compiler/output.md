@@ -1,5 +1,5 @@
 # META
-source_lines=118
+source_lines=120
 stages=DESUGAR,MARK
 # SOURCE
 -- The program's standard output and standard error.  Output is held in memory until
@@ -110,12 +110,14 @@ pEPutStrLn _ = panic "ePutStrLn: not a String"
 -- The flush is what keeps program order: every abort path writes the stash with
 -- write(2) before exit() flushes stdio, so any stdio byte still buffered then would
 -- land after text printed later.  Flushing here leaves stdio empty whenever the stash
--- holds anything.
+-- holds anything.  The text leaves the stash before it goes to stdio: a signal that
+-- ends the process writes both, and text in both would be written twice.
 export
 pByteBlockWriteStdoutIO : Value e -> <Stdout | e> Value e
 pByteBlockWriteStdoutIO (VByteBlock b) =
-  putStr (readOutput ())
+  let text = readOutput ()
   resetOutput ()
+  putStr text
   byteBlockWriteStdout (byteBlockFromIntArray b)
   flushStdout ()
   VUnit
@@ -164,7 +166,7 @@ pByteBlockWriteStdoutIO _ = panic "byteBlockWriteStdout: not a ByteBlock"
 (DFunDef false "pEPutStrLn" ((PCon "VString" (PVar "s"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "s"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pEPutStrLn" (PWild) (EApp (EVar "panic") (ELit (LString "ePutStrLn: not a String"))))
 (DTypeSig true "pByteBlockWriteStdoutIO" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect ("Stdout") (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockWriteStdoutIO" ((PCon "VByteBlock" (PVar "b"))) (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "readOutput") (ELit LUnit)))) (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "byteBlockWriteStdout") (EApp (EVar "byteBlockFromIntArray") (EVar "b")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoExpr (EVar "VUnit"))))
+(DFunDef false "pByteBlockWriteStdoutIO" ((PCon "VByteBlock" (PVar "b"))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readOutput") (ELit LUnit))) (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "putStr") (EVar "text"))) (DoExpr (EApp (EVar "byteBlockWriteStdout") (EApp (EVar "byteBlockFromIntArray") (EVar "b")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pByteBlockWriteStdoutIO" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockWriteStdout: not a ByteBlock"))))
 # MARK
 (DUse false (UseGroup ("eval" "value") ((mem "Value" true))))
@@ -210,5 +212,5 @@ pByteBlockWriteStdoutIO _ = panic "byteBlockWriteStdout: not a ByteBlock"
 (DFunDef false "pEPutStrLn" ((PCon "VString" (PVar "s"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "s"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pEPutStrLn" (PWild) (EApp (EVar "panic") (ELit (LString "ePutStrLn: not a String"))))
 (DTypeSig true "pByteBlockWriteStdoutIO" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect ("Stdout") (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockWriteStdoutIO" ((PCon "VByteBlock" (PVar "b"))) (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "readOutput") (ELit LUnit)))) (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "byteBlockWriteStdout") (EApp (EVar "byteBlockFromIntArray") (EVar "b")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoExpr (EVar "VUnit"))))
+(DFunDef false "pByteBlockWriteStdoutIO" ((PCon "VByteBlock" (PVar "b"))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readOutput") (ELit LUnit))) (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "putStr") (EVar "text"))) (DoExpr (EApp (EVar "byteBlockWriteStdout") (EApp (EVar "byteBlockFromIntArray") (EVar "b")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pByteBlockWriteStdoutIO" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockWriteStdout: not a ByteBlock"))))

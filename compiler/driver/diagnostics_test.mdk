@@ -1937,6 +1937,27 @@ test "the plain renderer prints a diagnostic's help after the caret block" =
       (ppDiagCliSrc "" "f.mdk" unlocated),
   ]
 
+test "the plain renderer ends a message's first line with its code" =
+  let loc = Some (Loc "m" 1 4 1 5)
+  let coded msg at = Diag SevError (Coded RUnbound) msg at None None Alone
+  expectAll [
+    expectEqual
+      "error: f.mdk:1:4: msg [R-UNBOUND]\n  |\n1 | abcdef\n  |     ^"
+      (ppDiagCliSrc "abcdef" "f.mdk" (coded "msg" loc)),
+    expectEqual
+      "error: f.mdk:1:4: first [R-UNBOUND]\n  second\n  |\n1 | abcdef\n  |     ^"
+      (ppDiagCliSrc "abcdef" "f.mdk" (coded "first\n  second" loc)),
+    expectEqual
+      "error: <unknown location>: msg [R-UNBOUND]"
+      (ppDiagCliSrc "" "f.mdk" (coded "msg" None)),
+    expectEqual
+      "error: <unknown location>: a [R-PACKAGE-MANIFEST]\nb [R-PACKAGE-MANIFEST]"
+      (ppDiagCliSrc
+        ""
+        "f.mdk"
+        (Diag SevError (Coded RPackageManifest) "a\nb" None None None Alone)),
+  ]
+
 test "a file's JSON diagnostics render as each diagnostic rendered alone" =
   let src = "first line\nsecond 😀 line\nthird"
   let diags = [

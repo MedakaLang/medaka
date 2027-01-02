@@ -39,6 +39,9 @@ import tools.gate_registry.{
   joinSpace,
 }
 
+import list.{takeWhile}
+import support.util.{contains, joinWith}
+
 export
 gateHelpText : String
 gateHelpText = stringConcat [
@@ -237,6 +240,10 @@ runGateCmd [] =
   emit
     (Err
       "usage: medaka gate <list|run|verify|explain|reach|ci|balance|budget> [<selector>...] [--json]")
+-- What follows a `--` is a path, as `gate reach` reads it.
+runGateCmd (sub :: rest)
+  | contains sub subcommands && any asksHelp (takeWhile (/= "--") rest) =
+    putStrLn gateHelpText
 runGateCmd ("list" :: rest) = emit (listOutput rest)
 runGateCmd ("run" :: rest) = runRunCmdBody rest
 runGateCmd ("verify" :: rest) = verifyCmdBody rest
@@ -248,4 +255,11 @@ runGateCmd ("budget" :: rest) = budgetCmdBody rest
 runGateCmd (sub :: _) =
   emit
     (Err
-      "medaka gate: unknown subcommand '\{sub}' (expected: list, run, verify, explain, reach, ci, balance, budget)")
+      "medaka gate: unknown subcommand '\{sub}' (expected: \{joinWith ", " subcommands})")
+
+subcommands : List String
+subcommands =
+  ["list", "run", "verify", "explain", "reach", "ci", "balance", "budget"]
+
+asksHelp : String -> Bool
+asksHelp token = token == "--help" || token == "-h"

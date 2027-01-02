@@ -1,63 +1,63 @@
+// compile_dispatcher.mjs — one compile at a time in a compiler worker that is kept
+// between compiles, so that only the first pays for starting the compiler.
+//
+// A compile cannot be interrupted from outside, and one that never answers would
+// hold the worker for good. So a compile that is no longer wanted takes its worker
+// with it, and a new worker is started for the next.
 export function createCompileDispatcher({ createWorker }) {
   let worker = null;
   let active = null;
-  let pending = null;
   let disposed = false;
-  function cancelRequest(request) {
-    if (request && !request.cancelled) {
-      request.cancelled = true;
-      request.resolve({ kind: 'cancelled' });
-    }
+  function start() {
+    const next = createWorker();
+    worker = next;
+    next.onmessage = (event) => {
+      if (worker !== next || !active) return;
+      const request = active;
+      active = null;
+      request.resolve({ kind: 'compiled', result: event.data });
+    };
+    next.onerror = (event) => {
+      if (worker !== next) return;
+      const request = active;
+      drop();
+      request?.reject(new Error(event.message || 'compiler-worker error'));
+    };
   }
-  function dispatch() {
-    if (active || !pending || disposed) return;
-    if (!worker) {
-      const nextWorker = createWorker();
-      worker = nextWorker;
-      nextWorker.onmessage = (event) => {
-        if (worker !== nextWorker || !active) return;
-        const request = active;
-        active = null;
-        if (!request.cancelled) request.resolve({ kind: 'compiled', result: event.data });
-        dispatch();
-      };
-      nextWorker.onerror = (event) => {
-        if (worker !== nextWorker) return;
-        worker = null;
-        nextWorker.terminate();
-        for (const request of [active, pending])
-          if (request && !request.cancelled) request.reject(new Error(event.message || 'compiler-worker error'));
-        active = pending = null;
-      };
-    }
-    active = pending;
-    pending = null;
-    try { worker.postMessage({ source: active.source, assets: active.assets }); }
-    catch (error) { worker.onerror(error); }
+  function drop() {
+    const previous = worker;
+    worker = active = null;
+    previous?.terminate();
+  }
+  function abandon() {
+    if (!active) return;
+    const request = active;
+    drop();
+    request.resolve({ kind: 'cancelled' });
   }
   return {
     request({ runId, source, assets }) {
       if (disposed) return Promise.resolve({ kind: 'cancelled' });
-      cancelRequest(active);
-      cancelRequest(pending);
+      abandon();
       return new Promise((resolve, reject) => {
-        pending = { runId, source, assets, resolve, reject, cancelled: false };
-        try { dispatch(); }
-        catch (error) { pending = null; reject(error); }
+        try {
+          if (!worker) start();
+          active = { runId, resolve, reject };
+          worker.postMessage({ source, assets });
+        } catch (error) { drop(); reject(error); }
       });
     },
+    // Whether there was a compile to cancel.
     cancel(runId) {
-      if (active?.runId === runId) cancelRequest(active);
-      if (pending?.runId === runId) { cancelRequest(pending); pending = null; }
+      if (active?.runId !== runId) return false;
+      abandon();
+      try { start(); } catch { /* the next request tries again, and reports it */ }
+      return true;
     },
     dispose() {
       disposed = true;
-      cancelRequest(active);
-      cancelRequest(pending);
-      active = pending = null;
-      const previous = worker;
-      worker = null;
-      previous?.terminate();
+      abandon();
+      drop();
     },
   };
 }

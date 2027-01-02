@@ -73,6 +73,8 @@ foldNames errs = merged unboundKey Repeated errs
 -- declaration or import, behind errors at several places.
 unboundKey : ResError -> Option String
 -- An abstract export withholds every constructor and field of the type: one mistake.
+unboundKey (Within _ (AbstractCtorImport _ t m _)) = Some "abstract \{t} \{m}"
+unboundKey (Within _ (AbstractFieldUse _ t m _)) = Some "abstract \{t} \{m}"
 unboundKey (AbstractCtorImport _ t m _) = Some "abstract \{t} \{m}"
 unboundKey (AbstractFieldUse _ t m _) = Some "abstract \{t} \{m}"
 unboundKey e =
@@ -87,9 +89,11 @@ namesNothing (NonRecursiveValueLet _ _) = True
 namesNothing (UnboundVariable n _ _) = n /= "_"
 namesNothing (UnboundVariableExported _ _ _) = True
 namesNothing (UnboundVariableRenamed _ _ _ _) = True
-namesNothing (UnboundVariableIsModule _ _) = True
+namesNothing (Within _ e) = namesNothing e
+namesNothing (TypeAsValue _ _ _) = True
+namesNothing (UnboundVariableIsModule _ _ _) = True
 namesNothing (UnboundVariableIsField _ _ _) = True
-namesNothing (UnboundVariableIsUnimportedModule _ _ _) = True
+namesNothing (UnboundVariableIsUnimportedModule _ _ _ _) = True
 namesNothing (UnboundQualifiedMember _ _ _ _ _) = True
 namesNothing (UnboundQualifier _ _ e) = namesNothing e
 namesNothing (UnknownConstructor _ _ _ _) = True

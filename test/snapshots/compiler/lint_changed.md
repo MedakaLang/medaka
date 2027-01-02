@@ -1,5 +1,5 @@
 # META
-source_lines=280
+source_lines=284
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_changed.mdk — `medaka lint --changed`: the findings a change
@@ -22,10 +22,10 @@ import driver.parse_failures.{parseFailureDiags}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{ParseError}
 import hash_map.{HashMap, get, insertInPlace, new}
-import list.{partition, sortOn, take, unique}
+import list.{partition, sortOn, unique}
 import string.{split, trim}
 import support.path.{canonicalOrSelf, dirOf}
-import support.util.{contains, gitAsksOnly, joinWith, listLen, splitNl}
+import support.util.{contains, gitAsksOnly, listLen, splitNl}
 import tools.lint.{
   Finding(..), ProjectRule(..), allProjectRules, isFindingError,
   projectRuleSelected
@@ -34,29 +34,32 @@ import tools.lint_baseline.{Overrun(..), baselineKeyOf}
 import tools.lint_cache.{LintEntry(..), storeEntries}
 import tools.lint_cmd.{
   LintRun(..), Overruns(..), entryOfFile, fileDisabledFor, holdsGated,
-  locFileOf, printFindings, projectFindings, ratcheted,
+  locFileOf, namedPaths, printFindings, projectFindings, ratcheted,
   reportBaselineViolations, reportProjectFindings, reportedFindings
 }
 import tools.lint_settings.{
   LintSettings(..), settingsFile, settingsLeavingOut, settingsOf
 }
 import tools.mcp_changed.{changedFiles, sourcesUnder}
+import tools.repo_listing.{Base(..), changeUnknown}
 
--- The `.mdk` files under the working directory that differ from the commit
--- [ctSince] or that git does not track: those to lint, and those a settings file
+-- The `.mdk` files under the working directory that differ from [ctBase] or that
+-- git does not track: those to lint, and those a settings file
 -- leaves outside.
 public export data ChangedTargets = ChangedTargets {
-  ctSince : String,
+  ctBase : Base,
   ctLinted : List String,
   ctOutside : List String,
 }
 
 export
-changedTargets : String -> <IO> Result String ChangedTargets
+changedTargets : Option String -> <IO> Result String ChangedTargets
 changedTargets since = do
-  files <- changedFiles "." since
+  (base, files) <- mapErr
+    (changeUnknown since "medaka lint <path>...")
+    (changedFiles "." since)
   let (outside, linted) = partition isLeftOut files
-  Ok ChangedTargets { ctSince = since, ctLinted = linted, ctOutside = outside }
+  Ok ChangedTargets { ctBase = base, ctLinted = linted, ctOutside = outside }
 
 isLeftOut : String -> <IO> Bool
 isLeftOut path = isSome (settingsLeavingOut path)
@@ -75,7 +78,8 @@ data Compared = Compared {
 export
 lintChanged : LintRun -> Option (String, String) -> ChangedTargets -> <IO> Bool
 lintChanged run cacheCtx targets =
-  let compared = map (compareFile run cacheCtx targets.ctSince) targets.ctLinted
+  let compared =
+    map (compareFile run cacheCtx targets.ctBase.bsTree) targets.ctLinted
   let (around, crossing) =
     if projectRuleSelected run.lrOnly run.lrDisable then
       addedBetweenFiles run cacheCtx targets.ctLinted compared
@@ -93,18 +97,18 @@ lintChanged run cacheCtx targets =
 summaryLine : ChangedTargets -> Int -> String
 summaryLine targets added =
   let files = listLen targets.ctLinted
+  let base = targets.ctBase
+  let against =
+    if base.bsUnborn then
+      "\{base.bsName}, the repository having no commit yet"
+    else
+      base.bsName
   let linted =
-    "\{intToString files} changed file(s) linted against \{targets.ctSince}: \{intToString added} finding(s) added"
+    "\{intToString files} changed file(s) linted against \{against}: \{intToString added} finding(s) added"
   match targets.ctOutside
     [] => linted
     outside =>
-      let more = listLen outside - mostNamed
-      let named = joinWith ", " (take mostNamed outside)
-      let rest = if more > 0 then " and \{intToString more} more" else ""
-      "\{linted}\nnot linted, since \{settingsFile} leaves them outside: \{named}\{rest}"
-
-mostNamed : Int
-mostNamed = 5
+      "\{linted}\nnot linted, since \{settingsFile} leaves them outside: \{namedPaths outside}"
 
 -- ── one file ────────────────────────────────────────────────────────────────
 
@@ -168,7 +172,7 @@ entryAsAsked run cacheCtx path src =
     path
     src
 
--- The text of [path] in the commit [since], or `None` for a file it does not have.
+-- The text of [path] in the commit or tree [since], or `None` for a file it does not have.
 textAt : String -> String -> <IO> Option String
 textAt since path =
   let asked = gitAsksOnly ++ ["cat-file", "blob", "\{since}:./\{path}"]
@@ -293,28 +297,27 @@ wordsOf f = filter (/= "") (flatMap (split ",") (split " " f.message))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false) (mem "insertInPlace" false) (mem "new" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "sortOn" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "gitAsksOnly" false) (mem "joinWith" false) (mem "listLen" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "gitAsksOnly" false) (mem "listLen" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "ProjectRule" true) (mem "allProjectRules" false) (mem "isFindingError" false) (mem "projectRuleSelected" false))))
 (DUse false (UseGroup ("tools" "lint_baseline") ((mem "Overrun" true) (mem "baselineKeyOf" false))))
 (DUse false (UseGroup ("tools" "lint_cache") ((mem "LintEntry" true) (mem "storeEntries" false))))
-(DUse false (UseGroup ("tools" "lint_cmd") ((mem "LintRun" true) (mem "Overruns" true) (mem "entryOfFile" false) (mem "fileDisabledFor" false) (mem "holdsGated" false) (mem "locFileOf" false) (mem "printFindings" false) (mem "projectFindings" false) (mem "ratcheted" false) (mem "reportBaselineViolations" false) (mem "reportProjectFindings" false) (mem "reportedFindings" false))))
+(DUse false (UseGroup ("tools" "lint_cmd") ((mem "LintRun" true) (mem "Overruns" true) (mem "entryOfFile" false) (mem "fileDisabledFor" false) (mem "holdsGated" false) (mem "locFileOf" false) (mem "namedPaths" false) (mem "printFindings" false) (mem "projectFindings" false) (mem "ratcheted" false) (mem "reportBaselineViolations" false) (mem "reportProjectFindings" false) (mem "reportedFindings" false))))
 (DUse false (UseGroup ("tools" "lint_settings") ((mem "LintSettings" true) (mem "settingsFile" false) (mem "settingsLeavingOut" false) (mem "settingsOf" false))))
 (DUse false (UseGroup ("tools" "mcp_changed") ((mem "changedFiles" false) (mem "sourcesUnder" false))))
-(DData Public "ChangedTargets" () ((variant "ChangedTargets" (ConNamed (field "ctSince" (TyCon "String")) (field "ctLinted" (TyApp (TyCon "List") (TyCon "String"))) (field "ctOutside" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig true "changedTargets" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ChangedTargets")))))
-(DFunDef false "changedTargets" ((PVar "since")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "changedFiles") (ELit (LString "."))) (EVar "since"))) (ELam ((PVar "files")) (ELet false (PTuple (PVar "outside") (PVar "linted")) (EApp (EApp (EVar "partition") (EVar "isLeftOut")) (EVar "files")) (EApp (EVar "Ok") (ERecordCreate "ChangedTargets" ((fa "ctSince" (EVar "since")) (fa "ctLinted" (EVar "linted")) (fa "ctOutside" (EVar "outside")))))))))
+(DUse false (UseGroup ("tools" "repo_listing") ((mem "Base" true) (mem "changeUnknown" false))))
+(DData Public "ChangedTargets" () ((variant "ChangedTargets" (ConNamed (field "ctBase" (TyCon "Base")) (field "ctLinted" (TyApp (TyCon "List") (TyCon "String"))) (field "ctOutside" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "changedTargets" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ChangedTargets")))))
+(DFunDef false "changedTargets" ((PVar "since")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "changeUnknown") (EVar "since")) (ELit (LString "medaka lint <path>...")))) (EApp (EApp (EVar "changedFiles") (ELit (LString "."))) (EVar "since")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "base") (PVar "files")) () (ELet false (PTuple (PVar "outside") (PVar "linted")) (EApp (EApp (EVar "partition") (EVar "isLeftOut")) (EVar "files")) (EApp (EVar "Ok") (ERecordCreate "ChangedTargets" ((fa "ctBase" (EVar "base")) (fa "ctLinted" (EVar "linted")) (fa "ctOutside" (EVar "outside")))))))))))
 (DTypeSig false "isLeftOut" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "isLeftOut" ((PVar "path")) (EApp (EVar "isSome") (EApp (EVar "settingsLeavingOut") (EVar "path"))))
 (DData Private "Compared" () ((variant "Compared" (ConNamed (field "now" (TyApp (TyCon "Option") (TyCon "LintEntry"))) (field "before" (TyApp (TyCon "Option") (TyCon "LintEntry"))) (field "addedCount" (TyCon "Int")) (field "hasError" (TyCon "Bool"))))) ())
 (DTypeSig true "lintChanged" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ChangedTargets") (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "lintChanged" ((PVar "run") (PVar "cacheCtx") (PVar "targets")) (EBlock (DoLet false false (PVar "compared") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "compareFile") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EVar "targets") "ctSince"))) (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PTuple (PVar "around") (PVar "crossing")) (EIf (EApp (EApp (EVar "projectRuleSelected") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable")) (EApp (EApp (EApp (EApp (EVar "addedBetweenFiles") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EVar "targets") "ctLinted")) (EVar "compared")) (ETuple (EListLit) (EListLit)))) (DoLet false false (PVar "crossError") (EApp (EVar "reportProjectFindings") (EVar "crossing"))) (DoExpr (EMatch (EVar "cacheCtx") (arm (PCon "Some" (PTuple (PVar "cacheDir") (PVar "stamp"))) () (EApp (EApp (EApp (EVar "storeEntries") (EVar "cacheDir")) (EVar "stamp")) (EBinOp "++" (EApp (EApp (EVar "filterMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "now"))) (EVar "compared")) (EVar "around")))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "added") (EBinOp "+" (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "addedCount"))) (EVar "compared"))) (EApp (EVar "listLen") (EVar "crossing")))) (DoExpr (EApp (EVar "putStrLn") (EApp (EApp (EVar "summaryLine") (EVar "targets")) (EVar "added")))) (DoExpr (EBinOp "||" (EVar "crossError") (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "hasError"))) (EVar "compared"))))))
+(DFunDef false "lintChanged" ((PVar "run") (PVar "cacheCtx") (PVar "targets")) (EBlock (DoLet false false (PVar "compared") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "compareFile") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EFieldAccess (EVar "targets") "ctBase") "bsTree"))) (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PTuple (PVar "around") (PVar "crossing")) (EIf (EApp (EApp (EVar "projectRuleSelected") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable")) (EApp (EApp (EApp (EApp (EVar "addedBetweenFiles") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EVar "targets") "ctLinted")) (EVar "compared")) (ETuple (EListLit) (EListLit)))) (DoLet false false (PVar "crossError") (EApp (EVar "reportProjectFindings") (EVar "crossing"))) (DoExpr (EMatch (EVar "cacheCtx") (arm (PCon "Some" (PTuple (PVar "cacheDir") (PVar "stamp"))) () (EApp (EApp (EApp (EVar "storeEntries") (EVar "cacheDir")) (EVar "stamp")) (EBinOp "++" (EApp (EApp (EVar "filterMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "now"))) (EVar "compared")) (EVar "around")))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "added") (EBinOp "+" (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "addedCount"))) (EVar "compared"))) (EApp (EVar "listLen") (EVar "crossing")))) (DoExpr (EApp (EVar "putStrLn") (EApp (EApp (EVar "summaryLine") (EVar "targets")) (EVar "added")))) (DoExpr (EBinOp "||" (EVar "crossError") (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "hasError"))) (EVar "compared"))))))
 (DTypeSig false "summaryLine" (TyFun (TyCon "ChangedTargets") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "summaryLine" ((PVar "targets") (PVar "added")) (EBlock (DoLet false false (PVar "files") (EApp (EVar "listLen") (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PVar "linted") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "files")))) (ELit (LString " changed file(s) linted against "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "targets") "ctSince"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "added")))) (ELit (LString " finding(s) added")))) (DoExpr (EMatch (EFieldAccess (EVar "targets") "ctOutside") (arm (PList) () (EVar "linted")) (arm (PVar "outside") () (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EVar "listLen") (EVar "outside")) (EVar "mostNamed"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostNamed")) (EVar "outside")))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "linted"))) (ELit (LString "\nnot linted, since "))) (EApp (EVar "$core.display") (EVar "settingsFile"))) (ELit (LString " leaves them outside: "))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))))))))
-(DTypeSig false "mostNamed" (TyCon "Int"))
-(DFunDef false "mostNamed" () (ELit (LInt 5)))
+(DFunDef false "summaryLine" ((PVar "targets") (PVar "added")) (EBlock (DoLet false false (PVar "files") (EApp (EVar "listLen") (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PVar "base") (EFieldAccess (EVar "targets") "ctBase")) (DoLet false false (PVar "against") (EIf (EFieldAccess (EVar "base") "bsUnborn") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "base") "bsName"))) (ELit (LString ", the repository having no commit yet"))) (EFieldAccess (EVar "base") "bsName"))) (DoLet false false (PVar "linted") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "files")))) (ELit (LString " changed file(s) linted against "))) (EApp (EVar "$core.display") (EVar "against"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "added")))) (ELit (LString " finding(s) added")))) (DoExpr (EMatch (EFieldAccess (EVar "targets") "ctOutside") (arm (PList) () (EVar "linted")) (arm (PVar "outside") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "linted"))) (ELit (LString "\nnot linted, since "))) (EApp (EVar "$core.display") (EVar "settingsFile"))) (ELit (LString " leaves them outside: "))) (EApp (EVar "$core.display") (EApp (EVar "namedPaths") (EVar "outside")))) (ELit (LString ""))))))))
 (DTypeSig false "compareFile" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Compared")))))))
 (DFunDef false "compareFile" ((PVar "run") (PVar "cacheCtx") (PVar "since") (PVar "path")) (EMatch (EApp (EApp (EVar "readVerbTarget") (ELit (LString "lint"))) (EVar "path")) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "why"))) (DoExpr (EVar "unread")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EApp (EApp (EApp (EVar "entryAsAsked") (EVar "run")) (EVar "cacheCtx")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "d")) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EVar "d"))))) (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "path")) (EVar "src")) (EVar "e")))) (DoExpr (EVar "unread")))) (arm (PCon "Ok" (PVar "now")) () (EBlock (DoLet false false (PVar "forFile") (ERecordUpdate (EVar "run") ((fa "lrDisable" (EBinOp "++" (EFieldAccess (EVar "run") "lrDisable") (EApp (EApp (EVar "fileDisabledFor") (EVar "run")) (EVar "path"))))))) (DoLet false false (PVar "old") (EApp (EApp (EVar "textAt") (EVar "since")) (EVar "path"))) (DoLet false false (PVar "before") (EApp (EApp (EVar "andThen") (EVar "old")) (ELam ((PVar "text")) (EApp (EVar "toOption") (EApp (EApp (EApp (EApp (EVar "entryAsAsked") (EVar "run")) (EVar "None")) (EVar "path")) (EVar "text")))))) (DoLet false false (PTuple (PVar "found") (PVar "overruns")) (EApp (EApp (EApp (EVar "ratcheted") (EVar "forFile")) (EVar "path")) (EApp (EApp (EVar "reportedFindings") (EVar "forFile")) (EVar "now")))) (DoLet false false (PVar "earlier") (EApp (EApp (EApp (EVar "option") (EListLit)) (EApp (EVar "reportedFindings") (EVar "forFile"))) (EVar "before"))) (DoLet false false (PVar "added") (EApp (EApp (EApp (EApp (EVar "addedFindings") (EApp (EVar "lineTextOf") (EVar "src"))) (EApp (EVar "lineTextOf") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EVar "old")))) (EVar "found")) (EVar "earlier"))) (DoLet false false (PVar "rules") (EApp (EApp (EVar "map") (EVar "ruleOf")) (EVar "added"))) (DoExpr (EApp (EApp (EVar "reportBaselineViolations") (EFieldAccess (EVar "overruns") "key")) (EApp (EApp (EVar "filter") (ELam ((PVar "over")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "over") "rule")) (EVar "rules")))) (EFieldAccess (EVar "overruns") "found")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "printFindings") (EVar "True")) (EVar "path")) (EVar "src")) (EVar "added"))) (DoExpr (ERecordCreate "Compared" ((fa "now" (EApp (EVar "Some") (EVar "now"))) (fa "before" (EVar "before")) (fa "addedCount" (EApp (EVar "listLen") (EVar "added"))) (fa "hasError" (EApp (EApp (EVar "any") (EVar "isFindingError")) (EVar "added"))))))))))))
 (DTypeSig false "unread" (TyCon "Compared"))
@@ -358,28 +361,27 @@ wordsOf f = filter (/= "") (flatMap (split ",") (split " " f.message))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false) (mem "insertInPlace" false) (mem "new" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "sortOn" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "gitAsksOnly" false) (mem "joinWith" false) (mem "listLen" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "gitAsksOnly" false) (mem "listLen" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "ProjectRule" true) (mem "allProjectRules" false) (mem "isFindingError" false) (mem "projectRuleSelected" false))))
 (DUse false (UseGroup ("tools" "lint_baseline") ((mem "Overrun" true) (mem "baselineKeyOf" false))))
 (DUse false (UseGroup ("tools" "lint_cache") ((mem "LintEntry" true) (mem "storeEntries" false))))
-(DUse false (UseGroup ("tools" "lint_cmd") ((mem "LintRun" true) (mem "Overruns" true) (mem "entryOfFile" false) (mem "fileDisabledFor" false) (mem "holdsGated" false) (mem "locFileOf" false) (mem "printFindings" false) (mem "projectFindings" false) (mem "ratcheted" false) (mem "reportBaselineViolations" false) (mem "reportProjectFindings" false) (mem "reportedFindings" false))))
+(DUse false (UseGroup ("tools" "lint_cmd") ((mem "LintRun" true) (mem "Overruns" true) (mem "entryOfFile" false) (mem "fileDisabledFor" false) (mem "holdsGated" false) (mem "locFileOf" false) (mem "namedPaths" false) (mem "printFindings" false) (mem "projectFindings" false) (mem "ratcheted" false) (mem "reportBaselineViolations" false) (mem "reportProjectFindings" false) (mem "reportedFindings" false))))
 (DUse false (UseGroup ("tools" "lint_settings") ((mem "LintSettings" true) (mem "settingsFile" false) (mem "settingsLeavingOut" false) (mem "settingsOf" false))))
 (DUse false (UseGroup ("tools" "mcp_changed") ((mem "changedFiles" false) (mem "sourcesUnder" false))))
-(DData Public "ChangedTargets" () ((variant "ChangedTargets" (ConNamed (field "ctSince" (TyCon "String")) (field "ctLinted" (TyApp (TyCon "List") (TyCon "String"))) (field "ctOutside" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig true "changedTargets" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ChangedTargets")))))
-(DFunDef false "changedTargets" ((PVar "since")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "changedFiles") (ELit (LString "."))) (EVar "since"))) (ELam ((PVar "files")) (ELet false (PTuple (PVar "outside") (PVar "linted")) (EApp (EApp (EVar "partition") (EVar "isLeftOut")) (EVar "files")) (EApp (EVar "Ok") (ERecordCreate "ChangedTargets" ((fa "ctSince" (EVar "since")) (fa "ctLinted" (EVar "linted")) (fa "ctOutside" (EVar "outside")))))))))
+(DUse false (UseGroup ("tools" "repo_listing") ((mem "Base" true) (mem "changeUnknown" false))))
+(DData Public "ChangedTargets" () ((variant "ChangedTargets" (ConNamed (field "ctBase" (TyCon "Base")) (field "ctLinted" (TyApp (TyCon "List") (TyCon "String"))) (field "ctOutside" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "changedTargets" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ChangedTargets")))))
+(DFunDef false "changedTargets" ((PVar "since")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "changeUnknown") (EVar "since")) (ELit (LString "medaka lint <path>...")))) (EApp (EApp (EVar "changedFiles") (ELit (LString "."))) (EVar "since")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "base") (PVar "files")) () (ELet false (PTuple (PVar "outside") (PVar "linted")) (EApp (EApp (EVar "partition") (EVar "isLeftOut")) (EVar "files")) (EApp (EVar "Ok") (ERecordCreate "ChangedTargets" ((fa "ctBase" (EVar "base")) (fa "ctLinted" (EVar "linted")) (fa "ctOutside" (EVar "outside")))))))))))
 (DTypeSig false "isLeftOut" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "isLeftOut" ((PVar "path")) (EApp (EVar "isSome") (EApp (EVar "settingsLeavingOut") (EVar "path"))))
 (DData Private "Compared" () ((variant "Compared" (ConNamed (field "now" (TyApp (TyCon "Option") (TyCon "LintEntry"))) (field "before" (TyApp (TyCon "Option") (TyCon "LintEntry"))) (field "addedCount" (TyCon "Int")) (field "hasError" (TyCon "Bool"))))) ())
 (DTypeSig true "lintChanged" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ChangedTargets") (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "lintChanged" ((PVar "run") (PVar "cacheCtx") (PVar "targets")) (EBlock (DoLet false false (PVar "compared") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "compareFile") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EVar "targets") "ctSince"))) (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PTuple (PVar "around") (PVar "crossing")) (EIf (EApp (EApp (EVar "projectRuleSelected") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable")) (EApp (EApp (EApp (EApp (EVar "addedBetweenFiles") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EVar "targets") "ctLinted")) (EVar "compared")) (ETuple (EListLit) (EListLit)))) (DoLet false false (PVar "crossError") (EApp (EVar "reportProjectFindings") (EVar "crossing"))) (DoExpr (EMatch (EVar "cacheCtx") (arm (PCon "Some" (PTuple (PVar "cacheDir") (PVar "stamp"))) () (EApp (EApp (EApp (EVar "storeEntries") (EVar "cacheDir")) (EVar "stamp")) (EBinOp "++" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "now"))) (EVar "compared")) (EVar "around")))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "added") (EBinOp "+" (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "addedCount"))) (EVar "compared"))) (EApp (EVar "listLen") (EVar "crossing")))) (DoExpr (EApp (EVar "putStrLn") (EApp (EApp (EVar "summaryLine") (EVar "targets")) (EVar "added")))) (DoExpr (EBinOp "||" (EVar "crossError") (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "hasError"))) (EVar "compared"))))))
+(DFunDef false "lintChanged" ((PVar "run") (PVar "cacheCtx") (PVar "targets")) (EBlock (DoLet false false (PVar "compared") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "compareFile") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EFieldAccess (EVar "targets") "ctBase") "bsTree"))) (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PTuple (PVar "around") (PVar "crossing")) (EIf (EApp (EApp (EVar "projectRuleSelected") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable")) (EApp (EApp (EApp (EApp (EVar "addedBetweenFiles") (EVar "run")) (EVar "cacheCtx")) (EFieldAccess (EVar "targets") "ctLinted")) (EVar "compared")) (ETuple (EListLit) (EListLit)))) (DoLet false false (PVar "crossError") (EApp (EVar "reportProjectFindings") (EVar "crossing"))) (DoExpr (EMatch (EVar "cacheCtx") (arm (PCon "Some" (PTuple (PVar "cacheDir") (PVar "stamp"))) () (EApp (EApp (EApp (EVar "storeEntries") (EVar "cacheDir")) (EVar "stamp")) (EBinOp "++" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "now"))) (EVar "compared")) (EVar "around")))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "added") (EBinOp "+" (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "addedCount"))) (EVar "compared"))) (EApp (EVar "listLen") (EVar "crossing")))) (DoExpr (EApp (EVar "putStrLn") (EApp (EApp (EVar "summaryLine") (EVar "targets")) (EVar "added")))) (DoExpr (EBinOp "||" (EVar "crossError") (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "hasError"))) (EVar "compared"))))))
 (DTypeSig false "summaryLine" (TyFun (TyCon "ChangedTargets") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "summaryLine" ((PVar "targets") (PVar "added")) (EBlock (DoLet false false (PVar "files") (EApp (EVar "listLen") (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PVar "linted") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "files")))) (ELit (LString " changed file(s) linted against "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "targets") "ctSince"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "added")))) (ELit (LString " finding(s) added")))) (DoExpr (EMatch (EFieldAccess (EVar "targets") "ctOutside") (arm (PList) () (EVar "linted")) (arm (PVar "outside") () (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EVar "listLen") (EVar "outside")) (EVar "mostNamed"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostNamed")) (EVar "outside")))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "linted"))) (ELit (LString "\nnot linted, since "))) (EApp (EVar "$core.display") (EVar "settingsFile"))) (ELit (LString " leaves them outside: "))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))))))))
-(DTypeSig false "mostNamed" (TyCon "Int"))
-(DFunDef false "mostNamed" () (ELit (LInt 5)))
+(DFunDef false "summaryLine" ((PVar "targets") (PVar "added")) (EBlock (DoLet false false (PVar "files") (EApp (EVar "listLen") (EFieldAccess (EVar "targets") "ctLinted"))) (DoLet false false (PVar "base") (EFieldAccess (EVar "targets") "ctBase")) (DoLet false false (PVar "against") (EIf (EFieldAccess (EVar "base") "bsUnborn") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "base") "bsName"))) (ELit (LString ", the repository having no commit yet"))) (EFieldAccess (EVar "base") "bsName"))) (DoLet false false (PVar "linted") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "files")))) (ELit (LString " changed file(s) linted against "))) (EApp (EVar "$core.display") (EVar "against"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "added")))) (ELit (LString " finding(s) added")))) (DoExpr (EMatch (EFieldAccess (EVar "targets") "ctOutside") (arm (PList) () (EVar "linted")) (arm (PVar "outside") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "linted"))) (ELit (LString "\nnot linted, since "))) (EApp (EVar "$core.display") (EVar "settingsFile"))) (ELit (LString " leaves them outside: "))) (EApp (EVar "$core.display") (EApp (EVar "namedPaths") (EVar "outside")))) (ELit (LString ""))))))))
 (DTypeSig false "compareFile" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Compared")))))))
 (DFunDef false "compareFile" ((PVar "run") (PVar "cacheCtx") (PVar "since") (PVar "path")) (EMatch (EApp (EApp (EVar "readVerbTarget") (ELit (LString "lint"))) (EVar "path")) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "why"))) (DoExpr (EVar "unread")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EApp (EApp (EApp (EVar "entryAsAsked") (EVar "run")) (EVar "cacheCtx")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "d")) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EVar "d"))))) (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "path")) (EVar "src")) (EVar "e")))) (DoExpr (EVar "unread")))) (arm (PCon "Ok" (PVar "now")) () (EBlock (DoLet false false (PVar "forFile") (ERecordUpdate (EVar "run") ((fa "lrDisable" (EBinOp "++" (EFieldAccess (EVar "run") "lrDisable") (EApp (EApp (EVar "fileDisabledFor") (EVar "run")) (EVar "path"))))))) (DoLet false false (PVar "old") (EApp (EApp (EVar "textAt") (EVar "since")) (EVar "path"))) (DoLet false false (PVar "before") (EApp (EApp (EMethodRef "andThen") (EVar "old")) (ELam ((PVar "text")) (EApp (EVar "toOption") (EApp (EApp (EApp (EApp (EVar "entryAsAsked") (EVar "run")) (EVar "None")) (EVar "path")) (EVar "text")))))) (DoLet false false (PTuple (PVar "found") (PVar "overruns")) (EApp (EApp (EApp (EVar "ratcheted") (EVar "forFile")) (EVar "path")) (EApp (EApp (EVar "reportedFindings") (EVar "forFile")) (EVar "now")))) (DoLet false false (PVar "earlier") (EApp (EApp (EApp (EVar "option") (EListLit)) (EApp (EVar "reportedFindings") (EVar "forFile"))) (EVar "before"))) (DoLet false false (PVar "added") (EApp (EApp (EApp (EApp (EVar "addedFindings") (EApp (EVar "lineTextOf") (EVar "src"))) (EApp (EVar "lineTextOf") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EVar "old")))) (EVar "found")) (EVar "earlier"))) (DoLet false false (PVar "rules") (EApp (EApp (EMethodRef "map") (EVar "ruleOf")) (EVar "added"))) (DoExpr (EApp (EApp (EVar "reportBaselineViolations") (EFieldAccess (EVar "overruns") "key")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "over")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "over") "rule")) (EVar "rules")))) (EFieldAccess (EVar "overruns") "found")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "printFindings") (EVar "True")) (EVar "path")) (EVar "src")) (EVar "added"))) (DoExpr (ERecordCreate "Compared" ((fa "now" (EApp (EVar "Some") (EVar "now"))) (fa "before" (EVar "before")) (fa "addedCount" (EApp (EVar "listLen") (EVar "added"))) (fa "hasError" (EApp (EApp (EDictApp "any") (EVar "isFindingError")) (EVar "added"))))))))))))
 (DTypeSig false "unread" (TyCon "Compared"))

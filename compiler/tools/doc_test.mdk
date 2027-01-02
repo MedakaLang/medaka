@@ -2,15 +2,27 @@
 --
 -- Covers heading-anchor disambiguation (#3402): a type and a function whose
 -- names slugify identically get GitHub's `-1` suffix on the later heading, and
--- every link (index, Instances line) names the anchor of the heading it means.
+-- every link (index, Instances line) names the anchor of the heading it means;
+-- and what a library's pages and index say of imports, types and sources.
 
 import frontend.ast.{Decl(..)}
+import frontend.lexer.{collectComments, commentText}
+import fs.{walkFiles}
+import test_process.{underRoot}
 import frontend.parser.{parseWithPositions}
-import string.{countOccurrences, lines}
-import test.{expectAll, expectEqual, expectNone, expectTextContainsAll}
+import string.{
+  countOccurrences, endsWith, indexOf, lines, startsWith, trimAscii
+}
+import list as L
+import set as S
+import test.{
+  expectAll, expectEqual, expectNone, expectTextContainsAll, expectTrue, fail
+}
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), PageKind(..),
-  expandBlockLines, ppTyP, renderIndex, renderInventory, renderModulePage
+  expandBlockLines, fenceMarker, leadingSpaces, ppTyP, renderIndex,
+  renderInventory, renderLibrary, reexportsLast, renderModulePage, renderSig,
+  schemeIndex
 }
 
 -- `data HmacKey` at line 3, `hmacKey` at line 9: same slug `hmackey`.
@@ -54,7 +66,7 @@ interfacePage =
     [
       DocEntry
         "Walk"
-        "interface Walk (t : Type -> Type)\n  walk : (b -> a -> <e> b) -> b -> t a -> <e> b\n  size : t a -> Int\n  gather : Monoid w => (a -> w) -> t a -> w\n  size : _"
+        "interface Walk (t : Type -> Type)\n  walk : (b -> a -> <e> b) -> b -> t a -> <e> b\n  size : t a -> Int  -- has a default\n  gather : Monoid w => (a -> w) -> t a -> w"
         ""
         "The interface."
         KPlain
@@ -79,7 +91,7 @@ test "the inventory has a line for each name, an interface's methods after it" =
   expectEqual
     [
       "[",
-      "{\"module\":\"m\",\"name\":\"Walk\",\"kind\":\"interface\",\"signature\":\"interface Walk t\\n  walk : t a -> Int\\n  stop : t a -> Bool\\n  stop : _\",\"summary\":\"Things to walk.\",\"doc\":\"Things to walk. `stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
+      "{\"module\":\"m\",\"name\":\"Walk\",\"kind\":\"interface\",\"signature\":\"interface Walk t\\n  walk : t a -> Int\\n  stop : t a -> Bool  -- has a default\",\"summary\":\"Things to walk.\",\"doc\":\"Things to walk. `stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
       "{\"module\":\"m\",\"name\":\"walk\",\"kind\":\"method\",\"signature\":\"walk : Walk t => t a -> Int\",\"parent\":\"Walk\",\"summary\":\"Things to walk.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
       "{\"module\":\"m\",\"name\":\"stop\",\"kind\":\"method\",\"signature\":\"stop : Walk t => t a -> Bool\",\"parent\":\"Walk\",\"summary\":\"`stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
       "{\"module\":\"m\",\"name\":\"go\",\"kind\":\"value\",\"signature\":\"go : Int -> Int\",\"call\":\"go n\",\"page\":\"m.md\",\"anchor\":\"go\"}",
@@ -94,7 +106,7 @@ test "the inventory has a line for each name, an interface's methods after it" =
           DocEntry "Part" "" "" "" KSection 1,
           DocEntry
             "Walk"
-            "interface Walk t\n  walk : t a -> Int\n  stop : t a -> Bool\n  stop : _"
+            "interface Walk t\n  walk : t a -> Int\n  stop : t a -> Bool  -- has a default"
             ""
             "Things to walk. `stop` ends it."
             KPlain
@@ -226,6 +238,44 @@ test "a fenced block in a doc comment keeps its indentation" =
         "  More.",
       ]))
 
+-- The lines of a block comment that start an example set off by indentation
+-- alone.  A page prints a line outside a fence without its indentation, so such
+-- an example reads as a paragraph there.
+unfencedExamples : String -> List String
+unfencedExamples comment =
+  let step (fence, afterBlank, found) line =
+    let text = trimAscii line
+    let isCode =
+      isNone fence && afterBlank && text /= "" && leadingSpaces line >= 7
+    let next = match fence
+      None => fenceMarker text
+      Some marker => if startsWith marker text then None else fence
+    (next, text == "", if isCode then text :: found else found)
+  match fold step (None, False, []) (lines comment)
+    (_, _, found) => L.reverse found
+
+test "an example set off by indentation alone is found" =
+  expectEqual
+    ["f x ="]
+    (unfencedExamples
+      "{- | Prose.\n\n   ```medaka\n\n       kept\n   ```\n\n   - item\n     more\n\n       f x =\n         x + 1 -}")
+
+test "every example in a doc comment of the standard library is in a fence" =
+  match walkFiles (underRoot "stdlib")
+    Err e => fail (display e)
+    Ok files =>
+      expectEqual
+        []
+        (flatMap
+          (file =>
+            resultOr "" (readFile file)
+              |> collectComments
+              |> map commentText
+              |> filter (startsWith "{- |")
+              |> flatMap unfencedExamples
+              |> map (text => "\{file}: \{text}"))
+          (filter (endsWith ".mdk") files))
+
 test "a parse failure is reported with the file path" =
   match docParseError "pkg/bad.mdk" "x = (\n"
     Some msg => expectTextContainsAll ["pkg/bad.mdk:"] msg
@@ -345,7 +395,7 @@ test "a method the page re-exports by name is listed once" =
     expectEqual 1 (countOccurrences "\"name\":\"size\"" inventory),
   ]
 
-test "the index gives a type's constructors, by name where they are long" =
+test "the index gives a type's constructors with their fields" =
   let declared name sig = DocEntry name sig "" "" KTypeDecl 3
   let page =
     ModuleDoc
@@ -362,9 +412,171 @@ test "the index gives a type's constructors, by name where they are long" =
   expectTextContainsAll
     [
       ": `data Os = Linux | Other String`\n",
-      ": `data Shape = Point | Polygon … | Circle …`\n",
+      ": `data Shape = Point | Polygon (List (Float, Float)) | Circle { centre : (Float, Float), radius : Float, filled : Bool }`\n",
     ]
     (renderIndex [page])
+
+-- # The pages of a library
+
+-- `core`, `fs` and `json` of the standard library, and a module that is in no
+-- group.  `json` re-exports `core`'s `Walk` and holds the `impl` of `core` for its
+-- type; `fs` and `stray` both declare a `Kind`.
+libraryDocs : List ModuleDoc
+libraryDocs =
+  let value name ty = DocEntry name "\{name} : \{ty}" "" "" KPlain 20
+  [
+    ModuleDoc
+      PreludePage
+      "core"
+      "The prelude."
+      [
+        DocEntry
+          "Option"
+          "data Option a\n  = Some a\n  | None"
+          ""
+          ""
+          KTypeDecl
+          4,
+        DocEntry "Walk" "interface Walk t\n  walk : t a -> Int" "" "" KPlain 9,
+        DocEntry
+          "Walk Json"
+          "impl Walk Json"
+          ""
+          "Walks."
+          (KImplOn (Some "Json"))
+          30,
+      ]
+      ["Option"],
+    ModuleDoc
+      LibraryPage
+      "fs"
+      "Files and directories.\n\nMore of them."
+      [
+        DocEntry "Kind" "data Kind\n  = Json Int\n  | Link" "" "" KTypeDecl 7,
+        value "readFile" "(path : String) -> <FileRead path> Option Kind",
+        value "size" "String -> Int",
+        value "toJson" "Walk t => t Kind -> <Option | e> Json",
+      ]
+      ["Kind"],
+    ModuleDoc
+      LibraryPage
+      "json"
+      "JSON."
+      [
+        DocEntry
+          "Json"
+          "data Json\n  = JArray (Array Json)\n  | JNull"
+          ""
+          ""
+          KTypeDecl
+          3,
+        DocEntry "Walk" "interface Walk t\n  walk : t a -> Int" "" "" KPlain 5,
+        value "parse" "String -> Option Json",
+        value "kinds" "Json -> Kind",
+      ]
+      ["Json"],
+    ModuleDoc
+      LibraryPage
+      "stray"
+      "Strays."
+      [DocEntry "Kind" "data Kind\n  = Stray" "" "" KTypeDecl 2]
+      ["Kind"],
+  ]
+
+libraryFile : String -> String
+libraryFile name =
+  optionOr
+    "no file \{name}"
+    (map snd (find ((file, _) => file == name) (renderLibrary libraryDocs)))
+
+test "a library page says how to import the module after the first paragraph" = expectAll
+  [
+    expectTextContainsAll
+      [
+        "# fs\n\nFiles and directories.\n\nImport it in either form:\n\n```\nimport fs  ",
+        "-- Fs.walkFiles\n",
+        "```\n\nMore of them.\n\n## `Kind`",
+      ]
+      (libraryFile "fs.md"),
+    expectTextContainsAll
+      [
+        "The prelude.\n\nEvery file can use the names on this page without an import.\n",
+      ]
+      (libraryFile "core.md"),
+    expectNone (indexOf "Import it" (renderModulePage collidingPage)),
+  ]
+
+test "an entry links the types of its signature that have an entry" = expectAll
+  [
+    expectTextContainsAll
+      [
+        -- A constructor, an effect label and a built-in type are no types to link.
+        "  | Link\n```\n\n[Source of",
+        "```\n\nTypes: [`Option`](core.md#option), [`Kind`](#kind)\n\n[Source of `readFile`]",
+        "size : String -> Int\n```\n\n[Source of",
+        "Types: [`Walk`](core.md#walk), [`Kind`](#kind), [`Json`](json.md#json-1)\n",
+      ]
+      (libraryFile "fs.md"),
+    -- Two modules declare `Kind`, and `json` is the page of `Json`.
+    expectTextContainsAll
+      [
+        "Types: [`Option`](core.md#option)\n\n[Source of `parse`]",
+        "kinds : Json -> Kind\n```\n\n[Source of",
+      ]
+      (libraryFile "json.md"),
+  ]
+
+test "an entry links the line that declares it, in the module it is written in" = expectAll
+  [
+    expectTextContainsAll
+      [
+        "[Source of `readFile`](../../stdlib/fs.mdk#L20)\n",
+        "[Source of `Kind`](../../stdlib/fs.mdk#L7)\n",
+      ]
+      (libraryFile "fs.md"),
+    expectTextContainsAll
+      ["[Source of `Walk Json`](../../stdlib/core.mdk#L30)\n"]
+      (libraryFile "json.md"),
+    -- Where a project keeps its source is not known.
+    expectNone (indexOf "Source of" (renderModulePage collidingPage)),
+  ]
+
+test "the index lists the modules by group, and their names are on a page of their own" =
+  let index = libraryFile "index.md"
+  let names = libraryFile "all-names.md"
+  let at text = optionOr (0 - 1) (indexOf text index)
+  expectAll
+    [
+      expectTextContainsAll
+        [
+          "[Names by module](all-names.md) lists every name with its type.",
+          "### Files and directories\n\n* [`fs`](fs.md): Files and directories.\n\n",
+          "### Other modules\n\n* [`stray`](stray.md): Strays.\n\n",
+        ]
+        index,
+      expectTextContainsAll
+        [
+          "# Names by Module\n\n",
+          "## [`core`](core.md)\n\n",
+          "## [`json`](json.md)\n\nJSON.\n\n- [`Json`](json.md#json-1): `data Json = JArray (Array Json) | JNull`\n",
+        ]
+        names,
+      expectTrue
+        (at "<a id=\"names-by-module\"></a>" < at "## Modules by purpose"
+          && at "## Modules by purpose" < at "### Always in scope"
+          && at "### Files and directories" < at "### Data formats"),
+      expectNone (indexOf "- [`" index),
+      -- A project's modules are in no group, and keep their names on the index.
+      expectNone (indexOf "## Modules" (renderIndex [collidingPage])),
+    ]
+
+test "an interface lists the types of the library that implement it" = expectAll
+  [
+    expectTextContainsAll
+      ["## `Walk`\n\n", "\nImplemented by: [`Json`](json.md#json-1)\n"]
+      (libraryFile "core.md"),
+    expectNone (indexOf "Implemented by" (renderModulePage collidingPage)),
+  ]
 
 -- The type of the one signature `src` declares, as a page prints it.
 signatureText : String -> String
@@ -381,4 +593,39 @@ test "a page keeps the parentheses of a qualified type that is an argument" = ex
     expectEqual
       "(root : String @FileRead*) -> String @root"
       (signatureText "f : (root : String @FileRead*) -> String @root\n"),
+  ]
+
+-- The declaration of the first thing `src` exports, as a page prints it.
+signatureOf : String -> String
+signatureOf src = match fst (parseWithPositions src)
+  decl :: _ =>
+    optionOr "no entry" (map snd (renderSig False decl (schemeIndex [])))
+  [] => "no declaration"
+
+test "a method with a default body is listed once, and marked" =
+  expectEqual
+    "interface Walk t\n  walk : t a -> Int\n  stop : t a -> Bool  -- has a default"
+    (signatureOf
+      "export interface Walk t where\n  walk : t a -> Int\n  stop : t a -> Bool\n  stop _ = True")
+
+test "a section that holds only re-exports comes after the module's own" =
+  let entry name line = DocEntry name "\{name} : Int" "" "" KPlain line
+  let section name line = DocEntry name "" "" "" KSection line
+  let names entries = map ((DocEntry name _ _ _ _ _) => name) entries
+  let lead = entry "lead" 1
+  expectAll [
+    expectEqual
+      ["lead", "Own", "own", "Mixed", "b", "mixed", "Re-exports", "a"]
+      (names
+        (reexportsLast (S.fromList [3, 7]) [
+          lead,
+          section "Re-exports" 2,
+          entry "a" 3,
+          section "Own" 4,
+          entry "own" 5,
+          section "Mixed" 6,
+          entry "b" 7,
+          entry "mixed" 8,
+        ])),
+    expectEqual ["lead"] (names (reexportsLast (S.fromList [1]) [lead])),
   ]

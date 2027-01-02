@@ -1,6 +1,9 @@
--- Gate-test for docs/guide/11-writing-scripts.md.
+-- Gate-test for docs/guide/11-writing-scripts.md, the idiom table of
+-- docs/guide/from-python.md, from-rust.md and from-typescript.md, the whole
+-- program of docs/guide/one-page.md, and the programs of docs/guide/recipes.md
+-- that the page shows a shell command for.
 --
--- Every program the page shows lives under test/guide_scripts/ and runs here
+-- Every program the scripts chapter shows lives under test/guide_scripts/ and runs here
 -- through the compiled binary, in an empty scratch directory, against its
 -- recorded `.out` file. The page is then required to contain each source and
 -- each recorded output verbatim, so the page and the tested code cannot drift
@@ -20,6 +23,7 @@ import string.{
   replaceAll,
   split,
   startsWith,
+  stripPrefix,
   stripSuffix,
   trim,
 }
@@ -35,6 +39,14 @@ dirRel = "test/guide_scripts"
 
 pageRel : String
 pageRel = "docs/guide/11-writing-scripts.md"
+
+-- The page that holds the table of Python and shell idioms.
+idiomsRel : String
+idiomsRel = "docs/guide/from-python.md"
+
+-- The page that shows `active.mdk` whole.
+onePageRel : String
+onePageRel = "docs/guide/one-page.md"
 
 chomp : String -> String
 chomp s = optionOr s (stripSuffix "\n" s)
@@ -56,7 +68,7 @@ absOf path = match runVerb "sh" [
 -- medaka binary and $1 the absolute program file.
 inScratch : String -> String
 inScratch body =
-  "d=$(mktemp -d); cd \"$d\" || exit 99; \{body}; rc=$?; cd /; rm -rf \"$d\"; exit $rc"
+  "unset K NAME; d=$(mktemp -d); cd \"$d\" || exit 99; \{body}; rc=$?; cd /; rm -rf \"$d\"; exit $rc"
 
 runIn : String -> String
 runIn pre = "\{pre}MEDAKA_STRICT=1 \"$0\" run \"$1\""
@@ -123,8 +135,11 @@ rejectedAll name body needles = withBinAndFile
     Ok (_, _, err) => expectTextContainsAll needles err)
 
 pageText : Unit -> <FileRead, IO> Result String String
-pageText _ = match readFile "\{medakaRoot ()}/\{pageRel}"
-  Err e => Err "cannot read \{pageRel}: \{e}"
+pageText _ = pageTextOf pageRel
+
+pageTextOf : String -> <FileRead, IO> Result String String
+pageTextOf rel = match readFile "\{medakaRoot ()}/\{rel}"
+  Err e => Err "cannot read \{rel}: \{e}"
   Ok text => Ok (replaceAll "\\|" "|" text)
 
 -- # Quoted compiler messages
@@ -143,7 +158,7 @@ rejections = [
     "bad/do_block",
     [
       "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
-      "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+      "no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`",
     ],
   ),
   (
@@ -208,6 +223,9 @@ interpreted = [
   "inline_stdin",
   "tie",
   "float_exponent",
+  "rust_idioms",
+  "ts_idioms",
+  "rle",
 ]
 
 -- Programs that reach `runCommand`: `medaka run` starts them only under the
@@ -307,7 +325,9 @@ everyFile =
     ++ built
     ++ supervising
     ++ map fst rejections
-    ++ ["stdin_empty", "stdin_bytes", "limit_json"]
+    ++ [
+      "stdin_empty", "stdin_bytes", "limit_json", "active", "shout", "settings"
+    ]
 
 -- A shell body run from the checkout's root under the policy agents' scripts
 -- run under. In it, $0 is the medaka binary.
@@ -365,6 +385,14 @@ test "medaka run refuses the program that reaches runCommand, and names the poli
     rejected "run_compare" (runIn "") "then run `<bin>`",
   ]
 
+test "the idiom page shows the policy of the table's second program" = match (
+  pageTextOf idiomsRel,
+  readFile (fixture "cheat_proc.toml"),
+)
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+  (Ok page, Ok policy) => expectTextContainsAll [chomp policy] page
+
 test "the page shows the policy of each program that starts a process" =
   match pageText ()
     Err e => fail e
@@ -377,7 +405,7 @@ test "the page shows the policy of each program that starts a process" =
               Err e => fail e
               Ok policy => expectTextContainsAll [chomp policy] page,
           ))
-          (built ++ supervising))
+          (filter (/= "cheat_proc") (built ++ supervising)))
 
 test "each rejected program fails with the message the page quotes" =
   expectEach
@@ -561,17 +589,23 @@ piped args = boundedVerb "sh" [
 
 readOnce : String
 readOnce =
-  "/dev/stdin: a pipe or another special file gives its text only once; save the program to a file"
+  "/dev/stdin: a pipe or another special file gives its text only once; save the program to a file [R-FILE-NOT-FOUND]"
 
 -- `check` reads its file twice and once called the second, empty reading ok.
+-- `test` ends with a line for each file whose tests never started.
 test "a verb that reads its file again refuses a pipe" =
   expectEach
     (map
       (verb => (
         verb,
-        expectEqual (Ok (1, "", "medaka \{verb}: \{readOnce}\n")) (piped verb),
+        expectEqual
+          (Ok (1, "", "medaka \{verb}: \{readOnce}\n\{lastLine verb}"))
+          (piped verb),
       ))
       ["check", "build", "test", "doc", "manifest"])
+  where
+    lastLine "test" = "/dev/stdin: not run (not readable)\n"
+    lastLine _ = ""
 
 test "check --json and build --json refuse a pipe in their envelope" =
   expectEach
@@ -801,8 +835,8 @@ cheatParts name = do
     [setup, cells] => Ok (setup, filter (l => trim l /= "") (lines cells))
     _ => Err "\{name}.mdk: expected exactly one `-- cells` marker"
 
-test "the page shows each cheat-sheet setup and each cell verbatim" =
-  match pageText ()
+test "the idiom page shows each cheat-sheet setup and each cell verbatim" =
+  match pageTextOf idiomsRel
     Err e => fail e
     Ok page => match (cheatParts "cheat", cheatParts "cheat_proc")
       (Ok (setup1, cells1), Ok (setup2, cells2)) => expectAll [
@@ -847,6 +881,139 @@ test "the page covers each first-round-trip topic" = match pageText ()
       page
 
 -- Every file under test/guide_scripts is named above, and every name exists.
+-- The input, and the two runs, that the one-page sheet shows under `active`.
+activeUsers : String
+activeUsers =
+  "{\"users\": [{\"name\": \"Lin\", \"active\": true}, {\"name\": \"Bo\", \"active\": false}]}"
+
+activeRefusal : String
+activeRefusal = "active: empty.json: no \"users\" array\n"
+
+activeOn : String -> String
+activeOn given =
+  "echo '\{activeUsers}' > users.json; echo '{}' > empty.json; MEDAKA_STRICT=1 \"$0\" run \"$1\" \{given}"
+
+test "the one-page sheet's whole program does what the sheet shows" = withBinAndFile
+  "active"
+  (bin file => match (pageTextOf onePageRel, readFile file)
+    (Err e, _) => fail e
+    (_, Err e) => fail e
+    (Ok page, Ok source) => expectAll [
+      expectTextContainsAll
+        [
+          source,
+          "$ cat users.json\n\{activeUsers}\n$ medaka run active.mdk users.json\nLin\n",
+          "empty.json; echo \"exit $?\"\n\{activeRefusal}exit 1\n",
+        ]
+        page,
+      expectEqual
+        (Ok (0, "Lin\n", ""))
+        (spawnBody bin file (activeOn "users.json")),
+      expectEqual
+        (Ok (1, "", activeRefusal))
+        (spawnBody bin file (activeOn "empty.json")),
+      expectEqual
+        (Ok (2, "", "usage: active <users.json>\n"))
+        (spawnBody bin file (activeOn "")),
+    ])
+
+recipesRel : String
+recipesRel = "docs/guide/recipes.md"
+
+-- A recipe's program, run by `body`, prints `out`; the page shows the program
+-- and then `shown`, which holds the command and `out`.
+recipe : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Expectation
+recipe name body out shown = withBinAndFile name (bin file => match (
+  pageTextOf recipesRel,
+  readFile file,
+)
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+  (Ok page, Ok source) => expectAll [
+    expectTextContainsAll [source, shown] page,
+    expectEqual (Ok out) (clean (spawnBody bin file body)),
+  ])
+
+test "the recipes that need a shell command do what the page shows" = expectEach
+  [
+    (
+      "settings",
+      recipe
+        "settings"
+        "printf '\{settingsFile}' > settings.toml; \{runIn ""}; \{runIn "SERVER_PORT=80 "}; \{settingsEdit}; \{runIn ""}"
+        "listening on localhost:9000\nlistening on localhost:80\ncannot start: server.port: \"9000\" has the wrong type\n"
+        settingsShown,
+    ),
+    ("shout", recipe "shout" (buildIn "") "HELLO\n" "$ ./shout\nHELLO\n"),
+    (
+      "rle",
+      recipe
+        "rle"
+        "cp \"$1\" rle.mdk && \"$0\" test rle.mdk"
+        rleTested
+        "$ medaka test rle.mdk\n\{rleTested}",
+    ),
+  ]
+
+settingsFile : String
+settingsFile = "[server]\nport = 9000\n"
+
+-- The command of the page that gives the port the wrong type.
+settingsEdit : String
+settingsEdit = r#"printf '[server]\nport = "9000"\n' > settings.toml"#
+
+settingsShown : String
+settingsShown =
+  "$ cat settings.toml\n\{settingsFile}$ medaka run settings.mdk\nlistening on localhost:9000\n$ SERVER_PORT=80 medaka run settings.mdk\nlistening on localhost:80\n$ \{settingsEdit}\n$ medaka run settings.mdk\ncannot start: server.port: \"9000\" has the wrong type\n"
+
+rleTested : String
+rleTested =
+  "running doctests in rle.mdk\n  (no doctests found)\nTesting \"decode undoes encode\" [native] ... OK (100 tests passed)\nTesting \"encode is never longer\" [native] ... OK (100 tests passed)\n\nrle.mdk: properties 2/2 passed\n"
+
+-- The cells of an idiom program: the lines of `main` after the marker, each
+-- without the `see` that prints it.
+idiomCells : List String -> List String
+idiomCells cells = map (bare << trim) (filter (startsWith "  ") cells)
+
+bare : String -> String
+bare cell = match stripPrefix "see " cell
+  None => cell
+  Some shown =>
+    optionOr shown (andThen (stripPrefix "(" shown) (stripSuffix ")"))
+
+-- A table of idioms that ends each row in one cell of its program.
+idiomTable : String -> String -> <FileRead, IO> Expectation
+idiomTable rel name = match (pageTextOf rel, cheatParts name)
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+  (Ok page, Ok (setup, rest)) =>
+    let cells = idiomCells rest
+    let want = map (c => " | `\{c}` |") cells
+    let rows = filter (l => startsWith "| " l && endsWith "` |" l) (lines page)
+    expectAll [
+      expectTextContainsAll [setup] page,
+      expectEach
+        (map
+          (w => (
+            w,
+            labelFail
+              "rows with the cell"
+              (expectEqual 1 (count (endsWith w) rows)),
+          ))
+          want),
+      labelFail "one row a cell" (expectEqual (length cells) (length rows)),
+    ]
+
+test "each row of the Rust and TypeScript tables ends in a line of its program" = expectAll
+  [
+    idiomTable "docs/guide/from-rust.md" "rust_idioms",
+    idiomTable "docs/guide/from-typescript.md" "ts_idioms",
+  ]
+
 test "test/guide_scripts holds exactly the programs this test names" =
   match mapErr display (walkFiles "\{medakaRoot ()}/\{dirRel}")
     Err e => fail e
@@ -867,39 +1034,39 @@ test "test/guide_scripts holds exactly the programs this test names" =
 cheatRowsText : String
 cheatRowsText =
   r"""
-  `os.environ.get("K", "d")`, `${K:-d}` ==> `println (Env.getOr "NO_SUCH_VARIABLE" "default")`
+  `os.environ.get("K", "d")`, `${K:-d}` ==> `println (Env.getOr "K" "d")`
   `print(f"total: {1 + 2}")`, `echo "total: $((1 + 2))"` ==> `println "total: \{1 + 2}"`
-  `open(p, "w").write(t)`, `echo t > p` ==> `resultOrPanic "write" (writeFile "out.txt" "hello\n")`
+  `open(p, "w").write(t)`, `echo t > p` ==> `resultOrPanic "write" (writeFile p t)`
   `s.replace("a", "o")` ==> `println (replaceAll "a" "o" s)`
   `s.strip()` ==> `println (debug (trim s))`
-  `s.split(",")` ==> `println (debug (split "," "a,b,c"))`
-  `open(p).read()`, `cat p` ==> `println (debug (readFile "out.txt"))`
-  `a | b` ==> `println (debug ([3, 1, 2] |> sort |> reverse))`
-  `cmd 2>&1`, `subprocess.run(..., stderr=STDOUT)` ==> `println (debug (map merged (sh "echo out; echo err >&2")))`
-  `cd d && cmd` ==> `println (debug (map stdout (sh "cd src && ls")))`
-  `$?`, `proc.returncode` ==> `println (debug (sh "echo out; echo err >&2; exit 2"))`
-  `for x in xs:` ==> `each println ["a", "b"]`
-  `$(cmd)`, `subprocess.check_output` ==> `println (debug (map (trim << stdout) (runCommand "echo" ["hi"])))`
-  `grep beta file` ==> `each println (filter (contains "beta") (lines text))`
-  `tail -n 1 file` ==> `println (debug (map last (readLines "notes.txt")))`
-  `head -n 2 file` ==> `println (debug (take 2 (lines text)))`
+  `s.split(",")` ==> `println (debug (split "," s))`
+  `open(p).read()`, `cat p` ==> `println (debug (readFile p))`
+  `a | b` ==> `println (debug (xs |> sort |> reverse))`
+  `cmd 2>&1`, `subprocess.run(..., stderr=STDOUT)` ==> `println (debug (map merged (sh cmd)))`
+  `cd d && cmd` ==> `println (debug (map stdout (sh "cd d && \{cmd}")))`
+  `$?`, `proc.returncode` ==> `println (debug (sh cmd))`
+  `for x in xs:` ==> `each println xs`
+  `$(echo hi)`, `subprocess.check_output(["echo", "hi"])` ==> `println (debug (map (trim << stdout) (runCommand "echo" ["hi"])))`
+  `grep beta file` ==> `println (debug (map (filter (contains "beta")) (readLines file)))`
+  `tail -n 1 file` ==> `println (debug (map last (readLines file)))`
+  `head -n 2 file` ==> `println (debug (map (take 2) (readLines file)))`
   `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` ==> `resultOrPanic "mkdir" (makeDirAll "a/b/c")`
   `sys.argv[1:]`, `"$@"` ==> `println (debug (args ()))`
-  `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` ==> `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")`
-  `[x * x for x in xs if x % 2 == 0]` ==> `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))`
-  `rm f`, `os.remove(f)` ==> `resultOrPanic "rm" (removeFile "out.txt")`
-  `re.findall(r"\d+", s)` ==> `println (debug (map matchText (R.findAll digits "a1b22")))`
-  `printf "%.2f"`, `f"{x:.2f}"` ==> `println (toFixed 2 3.14159)`
-  `'%.6g' % x`, `f"{x:.6g}"` ==> `println (toSignificant 6 3.14159265)`
-  `sorted(xs, key=len)` ==> `println (debug (sortOn stringLength ["ccc", "a", "bb"]))`
-  `wc -l file` ==> `println (debug (map length (readLines "notes.txt")))`
-  `cp a b`, `shutil.copy(a, b)` ==> `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")`
-  `json.loads(s)["a"]["b"]` ==> `println (debug (atPath ["a", "b"] doc))`
-  `basename p`, `os.path.basename(p)` ==> `println (basename "src/lib/main.mdk")`
-  `sort | uniq -c`, `Counter(xs)` ==> `println (debug (entries (countOn (x => x) ["a", "b", "a"])))`
-  `diff -u a b`, `difflib.unified_diff` ==> `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))`
-  `os.symlink(t, p)`, `ln -s t p` ==> `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")`
-  `os.utime(p, (t, t))`, `touch -d @t p` ==> `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)`
+  `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` ==> `println (R.replaceAll (R.compileOrPanic r"b+") "B" s)`
+  `[n * n for n in nums if n % 2 == 0]` ==> `println (debug (map (n => n * n) (filter isEven nums)))`
+  `rm f`, `os.remove(f)` ==> `resultOrPanic "rm" (removeFile f)`
+  `re.findall(r"\d+", s)` ==> `println (debug (map matchText (R.findAll digits s)))`
+  `printf "%.2f"`, `f"{x:.2f}"` ==> `println (toFixed 2 x)`
+  `'%.6g' % x`, `f"{x:.6g}"` ==> `println (toSignificant 6 x)`
+  `sorted(xs, key=len)` ==> `println (debug (sortOn stringLength xs))`
+  `wc -l file` ==> `println (debug (map length (readLines file)))`
+  `cp a b`, `shutil.copy(a, b)` ==> `resultOrPanic "cp" (copyFile a b)`
+  `json.loads(doc)["a"]["b"]` ==> `println (debug (flatMap (atPath ["a", "b"]) (parse doc)))`
+  `basename p`, `os.path.basename(p)` ==> `println (basename p)`
+  `sort | uniq -c`, `Counter(xs)` ==> `println (debug (entries (countOn (x => x) xs)))`
+  `diff -u a b`, `difflib.unified_diff` ==> `print (unified 3 (a, textA) (b, textB))`
+  `os.symlink(target, link)`, `ln -s target link` ==> `resultOrPanic "ln" (createSymlink target link)`
+  `os.utime(p, (mtime, mtime))`, `touch -d @mtime p` ==> `resultOrPanic "touch" (setModifiedTime p mtime)`
   """
 
 cheatRows : List (String, String)
@@ -911,7 +1078,7 @@ cheatRows =
     (filter (l => trim l /= "") (lines (dedent cheatRowsText)))
 
 test "each cheat-sheet cell sits in the table row of its Python or shell idiom" =
-  match pageText ()
+  match pageTextOf idiomsRel
     Err e => fail e
     Ok page => match (cheatParts "cheat", cheatParts "cheat_proc")
       (Ok (_, cells1), Ok (_, cells2)) =>

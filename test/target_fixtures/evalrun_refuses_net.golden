@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/net_reached.mdk:5:0: the built-in `netResolve` is reached via `main → lookup → netResolve`, and `medaka run` refuses it on purpose (sockets work only in a built program)
+error: <fixtures>/net_reached.mdk:5:0: the built-in `netResolve` is reached via `main → lookup → netResolve`, and `medaka run` refuses it on purpose (sockets work only in a built program) [T-TARGET-NOT-PROVIDED]
   |
 5 | lookup h = netResolve h
   | ^

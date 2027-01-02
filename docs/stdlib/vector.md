@@ -2,6 +2,13 @@
 
 A growable, mutable array.
 
+Import it in either form:
+
+```
+import vector                        -- Vector.pushInPlace
+import vector.{Vector, pushInPlace}  -- pushInPlace
+```
+
 `Vector a` holds its elements in an array with spare capacity, so `pushInPlace`
 costs amortized `O(1)` and indexing is `O(1)`. The writing operations
 change the vector in place and return `Unit`. Use `array` when the length
@@ -24,6 +31,8 @@ and read and changed through this module's functions.
 
 Instances: [`Index`](#index-vector-a-int-a), [`IndexMut`](#indexmut-vector-a-int-a), [`Foldable`](#foldable-vector), [`Eq`](#eq-vector-a), [`Ord`](#ord-vector-a), [`Hashable`](#hashable-vector-a), [`Debug`](#debug-vector-a), [`Display`](#display-vector-a)
 
+[Source of `Vector`](../../stdlib/vector.mdk#L41)
+
 ## Construction
 
 ### `new`
@@ -42,6 +51,8 @@ backing store is allocated on the first `pushInPlace`.
 0
 ```
 
+[Source of `new`](../../stdlib/vector.mdk#L56)
+
 ### `fromList`
 
 ```
@@ -57,6 +68,8 @@ The capacity equals the length, so the next `pushInPlace` grows the store.
 > length (fromList [1, 2, 3])
 3
 ```
+
+[Source of `fromList`](../../stdlib/vector.mdk#L66)
 
 ### `fromArray`
 
@@ -74,6 +87,8 @@ Later changes to the vector do not affect the array.
 [1, 2]
 ```
 
+[Source of `fromArray`](../../stdlib/vector.mdk#L78)
+
 ### `copy`
 
 ```
@@ -90,6 +105,8 @@ Later changes to either vector do not affect the other.
 ([1, 2, 3], [1, 2, 3, 4])
 ```
 
+[Source of `copy`](../../stdlib/vector.mdk#L90)
+
 ## Reading
 
 ### `capacity`
@@ -105,12 +122,16 @@ The size of the backing store, which is at least `length`.
 3
 ```
 
+[Source of `capacity`](../../stdlib/vector.mdk#L105)
+
 ### `get`
 
 ```
 get : Int -> Vector a -> Option a
 get i _
 ```
+
+Types: [`Option`](core.md#option)
 
 The element at index `i`, or `None` when `i` is out of range.
 
@@ -121,12 +142,16 @@ Some 20
 None
 ```
 
+[Source of `get`](../../stdlib/vector.mdk#L115)
+
 ### `first`
 
 ```
 first : Vector a -> Option a
 first ma
 ```
+
+Types: [`Option`](core.md#option)
 
 The first element, or `None` when the vector is empty.
 
@@ -135,6 +160,8 @@ The first element, or `None` when the vector is empty.
 Some 10
 ```
 
+[Source of `first`](../../stdlib/vector.mdk#L133)
+
 ### `last`
 
 ```
@@ -142,12 +169,16 @@ last : Vector a -> Option a
 last ma
 ```
 
+Types: [`Option`](core.md#option)
+
 The last element, or `None` when the vector is empty.
 
 ```medaka
 > last (fromList [10, 20, 30])
 Some 30
 ```
+
+[Source of `last`](../../stdlib/vector.mdk#L141)
 
 ## Conversion
 
@@ -163,6 +194,8 @@ A new array holding the vector's elements.
 > arrayLength (toArray (fromList [1, 2, 3]))
 3
 ```
+
+[Source of `toArray`](../../stdlib/vector.mdk#L160)
 
 ## Mutation
 
@@ -182,11 +215,15 @@ Amortized `O(1)`: the backing store doubles when it is full.
 [1, 2, 3]
 ```
 
+[Source of `pushInPlace`](../../stdlib/vector.mdk#L174)
+
 ### `popInPlace`
 
 ```
 popInPlace : Vector a -> Option a
 ```
+
+Types: [`Option`](core.md#option)
 
 Removes and returns the last element, or `None` when the vector is
 empty.
@@ -197,6 +234,8 @@ The capacity is kept.
 > popInPlace (fromList [1, 2, 3])
 Some 3
 ```
+
+[Source of `popInPlace`](../../stdlib/vector.mdk#L196)
 
 ### `setInPlace`
 
@@ -214,6 +253,8 @@ Panics when `i` is out of range; `pushInPlace` extends the vector.
 [1, 9, 3]
 ```
 
+[Source of `setInPlace`](../../stdlib/vector.mdk#L212)
+
 ### `swapInPlace`
 
 ```
@@ -230,6 +271,8 @@ Panics when either is out of range.
 [3, 2, 1]
 ```
 
+[Source of `swapInPlace`](../../stdlib/vector.mdk#L235)
+
 ### `clearInPlace`
 
 ```
@@ -244,6 +287,8 @@ The capacity is kept.
 > let v = fromList [1, 2, 3] in let _ = clearInPlace v in length v
 0
 ```
+
+[Source of `clearInPlace`](../../stdlib/vector.mdk#L252)
 
 ### `truncateInPlace`
 
@@ -262,6 +307,8 @@ element. The capacity is kept.
 [1, 2]
 ```
 
+[Source of `truncateInPlace`](../../stdlib/vector.mdk#L263)
+
 ### `mapInPlace`
 
 ```
@@ -277,6 +324,8 @@ A change that `f` makes to the vector itself is lost.
 > let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
 [10, 20, 30]
 ```
+
+[Source of `mapInPlace`](../../stdlib/vector.mdk#L300)
 
 ### `filterInPlace`
 
@@ -295,6 +344,8 @@ is lost.
 [2, 4]
 ```
 
+[Source of `filterInPlace`](../../stdlib/vector.mdk#L327)
+
 ### `adjustInPlace`
 
 ```
@@ -311,6 +362,8 @@ Panics when `i` is out of range, as `setInPlace` does.
 [1, 20, 3]
 ```
 
+[Source of `adjustInPlace`](../../stdlib/vector.mdk#L342)
+
 ### `reverseInPlace`
 
 ```
@@ -323,6 +376,8 @@ Reverses the order of the elements in place.
 > let v = fromList [1, 2, 3] in let _ = reverseInPlace v in toList v
 [3, 2, 1]
 ```
+
+[Source of `reverseInPlace`](../../stdlib/vector.mdk#L353)
 
 ## Editing and sorting
 
@@ -343,6 +398,8 @@ appends.
 [1, 9, 2, 3]
 ```
 
+[Source of `insertAtInPlace`](../../stdlib/vector.mdk#L410)
+
 ### `removeAtInPlace`
 
 ```
@@ -359,12 +416,16 @@ Nothing happens when `i` is out of range.
 [1, 3]
 ```
 
+[Source of `removeAtInPlace`](../../stdlib/vector.mdk#L429)
+
 ### `sortInPlaceBy`
 
 ```
 sortInPlaceBy : (a -> a -> <e> Ordering) -> Vector a -> <e> Unit
 sortInPlaceBy cmp v
 ```
+
+Types: [`Ordering`](core.md#ordering)
 
 Sorts the elements in place by `cmp`.
 
@@ -376,12 +437,16 @@ order. A change that `cmp` makes to the vector itself is lost.
 [1, 1, 3, 4, 5]
 ```
 
+[Source of `sortInPlaceBy`](../../stdlib/vector.mdk#L447)
+
 ### `sortInPlace`
 
 ```
 sortInPlace : Ord a => Vector a -> Unit
 sortInPlace ma
 ```
+
+Types: [`Ord`](core.md#ord)
 
 Sorts the elements in place in ascending order.
 
@@ -391,6 +456,8 @@ The sort is stable.
 > let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
 [1, 2, 3]
 ```
+
+[Source of `sortInPlace`](../../stdlib/vector.mdk#L460)
 
 ## Bulk operations
 
@@ -408,6 +475,8 @@ the smallest doubling that holds the result, so appending many elements
 costs one copy of the live prefix (when it grows) and one copy of `xs`,
 not one grow per element.
 
+[Source of `pushArrayInPlace`](../../stdlib/vector.mdk#L621)
+
 ### `partsUnsafe`
 
 ```
@@ -421,6 +490,8 @@ For a caller that scans elements in place and would rather not pay
 write through it is visible in the vector, and slots at or past the
 returned length are spare capacity, not live elements.
 
+[Source of `partsUnsafe`](../../stdlib/vector.mdk#L641)
+
 ## Instances
 
 ### `Index (Vector a) Int a`
@@ -429,10 +500,14 @@ returned length are spare capacity, not live elements.
 impl Index (Vector a) Int a
 ```
 
+Types: [`Index`](core.md#index)
+
 `v[i]` is the element at index `i`, in `O(1)`.
 
 Panics with an index error when `i` is out of range; `get` is the
 `Option`-returning form.
+
+[Source of `Index (Vector a) Int a`](../../stdlib/vector.mdk#L125)
 
 ### `IndexMut (Vector a) Int a`
 
@@ -440,15 +515,21 @@ Panics with an index error when `i` is out of range; `get` is the
 impl IndexMut (Vector a) Int a
 ```
 
+Types: [`IndexMut`](core.md#indexmut)
+
 `v[i] := x` replaces the element at index `i` in place, in `O(1)`.
 
 Panics with an index error when `i` is out of range.
+
+[Source of `IndexMut (Vector a) Int a`](../../stdlib/vector.mdk#L221)
 
 ### `Foldable Vector`
 
 ```
 impl Foldable Vector
 ```
+
+Types: [`Foldable`](core.md#foldable)
 
 The `Foldable` methods visit the elements in order, so `toList`,
 `length`, `sum`, `elem`, and `any` work on a vector. `foldRight` combines
@@ -460,11 +541,15 @@ from the last element back. A step that changes the vector while
 10
 ```
 
+[Source of `Foldable Vector`](../../stdlib/vector.mdk#L498)
+
 ### `Eq (Vector a)`
 
 ```
 impl Eq (Vector a) requires Eq a
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Two vectors are equal when they hold equal elements in the same order.
 Capacity does not matter.
@@ -474,11 +559,15 @@ Capacity does not matter.
 True
 ```
 
+[Source of `Eq (Vector a)`](../../stdlib/vector.mdk#L514)
+
 ### `Ord (Vector a)`
 
 ```
 impl Ord (Vector a) requires Ord a
 ```
+
+Types: [`Ord`](core.md#ord)
 
 Vectors compare lexicographically over their elements, and a strict
 prefix sorts first. Capacity does not matter, so this agrees with `Eq`:
@@ -494,11 +583,15 @@ breaks that container's order.
 Lt
 ```
 
+[Source of `Ord (Vector a)`](../../stdlib/vector.mdk#L528)
+
 ### `Hashable (Vector a)`
 
 ```
 impl Hashable (Vector a) requires Hashable a
 ```
+
+Types: [`Hashable`](core.md#hashable)
 
 A vector hashes as the list of its elements does: `0`, then
 `derivedHashStep acc (hash x)` for each element in index order. A vector,
@@ -513,11 +606,15 @@ is lost in its bucket.
 True
 ```
 
+[Source of `Hashable (Vector a)`](../../stdlib/vector.mdk#L573)
+
 ### `Debug (Vector a)`
 
 ```
 impl Debug (Vector a) requires Debug a
 ```
+
+Types: [`Debug`](core.md#debug)
 
 `debug` renders a vector as `fromList [x, ...]`.
 
@@ -526,11 +623,15 @@ impl Debug (Vector a) requires Debug a
 "fromList [1, 2, 3]"
 ```
 
+[Source of `Debug (Vector a)`](../../stdlib/vector.mdk#L589)
+
 ### `Display (Vector a)`
 
 ```
 impl Display (Vector a) requires Display a
 ```
+
+Types: [`Display`](core.md#display)
 
 `display` renders a vector as `fromList [x, ...]`, with the elements
 in their own `display` form.
@@ -539,4 +640,6 @@ in their own `display` form.
 > display (fromList ["a", "b"])
 "fromList [a, b]"
 ```
+
+[Source of `Display (Vector a)`](../../stdlib/vector.mdk#L597)
 

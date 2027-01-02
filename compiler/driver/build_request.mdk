@@ -1,10 +1,7 @@
 -- What a build is asked for: its target, the files and programs it touches, and its switches.
 
-import driver.install_root.{installedRoot}
-import driver.clang_flags.{buildCc, BuildProfile(..)}
+import driver.clang_flags.{BuildProfile(..)}
 import driver.front_gate.{GateAsk}
-import support.util.{envOr}
-import support.path.{joinPath}
 import types.target_profile.{TargetProfile}
 
 -- Backend target: TNative = the LLVM/clang native binary (default); TWasm =
@@ -13,7 +10,8 @@ public export data BuildTarget = TNative | TWasm
 
 -- BuildPaths:
 --   bpRoot   = the install root the assets lie under
---   bpMedaka = the medaka executable, which runs the emitter when there is no emitter binary
+--   bpMedaka = the medaka executable: the emitter when no emitter binary is there
+--              (`driver.install_root.emitterCommand`), and what a VM probe is built and run by
 --   bpCc     = the C compiler
 --   bpInput  = the absolute path of the entry
 --   bpOut    = the output path
@@ -35,7 +33,6 @@ public export data BuildPaths = BuildPaths {
 --              wasm target has no such object and ignores it.
 --   boExtraRoots = search roots after the entry's own; the engine entries only
 --              (`runBuildNativeRoots`, `runBuildWasmRoots`).
---   boStrictEmit = `MEDAKA_STRICT=1` for the emitter child; the engine entries only.
 --   boProfile = which clang flags the link takes; native only.
 --   boRealTarget = the sibling target a synthesized test entry drives, handed to the emitter
 --              child; the engine entries only.
@@ -56,7 +53,6 @@ public export data BuildOptions = BuildOptions {
   boQuietEmit : Bool,
   boStamp : Bool,
   boExtraRoots : List String,
-  boStrictEmit : Bool,
   boProfile : BuildProfile,
   boRealTarget : Option String,
   boStandIns : Option String,
@@ -82,7 +78,6 @@ defaultBuildOptions = BuildOptions {
   boQuietEmit = False,
   boStamp = False,
   boExtraRoots = [],
-  boStrictEmit = False,
   boProfile = BuildNormal,
   boRealTarget = None,
   boStandIns = None,
@@ -91,25 +86,7 @@ defaultBuildOptions = BuildOptions {
   boRegionFunctions = None,
 }
 
--- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
--- come from the environment, the entry and output vary per caller.
-export
-probeBuildPaths : String -> String -> <IO> BuildPaths
-probeBuildPaths input out =
-  let root = installedRoot ()
-  BuildPaths {
-    bpRoot = root,
-    bpMedaka = envOr "MEDAKA" (joinPath root "medaka"),
-    bpCc = buildCc (),
-    bpInput = input,
-    bpOut = out,
-  }
-
--- What `medaka test`'s compiled engines ask for: a probe link, with the child's
--- staleness check strict.
+-- What `medaka test`'s compiled engines ask for: a probe link.
 export
 probeBuildOptions : BuildOptions
-probeBuildOptions = { defaultBuildOptions |
-  boStrictEmit = True,
-  boProfile = BuildProbe,
-}
+probeBuildOptions = { defaultBuildOptions | boProfile = BuildProbe }
