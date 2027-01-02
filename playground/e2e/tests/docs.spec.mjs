@@ -154,11 +154,16 @@ async function search() {
   await context.close();
 
   const narrow = await open({ viewport: { width: 390, height: 844 } }, '/guide/');
+  check('search: the field is in the header row of a narrow window',
+    await narrow.page.locator('#site-search').isVisible() && !await narrow.page.locator('#theme-select').isVisible());
   await narrow.page.click('.site-nav-menu summary');
-  await narrow.page.fill('#site-search-menu', 'sortOn');
+  check('theme: a narrow window has the control in the menu', await narrow.page.locator('#theme-select-menu').isVisible());
+  await narrow.page.selectOption('#theme-select-menu', 'dark');
+  check('theme: and it applies', await narrow.page.evaluate(() => document.documentElement.dataset.theme) === 'dark');
+  await narrow.page.fill('#site-search', 'sortOn');
   await narrow.page.keyboard.press('Enter');
   await searched(narrow.page, 'for “sortOn”');
-  check('search: the menu has the field in a narrow window', (await firstResult(narrow.page)).endsWith('#sorton'));
+  check('search: from a narrow window', (await firstResult(narrow.page)).endsWith('#sorton'));
   await narrow.context.close();
 
   const still = await open({ javaScriptEnabled: false }, '/guide/');
@@ -178,8 +183,86 @@ async function search() {
   await broken.context.close();
 }
 
+// The search shortcut, the mark in the contents, and messages that wrap.
+async function reading() {
+  const focused = (page) => page.evaluate(() => document.activeElement.id);
+  const { context, page } = await open({}, '/guide/01-quick-start');
+  await page.keyboard.press('Control+k');
+  check('shortcut: Ctrl+K puts the cursor in the search field', await focused(page) === 'site-search');
+  check('shortcut: the field names its keys', await page.getAttribute('#site-search', 'placeholder') === 'Search (Ctrl+K)');
+  await page.goto(`${BASE}/search`);
+  await page.locator('h1').click();
+  await page.keyboard.press('Meta+k');
+  check('shortcut: and on /search, Cmd+K', await focused(page) === 'q');
+
+  await page.goto(`${BASE}/stdlib/list`);
+  const current = () => page.evaluate(() => document.querySelector('.toc-side a[aria-current="location"]')?.getAttribute('href') ?? null);
+  const settle = () => page.waitForTimeout(150);
+  await settle();
+  check('contents: nothing is marked above the first section', await current() === null, await current());
+  const [first, second] = await page.evaluate(() => [...document.querySelectorAll('.toc-side details')].slice(0, 2)
+    .map((d) => [...d.querySelectorAll('a')].at(-1).getAttribute('href')));
+  const scrollTo = async (hash) => {
+    await page.evaluate((h) => document.querySelector(h).scrollIntoView(), hash);
+    await settle();
+  };
+  const openGroup = (hash) => page.evaluate((h) => document.querySelector(`.toc-side a[href="${h}"]`).closest('details').open, hash);
+  await scrollTo(first);
+  check('contents: the section being read is marked', await current() === first, `${await current()} for ${first}`);
+  check('contents: and its group is open', await openGroup(first));
+  const before = await page.evaluate(() => scrollY);
+  await page.locator('.toc-side details[open] > summary').first().click();
+  await page.mouse.wheel(0, -30);
+  await settle();
+  check('contents: a group the reader closed stays closed', !await openGroup(first));
+  check('contents: and marking moved nothing in the page', Math.abs(await page.evaluate(() => scrollY) - before + 30) < 3);
+  await page.goto(`${BASE}/stdlib/list${second}`);
+  await settle();
+  check('contents: an address opens the group it names', await openGroup(second) && await current() === second, await current());
+
+  await page.goto(`${BASE}/guide/02-expressions`);
+  await settle();
+  for (const width of [1300, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await settle();
+    // Where a caret is, against the character it points at.
+    const off = await page.evaluate(() => [...document.querySelectorAll('.codeblock pre code')].flatMap((code) => {
+      const lines = code.textContent.split('\n');
+      const at = lines.findIndex((l) => /^\s*\|\s*\^/.test(l));
+      if (at < 1) return [];
+      const column = lines[at].indexOf('^');
+      const rect = (line) => {
+        let offset = lines.slice(0, line).join('\n').length + 1 + column;
+        const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node.length <= offset) { offset -= node.length; node = walker.nextNode(); }
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 1);
+        return range.getBoundingClientRect();
+      };
+      return [Math.abs(rect(at).left - rect(at - 1).left)];
+    }));
+    check(`messages at ${width}px: a caret is under its column`, off.length > 0 && off.every((d) => d < 1), off.join(' '));
+    const cut = await page.evaluate(() => [...document.querySelectorAll('.codeblock .wrap')]
+      .filter((s) => [...s.getClientRects()].some((r) => r.right > s.closest('pre').getBoundingClientRect().right + 1)).length);
+    check(`messages at ${width}px: no message line is cut off`, cut === 0, cut);
+  }
+  await context.close();
+
+  if (QUICK) return;   // the front page is the playground, which a pull request does not build
+  const front = await open({}, '/');
+  await front.page.click('#editor .cm-content');
+  await front.page.keyboard.press('Control+k');
+  check('shortcut: the editor keeps Ctrl+K', await front.page.evaluate(() => !!document.activeElement.closest('#editor')));
+  await front.page.locator('h1').click();
+  await front.page.keyboard.press('Control+k');
+  check('shortcut: and outside it the field takes it', await focused(front.page) === 'site-search');
+  await front.context.close();
+}
+
 try {
-  for (const [name, run] of [['documentation pages', templates], ['keyboard', keyboard], ...(QUICK ? [] : [['search', search]])]) {
+  for (const [name, run] of [['documentation pages', templates], ['keyboard', keyboard], ['reading aids', reading], ...(QUICK ? [] : [['search', search]])]) {
     console.log(`Test: ${name}`);
     await run();
   }

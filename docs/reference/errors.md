@@ -454,8 +454,8 @@ string. A space separates the two: `p.r "x"`.
 ### `R-UNBOUND`
 
 Nothing in scope has this name. It may be misspelled, defined inside another
-function, or exported by a library module that the file does not import. Only
-[`core`](../stdlib/core.md) is available without an import.
+function, or exported by a library module that the file does not import. Only the names of
+[`core`](../stdlib/core.md) and [`runtime`](../stdlib/runtime.md) need no import.
 
 ```medaka-nocheck: R-UNBOUND
 main = println (reverse [1, 2, 3])
