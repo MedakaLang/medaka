@@ -1,5 +1,5 @@
 # META
-source_lines=551
+source_lines=597
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
@@ -11,6 +11,7 @@ import frontend.lex_literal.{
   dedentTripleInterp
 }
 import frontend.lex_number.{readNumber, missingWhole}
+import list.{reverse}
 import support.char.{
   isSp, isTab, isNL, isCR, isQuote, isApos, isBackslash, isBacktick, isSpace,
   isDigit, isLower, isUpper, isAlnum
@@ -485,6 +486,8 @@ scanSingle cursor src pos '.'
   | isBareFraction src pos = fail cursor (missingWhole src pos)
 scanSingle cursor src pos c = match singleOp src pos c
   Some token => emit cursor token pos (pos + 1)
+  None if c == '\\' && isQuote (charAt src (pos + 1)) =>
+    fail cursor (escapedQuote src pos !cursor.cursorFrame)
   None => fail cursor (notAnOperator src pos c)
 
 singleOp : Array Char -> Int -> Char -> Option Token
@@ -539,6 +542,49 @@ afterExpr src pos = pos > 0 && endsExpr (charAt src (pos - 1))
 endsExpr : Char -> Bool
 endsExpr c = isAlnum c || c == ')' || c == ']' || c == '"'
 
+escapedQuote : Array Char -> Int -> LexFrame -> LexError
+escapedQuote src pos frame =
+  let problem = match frame
+    CodeFrame => EscapedQuote False None
+    HoleFrame _ _ _ _ => EscapedQuote True (plainQuoted src pos)
+  LexError problem pos (pos + 2)
+
+-- The hole around the `\"` at [pos], as written and with plain quotes, and how far
+-- before [pos] it starts.  None where its ends cannot be told: a string or a line
+-- break before [pos], or text after it that does not read as strings so quoted.
+plainQuoted : Array Char -> Int -> Option (String, String, Int)
+plainQuoted src pos = do
+  start <- holeStart (pos - 1) 0
+  (end, inner) <- unescaped pos 0 False []
+  let old = copyCharRange src start end
+  let new =
+    copyCharRange src start pos
+      ++ stringFromChars (arrayFromList (reverse inner))
+  pure (old, new, pos - start)
+  where
+    holeStart i depth = match charAt src i
+      _ if i <= 0 => None
+      '"' => None
+      '\n' => None
+      '}' => holeStart (i - 1) (depth + 1)
+      '{' if depth > 0 => holeStart (i - 1) (depth - 1)
+      '{' => if charAt src (i - 1) == '\\' then Some (i - 1) else None
+      _ => holeStart (i - 1) depth
+    unescaped i depth inString acc = match charAt src i
+      _ if i >= arrayLength src => None
+      '\n' => None
+      '"' => None
+      '\\' if isQuote (charAt src (i + 1)) =>
+        unescaped (i + 2) depth (not inString) ('"' :: acc)
+      '\\' if not inString || elem (charAt src (i + 1)) ['\\', '{'] => None
+      '{' if not inString => unescaped (i + 1) (depth + 1) inString ('{' :: acc)
+      '}' if not inString =>
+        if depth == 0 then
+          Some (i + 1, '}' :: acc)
+        else
+          unescaped (i + 1) (depth - 1) inString ('}' :: acc)
+      c => unescaped (i + 1) depth inString (c :: acc)
+
 -- What to write in place of a character that begins no token.
 notAnOperator : Array Char -> Int -> Char -> LexError
 notAnOperator _ pos '\\' = LexError HsLambda pos (pos + 1)
@@ -554,10 +600,12 @@ notAnOperator src pos '?'
 notAnOperator _ pos c =
   LexError (UnexpectedCharacter (charToStr c)) pos (pos + 1)
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true))))
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "hashRun" false) (mem "charAt" false) (mem "identEnd" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
 (DUse false (UseGroup ("frontend" "lex_number") ((mem "readNumber" false) (mem "missingWhole" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isSp" false) (mem "isTab" false) (mem "isNL" false) (mem "isCR" false) (mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isBacktick" false) (mem "isSpace" false) (mem "isDigit" false) (mem "isLower" false) (mem "isUpper" false) (mem "isAlnum" false))))
 (DTypeSig false "keywordOrIdent" (TyFun (TyCon "String") (TyCon "Token")))
 (DFunDef false "keywordOrIdent" ((PLit (LString "let"))) (EVar "TLet"))
@@ -735,7 +783,7 @@ notAnOperator _ pos c =
 (DFunDef false "scanSingle" ((PVar "cursor") PWild (PVar "pos") (PLit (LChar "{"))) (EApp (EApp (EVar "openBrace") (EVar "cursor")) (EVar "pos")))
 (DFunDef false "scanSingle" ((PVar "cursor") PWild (PVar "pos") (PLit (LChar "}"))) (EApp (EApp (EVar "closeBrace") (EVar "cursor")) (EVar "pos")))
 (DFunDef false "scanSingle" ((PVar "cursor") (PVar "src") (PVar "pos") (PLit (LChar "."))) (EIf (EApp (EApp (EVar "isBareFraction") (EVar "src")) (EVar "pos")) (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EVar "missingWhole") (EVar "src")) (EVar "pos"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "scanSingle" ((PVar "cursor") (PVar "src") (PVar "pos") (PVar "c")) (EMatch (EApp (EApp (EApp (EVar "singleOp") (EVar "src")) (EVar "pos")) (EVar "c")) (arm (PCon "Some" (PVar "token")) () (EApp (EApp (EApp (EApp (EVar "emit") (EVar "cursor")) (EVar "token")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (arm (PCon "None") () (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EApp (EVar "notAnOperator") (EVar "src")) (EVar "pos")) (EVar "c"))))))
+(DFunDef false "scanSingle" ((PVar "cursor") (PVar "src") (PVar "pos") (PVar "c")) (EMatch (EApp (EApp (EApp (EVar "singleOp") (EVar "src")) (EVar "pos")) (EVar "c")) (arm (PCon "Some" (PVar "token")) () (EApp (EApp (EApp (EApp (EVar "emit") (EVar "cursor")) (EVar "token")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (arm (PCon "None") ((GBool (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "isQuote") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))))) (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EApp (EVar "escapedQuote") (EVar "src")) (EVar "pos")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorFrame"))))) (arm (PCon "None") () (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EApp (EVar "notAnOperator") (EVar "src")) (EVar "pos")) (EVar "c"))))))
 (DTypeSig false "singleOp" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Token"))))))
 (DFunDef false "singleOp" (PWild PWild (PLit (LChar "("))) (EApp (EVar "Some") (EVar "TLParen")))
 (DFunDef false "singleOp" (PWild PWild (PLit (LChar ")"))) (EApp (EVar "Some") (EVar "TRParen")))
@@ -768,6 +816,10 @@ notAnOperator _ pos c =
 (DFunDef false "afterExpr" ((PVar "src") (PVar "pos")) (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EApp (EVar "endsExpr") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))))))
 (DTypeSig false "endsExpr" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "endsExpr" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlnum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ")")))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "\"")))))
+(DTypeSig false "escapedQuote" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "LexError")))))
+(DFunDef false "escapedQuote" ((PVar "src") (PVar "pos") (PVar "frame")) (EBlock (DoLet false false (PVar "problem") (EMatch (EVar "frame") (arm (PCon "CodeFrame") () (EApp (EApp (EVar "EscapedQuote") (EVar "False")) (EVar "None"))) (arm (PCon "HoleFrame" PWild PWild PWild PWild) () (EApp (EApp (EVar "EscapedQuote") (EVar "True")) (EApp (EApp (EVar "plainQuoted") (EVar "src")) (EVar "pos")))))) (DoExpr (EApp (EApp (EApp (EVar "LexError") (EVar "problem")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))))
+(DTypeSig false "plainQuoted" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "plainQuoted" ((PVar "src") (PVar "pos")) (ELetGroup ((lgb "holeStart" (clause ((PVar "i") (PVar "depth")) (EMatch (EApp (EApp (EVar "charAt") (EVar "src")) (EVar "i")) (arm PWild ((GBool (EBinOp "<=" (EVar "i") (ELit (LInt 0))))) (EVar "None")) (arm (PLit (LChar "\"")) () (EVar "None")) (arm (PLit (LChar "\n")) () (EVar "None")) (arm (PLit (LChar "}")) () (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1))))) (arm (PLit (LChar "{")) ((GBool (EBinOp ">" (EVar "depth") (ELit (LInt 0))))) (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1))))) (arm (PLit (LChar "{")) () (EIf (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "\\"))) (EApp (EVar "Some") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "None"))) (arm PWild () (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "depth")))))) (lgb "unescaped" (clause ((PVar "i") (PVar "depth") (PVar "inString") (PVar "acc")) (EMatch (EApp (EApp (EVar "charAt") (EVar "src")) (EVar "i")) (arm PWild ((GBool (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "src"))))) (EVar "None")) (arm (PLit (LChar "\n")) () (EVar "None")) (arm (PLit (LChar "\"")) () (EVar "None")) (arm (PLit (LChar "\\")) ((GBool (EApp (EVar "isQuote") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EApp (EVar "not") (EVar "inString"))) (EBinOp "::" (ELit (LChar "\"")) (EVar "acc")))) (arm (PLit (LChar "\\")) ((GBool (EBinOp "||" (EApp (EVar "not") (EVar "inString")) (EApp (EApp (EVar "elem") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EListLit (ELit (LChar "\\")) (ELit (LChar "{"))))))) (EVar "None")) (arm (PLit (LChar "{")) ((GBool (EApp (EVar "not") (EVar "inString")))) (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "inString")) (EBinOp "::" (ELit (LChar "{")) (EVar "acc")))) (arm (PLit (LChar "}")) ((GBool (EApp (EVar "not") (EVar "inString")))) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EBinOp "::" (ELit (LChar "}")) (EVar "acc")))) (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "inString")) (EBinOp "::" (ELit (LChar "}")) (EVar "acc"))))) (arm (PVar "c") () (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "inString")) (EBinOp "::" (EVar "c") (EVar "acc")))))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (ELit (LInt 0)))) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "unescaped") (EVar "pos")) (ELit (LInt 0))) (EVar "False")) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "end") (PVar "inner")) () (ELet false (PVar "old") (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "start")) (EVar "end")) (ELet false (PVar "new") (EBinOp "++" (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "start")) (EVar "pos")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EVar "inner"))))) (EApp (EVar "pure") (ETuple (EVar "old") (EVar "new") (EBinOp "-" (EVar "pos") (EVar "start"))))))))))))))
 (DTypeSig false "notAnOperator" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyCon "LexError")))))
 (DFunDef false "notAnOperator" (PWild (PVar "pos") (PLit (LChar "\\"))) (EApp (EApp (EApp (EVar "LexError") (EVar "HsLambda")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))
 (DFunDef false "notAnOperator" ((PVar "src") (PVar "pos") (PLit (LChar "$"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar "<")))) (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar ">")))) (EApp (EApp (EApp (EVar "LexError") (EApp (EApp (EVar "HsOperator") (ELit (LString "<$>"))) (ELit (LString "map f xs")))) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -776,10 +828,12 @@ notAnOperator _ pos c =
 (DFunDef false "notAnOperator" ((PVar "src") (PVar "pos") (PLit (LChar "?"))) (EIf (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar "?"))) (EApp (EApp (EApp (EVar "LexError") (EApp (EApp (EVar "HsOperator") (ELit (LString "??"))) (ELit (LString "optionOr default x")))) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "notAnOperator" (PWild (PVar "pos") (PVar "c")) (EApp (EApp (EApp (EVar "LexError") (EApp (EVar "UnexpectedCharacter") (EApp (EVar "charToStr") (EVar "c")))) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true))))
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "hashRun" false) (mem "charAt" false) (mem "identEnd" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
 (DUse false (UseGroup ("frontend" "lex_number") ((mem "readNumber" false) (mem "missingWhole" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isSp" false) (mem "isTab" false) (mem "isNL" false) (mem "isCR" false) (mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isBacktick" false) (mem "isSpace" false) (mem "isDigit" false) (mem "isLower" false) (mem "isUpper" false) (mem "isAlnum" false))))
 (DTypeSig false "keywordOrIdent" (TyFun (TyCon "String") (TyCon "Token")))
 (DFunDef false "keywordOrIdent" ((PLit (LString "let"))) (EVar "TLet"))
@@ -957,7 +1011,7 @@ notAnOperator _ pos c =
 (DFunDef false "scanSingle" ((PVar "cursor") PWild (PVar "pos") (PLit (LChar "{"))) (EApp (EApp (EVar "openBrace") (EVar "cursor")) (EVar "pos")))
 (DFunDef false "scanSingle" ((PVar "cursor") PWild (PVar "pos") (PLit (LChar "}"))) (EApp (EApp (EVar "closeBrace") (EVar "cursor")) (EVar "pos")))
 (DFunDef false "scanSingle" ((PVar "cursor") (PVar "src") (PVar "pos") (PLit (LChar "."))) (EIf (EApp (EApp (EVar "isBareFraction") (EVar "src")) (EVar "pos")) (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EVar "missingWhole") (EVar "src")) (EVar "pos"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "scanSingle" ((PVar "cursor") (PVar "src") (PVar "pos") (PVar "c")) (EMatch (EApp (EApp (EApp (EVar "singleOp") (EVar "src")) (EVar "pos")) (EVar "c")) (arm (PCon "Some" (PVar "token")) () (EApp (EApp (EApp (EApp (EVar "emit") (EVar "cursor")) (EVar "token")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (arm (PCon "None") () (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EApp (EVar "notAnOperator") (EVar "src")) (EVar "pos")) (EVar "c"))))))
+(DFunDef false "scanSingle" ((PVar "cursor") (PVar "src") (PVar "pos") (PVar "c")) (EMatch (EApp (EApp (EApp (EVar "singleOp") (EVar "src")) (EVar "pos")) (EVar "c")) (arm (PCon "Some" (PVar "token")) () (EApp (EApp (EApp (EApp (EVar "emit") (EVar "cursor")) (EVar "token")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (arm (PCon "None") ((GBool (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "isQuote") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))))) (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EApp (EVar "escapedQuote") (EVar "src")) (EVar "pos")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorFrame"))))) (arm (PCon "None") () (EApp (EApp (EVar "fail") (EVar "cursor")) (EApp (EApp (EApp (EVar "notAnOperator") (EVar "src")) (EVar "pos")) (EVar "c"))))))
 (DTypeSig false "singleOp" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Token"))))))
 (DFunDef false "singleOp" (PWild PWild (PLit (LChar "("))) (EApp (EVar "Some") (EVar "TLParen")))
 (DFunDef false "singleOp" (PWild PWild (PLit (LChar ")"))) (EApp (EVar "Some") (EVar "TRParen")))
@@ -990,6 +1044,10 @@ notAnOperator _ pos c =
 (DFunDef false "afterExpr" ((PVar "src") (PVar "pos")) (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EApp (EVar "endsExpr") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))))))
 (DTypeSig false "endsExpr" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "endsExpr" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlnum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ")")))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "\"")))))
+(DTypeSig false "escapedQuote" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "LexError")))))
+(DFunDef false "escapedQuote" ((PVar "src") (PVar "pos") (PVar "frame")) (EBlock (DoLet false false (PVar "problem") (EMatch (EVar "frame") (arm (PCon "CodeFrame") () (EApp (EApp (EVar "EscapedQuote") (EVar "False")) (EVar "None"))) (arm (PCon "HoleFrame" PWild PWild PWild PWild) () (EApp (EApp (EVar "EscapedQuote") (EVar "True")) (EApp (EApp (EVar "plainQuoted") (EVar "src")) (EVar "pos")))))) (DoExpr (EApp (EApp (EApp (EVar "LexError") (EVar "problem")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))))
+(DTypeSig false "plainQuoted" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "plainQuoted" ((PVar "src") (PVar "pos")) (ELetGroup ((lgb "holeStart" (clause ((PVar "i") (PVar "depth")) (EMatch (EApp (EApp (EVar "charAt") (EVar "src")) (EVar "i")) (arm PWild ((GBool (EBinOp "<=" (EVar "i") (ELit (LInt 0))))) (EVar "None")) (arm (PLit (LChar "\"")) () (EVar "None")) (arm (PLit (LChar "\n")) () (EVar "None")) (arm (PLit (LChar "}")) () (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1))))) (arm (PLit (LChar "{")) ((GBool (EBinOp ">" (EVar "depth") (ELit (LInt 0))))) (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1))))) (arm (PLit (LChar "{")) () (EIf (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "\\"))) (EApp (EVar "Some") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "None"))) (arm PWild () (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "depth")))))) (lgb "unescaped" (clause ((PVar "i") (PVar "depth") (PVar "inString") (PVar "acc")) (EMatch (EApp (EApp (EVar "charAt") (EVar "src")) (EVar "i")) (arm PWild ((GBool (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "src"))))) (EVar "None")) (arm (PLit (LChar "\n")) () (EVar "None")) (arm (PLit (LChar "\"")) () (EVar "None")) (arm (PLit (LChar "\\")) ((GBool (EApp (EVar "isQuote") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EApp (EVar "not") (EVar "inString"))) (EBinOp "::" (ELit (LChar "\"")) (EVar "acc")))) (arm (PLit (LChar "\\")) ((GBool (EBinOp "||" (EApp (EVar "not") (EVar "inString")) (EApp (EApp (EDictApp "elem") (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EListLit (ELit (LChar "\\")) (ELit (LChar "{"))))))) (EVar "None")) (arm (PLit (LChar "{")) ((GBool (EApp (EVar "not") (EVar "inString")))) (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "inString")) (EBinOp "::" (ELit (LChar "{")) (EVar "acc")))) (arm (PLit (LChar "}")) ((GBool (EApp (EVar "not") (EVar "inString")))) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EBinOp "::" (ELit (LChar "}")) (EVar "acc")))) (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "inString")) (EBinOp "::" (ELit (LChar "}")) (EVar "acc"))))) (arm (PVar "c") () (EApp (EApp (EApp (EApp (EVar "unescaped") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "inString")) (EBinOp "::" (EVar "c") (EVar "acc")))))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "holeStart") (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (ELit (LInt 0)))) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "unescaped") (EVar "pos")) (ELit (LInt 0))) (EVar "False")) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "end") (PVar "inner")) () (ELet false (PVar "old") (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "start")) (EVar "end")) (ELet false (PVar "new") (EBinOp "++" (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "start")) (EVar "pos")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EVar "inner"))))) (EApp (EMethodRef "pure") (ETuple (EVar "old") (EVar "new") (EBinOp "-" (EVar "pos") (EVar "start"))))))))))))))
 (DTypeSig false "notAnOperator" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyCon "LexError")))))
 (DFunDef false "notAnOperator" (PWild (PVar "pos") (PLit (LChar "\\"))) (EApp (EApp (EApp (EVar "LexError") (EVar "HsLambda")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))
 (DFunDef false "notAnOperator" ((PVar "src") (PVar "pos") (PLit (LChar "$"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar "<")))) (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar ">")))) (EApp (EApp (EApp (EVar "LexError") (EApp (EApp (EVar "HsOperator") (ELit (LString "<$>"))) (ELit (LString "map f xs")))) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))

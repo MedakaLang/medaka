@@ -1,5 +1,5 @@
 # META
-source_lines=725
+source_lines=721
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_test_decls.mdk — runs a module's `test "…"` declarations
@@ -284,10 +284,6 @@ buildAndRun backend splice target entryPath outPath tmpDir tests nonce =
   -- The scratch entry sits in a `mktemp -d`, so its own search roots resolve
   -- nothing; the target's real roots are passed as extraRoots.
   let extraRoots = targetEntryRoots (joinPath paths.bpRoot "stdlib") target
-  -- boStrictEmit = True (#2679): the probe is written, built and RUN in one
-  -- breath, so the emitter's warn-first #2089 note reaches no reader — without
-  -- the gate armed, a target the emitter records type errors for still links and
-  -- reports `pass`.
   let options = { probeBuildOptions |
     boExtraRoots = extraRoots,
     boRealTarget = Some target,

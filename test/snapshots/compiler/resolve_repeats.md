@@ -1,5 +1,5 @@
 # META
-source_lines=171
+source_lines=175
 stages=DESUGAR,MARK
 # SOURCE
 -- resolve_repeats: one report for one mistake among a file's resolve errors.  A name
@@ -77,6 +77,8 @@ foldNames errs = merged unboundKey Repeated errs
 -- declaration or import, behind errors at several places.
 unboundKey : ResError -> Option String
 -- An abstract export withholds every constructor and field of the type: one mistake.
+unboundKey (Within _ (AbstractCtorImport _ t m _)) = Some "abstract \{t} \{m}"
+unboundKey (Within _ (AbstractFieldUse _ t m _)) = Some "abstract \{t} \{m}"
 unboundKey (AbstractCtorImport _ t m _) = Some "abstract \{t} \{m}"
 unboundKey (AbstractFieldUse _ t m _) = Some "abstract \{t} \{m}"
 unboundKey e =
@@ -91,9 +93,11 @@ namesNothing (NonRecursiveValueLet _ _) = True
 namesNothing (UnboundVariable n _ _) = n /= "_"
 namesNothing (UnboundVariableExported _ _ _) = True
 namesNothing (UnboundVariableRenamed _ _ _ _) = True
-namesNothing (UnboundVariableIsModule _ _) = True
+namesNothing (Within _ e) = namesNothing e
+namesNothing (TypeAsValue _ _ _) = True
+namesNothing (UnboundVariableIsModule _ _ _) = True
 namesNothing (UnboundVariableIsField _ _ _) = True
-namesNothing (UnboundVariableIsUnimportedModule _ _ _) = True
+namesNothing (UnboundVariableIsUnimportedModule _ _ _ _) = True
 namesNothing (UnboundQualifiedMember _ _ _ _ _) = True
 namesNothing (UnboundQualifier _ _ e) = namesNothing e
 namesNothing (UnknownConstructor _ _ _ _) = True
@@ -208,6 +212,8 @@ start e = match resErrorLoc e
 (DTypeSig false "foldNames" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "foldNames" ((PVar "errs")) (EApp (EApp (EApp (EVar "merged") (EVar "unboundKey")) (EVar "Repeated")) (EVar "errs")))
 (DTypeSig false "unboundKey" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unboundKey" ((PCon "Within" PWild (PCon "AbstractCtorImport" PWild (PVar "t") (PVar "m") PWild))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
+(DFunDef false "unboundKey" ((PCon "Within" PWild (PCon "AbstractFieldUse" PWild (PVar "t") (PVar "m") PWild))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PCon "AbstractCtorImport" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PCon "AbstractFieldUse" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PVar "e")) (EIf (EApp (EVar "namesNothing") (EVar "e")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "resErrorHelp") (EVar "e"))))) (ELit (LString "")))) (EVar "None")))
@@ -217,9 +223,11 @@ start e = match resErrorLoc e
 (DFunDef false "namesNothing" ((PCon "UnboundVariable" (PVar "n") PWild PWild)) (EBinOp "/=" (EVar "n") (ELit (LString "_"))))
 (DFunDef false "namesNothing" ((PCon "UnboundVariableExported" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundVariableRenamed" PWild PWild PWild PWild)) (EVar "True"))
-(DFunDef false "namesNothing" ((PCon "UnboundVariableIsModule" PWild PWild)) (EVar "True"))
+(DFunDef false "namesNothing" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "namesNothing") (EVar "e")))
+(DFunDef false "namesNothing" ((PCon "TypeAsValue" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "namesNothing" ((PCon "UnboundVariableIsModule" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundVariableIsField" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "namesNothing" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "namesNothing" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundQualifiedMember" PWild PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundQualifier" PWild PWild (PVar "e"))) (EApp (EVar "namesNothing") (EVar "e")))
 (DFunDef false "namesNothing" ((PCon "UnknownConstructor" PWild PWild PWild PWild)) (EVar "True"))
@@ -285,6 +293,8 @@ start e = match resErrorLoc e
 (DTypeSig false "foldNames" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "foldNames" ((PVar "errs")) (EApp (EApp (EApp (EVar "merged") (EVar "unboundKey")) (EVar "Repeated")) (EVar "errs")))
 (DTypeSig false "unboundKey" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unboundKey" ((PCon "Within" PWild (PCon "AbstractCtorImport" PWild (PVar "t") (PVar "m") PWild))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
+(DFunDef false "unboundKey" ((PCon "Within" PWild (PCon "AbstractFieldUse" PWild (PVar "t") (PVar "m") PWild))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PCon "AbstractCtorImport" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PCon "AbstractFieldUse" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PVar "e")) (EIf (EApp (EVar "namesNothing") (EVar "e")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "resErrorHelp") (EVar "e"))))) (ELit (LString "")))) (EVar "None")))
@@ -294,9 +304,11 @@ start e = match resErrorLoc e
 (DFunDef false "namesNothing" ((PCon "UnboundVariable" (PVar "n") PWild PWild)) (EBinOp "/=" (EVar "n") (ELit (LString "_"))))
 (DFunDef false "namesNothing" ((PCon "UnboundVariableExported" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundVariableRenamed" PWild PWild PWild PWild)) (EVar "True"))
-(DFunDef false "namesNothing" ((PCon "UnboundVariableIsModule" PWild PWild)) (EVar "True"))
+(DFunDef false "namesNothing" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "namesNothing") (EVar "e")))
+(DFunDef false "namesNothing" ((PCon "TypeAsValue" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "namesNothing" ((PCon "UnboundVariableIsModule" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundVariableIsField" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "namesNothing" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "namesNothing" ((PCon "UnboundVariableIsUnimportedModule" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundQualifiedMember" PWild PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "namesNothing" ((PCon "UnboundQualifier" PWild PWild (PVar "e"))) (EApp (EVar "namesNothing") (EVar "e")))
 (DFunDef false "namesNothing" ((PCon "UnknownConstructor" PWild PWild PWild PWild)) (EVar "True"))

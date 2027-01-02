@@ -1,5 +1,5 @@
 # META
-source_lines=230
+source_lines=253
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_suggest.mdk - the did-you-mean of an unbound name: the
@@ -17,7 +17,8 @@ import frontend.typo_index.{nearestName, typoIndexOf}
 import support.util.{contains, typoWithin, minI, maxI, lookupAssoc, startsWith}
 import frontend.visibility.{ModuleExports(..)}
 import frontend.resolve_env.{
-  Env(..), Scope(..), scopeNames, lookupValue, layerKeys, SugPool(..)
+  Env(..), Scope(..), guardedPrimitive, scopeNames, lookupValue, layerKeys,
+  SugPool(..)
 }
 
 -- "did you mean" for an unbound name: an exact curated Haskell-alias match
@@ -134,8 +135,9 @@ sugValuePool env = match !env.sugValuesMemo
       env.sugValuesMemo
       (sugPoolOf
         (layerKeys env.values env.preludeValues
-          ++ layerKeys env.ctors env.preludeCtors
-          ++ nsNames env.imported))
+            ++ layerKeys env.ctors env.preludeCtors
+            ++ nsNames env.imported
+          |> filter (isOffered env)))
 
 sugTypePool : Env -> SugPool
 sugTypePool env = match !env.sugTypesMemo
@@ -151,7 +153,28 @@ sugCtorPool env = match !env.sugCtorsMemo
   None =>
     storeSugPool
       env.sugCtorsMemo
-      (sugPoolOf (layerKeys env.ctors env.preludeCtors))
+      (sugPoolOf
+        (layerKeys env.ctors env.preludeCtors |> filter (isOffered env)))
+
+-- Whether a program that misspelled some name can have meant [n]: not one of the
+-- constructors of `Rep`, the view `deriving (Generic)` builds, whose names no program
+-- can reuse, and not a primitive the module may not name.
+isOffered : Env -> String -> Bool
+isOffered env n =
+  not (contains n representationCtors) && isNone (guardedPrimitive env n)
+
+representationCtors : List String
+representationCtors = [
+  "RCon",
+  "RRecord",
+  "RInt",
+  "RFloat",
+  "RString",
+  "RBool",
+  "RChar",
+  "RUnit",
+  "RField",
+]
 
 storeSugPool : Ref (Option SugPool) -> SugPool -> SugPool
 storeSugPool cell pool =
@@ -240,7 +263,7 @@ keepBetter c d (Some (bc, bd))
 (DUse false (UseGroup ("frontend" "typo_index") ((mem "nearestName" false) (mem "typoIndexOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "typoWithin" false) (mem "minI" false) (mem "maxI" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true))))
-(DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
+(DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "guardedPrimitive" false) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
 (DTypeSig true "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -262,11 +285,15 @@ keepBetter c d (Some (bc, bd))
 (DTypeSig false "sugPoolOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SugPool")))
 (DFunDef false "sugPoolOf" ((PVar "ns")) (EApp (EApp (EVar "SugPool") (EApp (EVar "typoIndexOf") (EVar "ns"))) (EApp (EVar "Ref") (EVar "omEmpty"))))
 (DTypeSig false "sugValuePool" (TyFun (TyCon "Env") (TyCon "SugPool")))
-(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "nsNames") (EFieldAccess (EVar "env") "imported"))))))))
+(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "|>" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "nsNames") (EFieldAccess (EVar "env") "imported"))) (EApp (EVar "filter") (EApp (EVar "isOffered") (EVar "env")))))))))
 (DTypeSig false "sugTypePool" (TyFun (TyCon "Env") (TyCon "SugPool")))
 (DFunDef false "sugTypePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugTypesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugTypesMemo")) (EApp (EVar "sugPoolOf") (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "types")) (EFieldAccess (EVar "env") "preludeTypes")))))))
 (DTypeSig false "sugCtorPool" (TyFun (TyCon "Env") (TyCon "SugPool")))
-(DFunDef false "sugCtorPool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugCtorsMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugCtorsMemo")) (EApp (EVar "sugPoolOf") (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors")))))))
+(DFunDef false "sugCtorPool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugCtorsMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugCtorsMemo")) (EApp (EVar "sugPoolOf") (EBinOp "|>" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors")) (EApp (EVar "filter") (EApp (EVar "isOffered") (EVar "env")))))))))
+(DTypeSig false "isOffered" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isOffered" ((PVar "env") (PVar "n")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "n")) (EVar "representationCtors"))) (EApp (EVar "isNone") (EApp (EApp (EVar "guardedPrimitive") (EVar "env")) (EVar "n")))))
+(DTypeSig false "representationCtors" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "representationCtors" () (EListLit (ELit (LString "RCon")) (ELit (LString "RRecord")) (ELit (LString "RInt")) (ELit (LString "RFloat")) (ELit (LString "RString")) (ELit (LString "RBool")) (ELit (LString "RChar")) (ELit (LString "RUnit")) (ELit (LString "RField"))))
 (DTypeSig false "storeSugPool" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "SugPool"))) (TyFun (TyCon "SugPool") (TyCon "SugPool"))))
 (DFunDef false "storeSugPool" ((PVar "cell") (PVar "pool")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "pool")))) (DoExpr (EVar "pool"))))
 (DData Private "SugQuery" () ((variant "SugQuery" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Bool")))) ())
@@ -298,7 +325,7 @@ keepBetter c d (Some (bc, bd))
 (DUse false (UseGroup ("frontend" "typo_index") ((mem "nearestName" false) (mem "typoIndexOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "typoWithin" false) (mem "minI" false) (mem "maxI" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true))))
-(DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
+(DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "guardedPrimitive" false) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
 (DTypeSig true "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -320,11 +347,15 @@ keepBetter c d (Some (bc, bd))
 (DTypeSig false "sugPoolOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SugPool")))
 (DFunDef false "sugPoolOf" ((PVar "ns")) (EApp (EApp (EVar "SugPool") (EApp (EVar "typoIndexOf") (EVar "ns"))) (EApp (EVar "Ref") (EVar "omEmpty"))))
 (DTypeSig false "sugValuePool" (TyFun (TyCon "Env") (TyCon "SugPool")))
-(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "nsNames") (EFieldAccess (EVar "env") "imported"))))))))
+(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "|>" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "nsNames") (EFieldAccess (EVar "env") "imported"))) (EApp (EMethodRef "filter") (EApp (EVar "isOffered") (EVar "env")))))))))
 (DTypeSig false "sugTypePool" (TyFun (TyCon "Env") (TyCon "SugPool")))
 (DFunDef false "sugTypePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugTypesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugTypesMemo")) (EApp (EVar "sugPoolOf") (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "types")) (EFieldAccess (EVar "env") "preludeTypes")))))))
 (DTypeSig false "sugCtorPool" (TyFun (TyCon "Env") (TyCon "SugPool")))
-(DFunDef false "sugCtorPool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugCtorsMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugCtorsMemo")) (EApp (EVar "sugPoolOf") (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors")))))))
+(DFunDef false "sugCtorPool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugCtorsMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugCtorsMemo")) (EApp (EVar "sugPoolOf") (EBinOp "|>" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors")) (EApp (EMethodRef "filter") (EApp (EVar "isOffered") (EVar "env")))))))))
+(DTypeSig false "isOffered" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isOffered" ((PVar "env") (PVar "n")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "n")) (EVar "representationCtors"))) (EApp (EVar "isNone") (EApp (EApp (EVar "guardedPrimitive") (EVar "env")) (EVar "n")))))
+(DTypeSig false "representationCtors" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "representationCtors" () (EListLit (ELit (LString "RCon")) (ELit (LString "RRecord")) (ELit (LString "RInt")) (ELit (LString "RFloat")) (ELit (LString "RString")) (ELit (LString "RBool")) (ELit (LString "RChar")) (ELit (LString "RUnit")) (ELit (LString "RField"))))
 (DTypeSig false "storeSugPool" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "SugPool"))) (TyFun (TyCon "SugPool") (TyCon "SugPool"))))
 (DFunDef false "storeSugPool" ((PVar "cell") (PVar "pool")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "pool")))) (DoExpr (EVar "pool"))))
 (DData Private "SugQuery" () ((variant "SugQuery" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Bool")))) ())

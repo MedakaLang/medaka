@@ -15,6 +15,7 @@ dedentOne : String -> String
 emit : ScanCursor -> Token -> Int -> Int -> RawTok
 emitRead : ScanCursor -> Int -> (a -> Token) -> Result LexError (a, Int) -> RawTok
 endsExpr : Char -> Bool
+escapedQuote : Array Char -> Int -> LexFrame -> LexError
 fail : ScanCursor -> LexError -> RawTok
 findFrom : (Char -> Bool) -> Array Char -> Int -> Int
 identToken : Array Char -> Int -> Int -> Token
@@ -34,6 +35,7 @@ openingLiteral : Array Char -> Int -> LiteralCursor
 opensByteLiteral : Array Char -> Int -> Bool
 opensRawLiteral : Array Char -> Int -> Bool
 pairOp : Char -> Char -> Option Token
+plainQuoted : Array Char -> Int -> Option (String, String, Int)
 scan : ScanCursor -> List RawTok
 scanAt : ScanCursor -> Array Char -> Int -> Char -> RawTok
 scanBacktick : ScanCursor -> Array Char -> Int -> RawTok

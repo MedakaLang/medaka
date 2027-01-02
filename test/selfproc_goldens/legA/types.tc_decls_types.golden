@@ -30,6 +30,7 @@ binderBoundOf : Ty -> Option (List EffParamTy)
 binderDomainsIn : GraphCtx -> Ty -> List (String, Param)
 bindingForceFromAst : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> EffRow
 boundOnLastText : Ty -> List EffParamTy -> Option Ty
+checkAliasKinds : ModuleCtx -> KindScope -> Decl -> Unit
 checkAliasPatternSlots : ModuleCtx -> List (String, Option KindAnn) -> Ty -> Unit
 checkAuthorityBinder : ModuleCtx -> String -> Ty -> Ty -> Unit
 checkAuthorityKindLabel : ModuleCtx -> KindAnn -> Unit
@@ -149,6 +150,7 @@ substAuthVars : GraphCtx -> List (String, Mono) -> List (String, Ref Authvar)
 substRowVars : GraphCtx -> List (String, Mono) -> List (String, Ref Effvar)
 tailCell : GraphCtx -> SigVars -> List String -> Option (Ref Effvar)
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)
+throughAlias : ModuleCtx -> SigVars -> SigVars -> (Unit -> a) -> a
 tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
 tyVarTypeOcc : ModuleCtx -> List (String, List Kind) -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> List (String, List Kind) -> String -> List Kind -> List Ty -> Bool

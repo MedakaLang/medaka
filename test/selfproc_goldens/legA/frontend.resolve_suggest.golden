@@ -2,8 +2,10 @@ aliasAmong : String -> List String -> String -> Option String
 bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
 bestOfNames : SugQuery -> List String -> Option String
 bestOfPool : String -> SugPool -> Option String
+isOffered : Env -> String -> Bool
 keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 nearestAmong : List String -> String -> Option String
+representationCtors : List String
 scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
 startsUpper : String -> Bool
 storeSugPool : Ref (Option SugPool) -> SugPool -> SugPool

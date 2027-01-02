@@ -89,6 +89,8 @@ intersectDeclAtoms : GraphCtx -> List (List Atom) -> List Atom
 isAliasDecl : Decl -> Bool
 isDirectInterfaceDecl : Decl -> Bool
 isEffectKind : Option KindAnn -> Bool
+judgeAliasRhs : ModuleCtx -> Decl -> Unit
+judgeAliases : ModuleCtx -> List Decl -> Unit
 kauthCells : List String -> List Kind -> List Mono -> List (String, Ref Authvar)
 kindIsDeclared : Kind -> Bool
 krowArgVarAtoms : GraphCtx -> List Kind -> List (Option (List Atom)) -> List Ty -> List (String, List Atom)
@@ -131,13 +133,13 @@ recordParamRowAtoms : ModuleCtx -> TyConOrigin -> String -> List (Option (List A
 recordSolvedKinds : ModuleCtx -> TyConOrigin -> String -> Option (TabKey, List Kind) -> Unit
 reexportDefiners : Map String (List (String, (String, String))) -> List UsePath -> List (String, (String, String))
 reexportDefinersOf : Map String (List (String, (String, String))) -> UsePath -> List (String, (String, String))
+registerAliases : TcEnv -> List Decl -> List Decl -> TcEnv
 registerAllData : TcEnv -> List Decl -> TcEnv
-registerAllDataGo : TcEnv -> List Decl -> TcEnv
 registerAllDataScoped : TcEnv -> List Decl -> List Decl -> TcEnv
 registerData : TcEnv -> Decl -> TcEnv
-registerDeclsAliasesFirst : TcEnv -> List Decl -> TcEnv
 registerNamedFieldVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List String -> List Variant -> List (List (String, KindAnn)) -> Unit
 registerNamedFieldVariantsGo : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List String -> List Variant -> List (List (String, KindAnn)) -> Unit
+registerPastAliases : TcEnv -> List Decl -> TcEnv
 registerRecordInfoKeyed : ModuleCtx -> TyConOrigin -> String -> String -> List String -> List Kind -> List String -> List (String, KindAnn) -> List Field -> Unit
 registerVariants : TyConOrigin -> TcEnv -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 registeringAt : Option Loc -> TcEnv -> (TcEnv -> TcEnv) -> TcEnv
@@ -155,6 +157,7 @@ sigToScheme : ModuleCtx -> Ty -> Scheme
 sigToSchemeTvs : ModuleCtx -> Ty -> SigScheme
 sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> SigScheme
 sigTyVarNames : Ty -> List String -> List String -> List String
+sigVarsBeside : List String -> ModuleCtx -> List (String, List Kind) -> Ty -> List String -> List (String, Param) -> SigVars
 sigVarsForWith : ModuleCtx -> List (String, List Kind) -> Ty -> List String -> List (String, Param) -> SigVars
 sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
 signatureNames : ModuleCtx -> List (String, List Kind) -> Ty -> (List String, List String, List (String, Param))

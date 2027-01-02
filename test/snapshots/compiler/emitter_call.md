@@ -1,5 +1,5 @@
 # META
-source_lines=155
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 -- Runs the emitter child: the environment it is handed, and what its two streams hold.
@@ -85,12 +85,6 @@ withUnitEmit dir prog args =
       ]
       ++ args,
   )
-
--- The same idiom for a child that must refuse to run when its own binary is stale
--- (`boStrictEmit`).
-export
-withStrictEmit : String -> List String -> (String, List String)
-withStrictEmit prog args = ("env", ["MEDAKA_STRICT=1", prog] ++ args)
 
 -- The same idiom for the native emitter's compiler identity
 -- (`preludeCompilerEnv`): the child takes the prelude's shipped trees only under
@@ -183,8 +177,6 @@ runEmitterFor run diagPath prog args =
 (DFunDef false "withEmitHalf" ((PVar "half") (PVar "prog") (PVar "args")) (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_EMIT_HALF=")) (EApp (EVar "$core.display") (EVar "half"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))
 (DTypeSig true "withUnitEmit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "withUnitEmit" ((PVar "dir") (PVar "prog") (PVar "args")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a unit build with no directory fails in the emitter"))) (EApp (EVar "makeDir") (EVar "dir")))) (DoExpr (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (ELit (LString "MEDAKA_EMIT_UNITS=1")) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_UNIT_DIR=")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))))
-(DTypeSig true "withStrictEmit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "withStrictEmit" ((PVar "prog") (PVar "args")) (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (ELit (LString "MEDAKA_STRICT=1")) (EVar "prog")) (EVar "args"))))
 (DTypeSig true "withPreludeCompiler" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "withPreludeCompiler" ((PVar "prog") (PVar "args")) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (ETuple (EVar "prog") (EVar "args"))) (arm (PVar "id") () (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "preludeCompilerEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))))
 (DTypeSig true "runEmitterFor" (TyFun (TyCon "BuildRun") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
@@ -215,8 +207,6 @@ runEmitterFor run diagPath prog args =
 (DFunDef false "withEmitHalf" ((PVar "half") (PVar "prog") (PVar "args")) (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_EMIT_HALF=")) (EApp (EVar "$core.display") (EVar "half"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))
 (DTypeSig true "withUnitEmit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "withUnitEmit" ((PVar "dir") (PVar "prog") (PVar "args")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a unit build with no directory fails in the emitter"))) (EApp (EVar "makeDir") (EVar "dir")))) (DoExpr (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (ELit (LString "MEDAKA_EMIT_UNITS=1")) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_UNIT_DIR=")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))))
-(DTypeSig true "withStrictEmit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "withStrictEmit" ((PVar "prog") (PVar "args")) (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (ELit (LString "MEDAKA_STRICT=1")) (EVar "prog")) (EVar "args"))))
 (DTypeSig true "withPreludeCompiler" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "withPreludeCompiler" ((PVar "prog") (PVar "args")) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (ETuple (EVar "prog") (EVar "args"))) (arm (PVar "id") () (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "preludeCompilerEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))))
 (DTypeSig true "runEmitterFor" (TyFun (TyCon "BuildRun") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))

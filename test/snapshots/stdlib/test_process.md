@@ -1,5 +1,5 @@
 # META
-source_lines=706
+source_lines=788
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for a test that runs a program.
@@ -28,14 +28,15 @@ stages=DESUGAR,MARK
 import fs.{removeTree}
 import env as Env
 import io.{runVerb}
-import json.{asInt, get, parse}
-import list.{findMap, zipWith3}
+import json.{Json, asArray, asInt, asString, get, parse}
+import list.{findMap, take, zipWith3}
 import string.{
   contains,
   drop,
   endsWith,
   indexOf,
   indexOfFrom,
+  join,
   lines,
   startsWith,
   stripPrefix,
@@ -442,6 +443,86 @@ outputTailOf limit text =
   else
     "[\{intToString extra} earlier characters omitted] \{drop extra text}"
 
+-- The most failing rows a failure message lists, and the most characters of
+-- each text it gives of one.
+failingRowsShown : Int
+failingRowsShown = 5
+
+rowTextChars : Int
+rowTextChars = 400
+
+{- | The rows of the `medaka test --json` report `out` that did not pass, one
+   text each: the row's line and name, its message and what it compared. Empty
+   when `out` is not such a report.
+
+   A row held by a known failure is not listed. A file that was refused before
+   any row ran has its error instead.
+
+   > failingRows "{\"doctests\":{\"examples\":[{\"line\":3,\"input\":\"f 1\",\"status\":\"fail\",\"expected\":\"1\",\"actual\":\"2\"}]},\"properties\":[],\"tests\":[{\"name\":\"a\",\"line\":7,\"status\":\"pass\"},{\"name\":\"b\",\"line\":9,\"status\":\"error\",\"detail\":\"boom\"}]}"
+   ["line 3: f 1: expected \"1\", actual \"2\"", "line 9: b: \"boom\""]
+   > failingRows "{\"typeError\":\"no\"}"
+   ["\"no\""]
+   > failingRows "not a report"
+   [] -}
+failingRows : String -> List String
+failingRows out = match parse out
+  Err _ => []
+  Ok report =>
+    let examples = option [] (rowsAt "examples") (get "doctests" report)
+    let rows = examples ++ rowsAt "properties" report ++ rowsAt "tests" report
+    map shownText (toList (textAt "typeError" report))
+      ++ map shownRow (filter rowFailed rows)
+
+rowsAt : String -> Json -> List Json
+rowsAt field json = match flatMap asArray (get field json)
+  Some rows => toList rows
+  None => []
+
+textAt : String -> Json -> Option String
+textAt field json = flatMap asString (get field json)
+
+rowFailed : Json -> Bool
+rowFailed row = not (elem (textAt "status" row) [Some "pass", Some "known-red"])
+
+shownRow : Json -> String
+shownRow row =
+  let place = match flatMap asInt (get "line" row)
+    Some line => ["line \{intToString line}"]
+    None => []
+  let name = toList (orElse (textAt "input" row) (textAt "name" row))
+  let compared = match (textAt "expected" row, textAt "actual" row)
+    (Some want, Some got) if (want, got) /= ("", "") =>
+      ["expected \{shownText want}, actual \{shownText got}"]
+    _ => []
+  let detail = map shownText (toList (textAt "detail" row))
+  join ": " (place ++ name ++ detail ++ compared)
+
+shownText : String -> String
+shownText text =
+  let extra = stringLength text - rowTextChars
+  if extra <= 0 then
+    debug text
+  else
+    "\{debug (stringSlice 0 rowTextChars text)} [\{intToString extra} later characters omitted]"
+
+-- The failing rows of a report ahead of its tail, which holds only the rows
+-- that come last in the file.
+failureReport : String -> String -> String
+failureReport out err =
+  let tail = debug (outputTail (out ++ err))
+  match failingRows out
+    [] => tail
+    rows =>
+      let more = length rows - failingRowsShown
+      let rest =
+        if more > 0 then ["\{intToString more} more did not pass"] else []
+      join
+        "\n  "
+        (["the rows that did not pass:"]
+          ++ take failingRowsShown rows
+          ++ rest
+          ++ ["the end of the output: \{tail}"])
+
 -- | `outputTailOf` at the ceiling a failure message carries.
 outputTail : String -> String
 outputTail text = outputTailOf failureOutputTailChars text
@@ -452,7 +533,8 @@ outputTail text = outputTailOf failureOutputTailChars text
    `extraArgs` are passed to `medaka test` before the path, so a suite that
    needs the compiled engine is spawned with `["--native"]`. A suite that
    exits nonzero is an `Err`, never a smaller count. The `Err` for a
-   failing run carries the tail of its output. -}
+   failing run names the rows that did not pass, then carries the tail of its
+   output. -}
 export
 testAssertionCount : String ->
   List String ->
@@ -535,7 +617,7 @@ gradeAssertionCount bin path args spawned =
     Ok (code, out, err) =>
       if code /= 0 then
         Err
-          "`\{line}` exited \{intToString code} — an assertion failed, or the file did not run: \{debug (outputTail (out ++ err))}"
+          "`\{line}` exited \{intToString code} — an assertion failed, or the file did not run: \{failureReport out err}"
       else match parse out
         Err e => Err "\{path}: --json output did not parse: \{e}"
         Ok j => match get "summary" j
@@ -609,10 +691,10 @@ missingTestFiles dir wanted = match listDir dir
 floorTitleOpen : String
 floorTitleOpen = "test \""
 
--- The text a floor-assertion title puts between the unit's name and the
--- number it commits.
+-- The text a floor-assertion title puts after the unit's name. What follows
+-- it is prose, and may repeat the number of the roster row.
 floorTitleMid : String
-floorTitleMid = ".mdk executed >="
+floorTitleMid = ".mdk executed "
 
 -- | The unit a floor-assertion title on `line` claims, given the path
 -- prefix that roster's titles are spelled with, or `None` for any other
@@ -713,9 +795,9 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DUse false (UseGroup ("fs") ((mem "removeTree" false))))
 (DUse false (UseAlias ("env") "Env"))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
-(DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false) (mem "unwords" false))))
+(DUse false (UseGroup ("json") ((mem "Json" false) (mem "asArray" false) (mem "asInt" false) (mem "asString" false) (mem "get" false) (mem "parse" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "take" false) (mem "zipWith3" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "join" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false) (mem "unwords" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
@@ -756,6 +838,24 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DFunDef false "failureOutputTailChars" () (ELit (LInt 2000)))
 (DTypeSig false "outputTailOf" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "outputTailOf" ((PVar "limit") (PVar "text")) (EBlock (DoLet false false (PVar "extra") (EBinOp "-" (EApp (EVar "stringLength") (EVar "text")) (EVar "limit"))) (DoExpr (EIf (EBinOp "<=" (EVar "extra") (ELit (LInt 0))) (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "extra")))) (ELit (LString " earlier characters omitted] "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "drop") (EVar "extra")) (EVar "text")))) (ELit (LString "")))))))
+(DTypeSig false "failingRowsShown" (TyCon "Int"))
+(DFunDef false "failingRowsShown" () (ELit (LInt 5)))
+(DTypeSig false "rowTextChars" (TyCon "Int"))
+(DFunDef false "rowTextChars" () (ELit (LInt 400)))
+(DTypeSig false "failingRows" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "failingRows" ((PVar "out")) (EMatch (EApp (EVar "parse") (EVar "out")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false (PVar "examples") (EApp (EApp (EApp (EVar "option") (EListLit)) (EApp (EVar "rowsAt") (ELit (LString "examples")))) (EApp (EApp (EVar "get") (ELit (LString "doctests"))) (EVar "report")))) (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EVar "examples") (EApp (EApp (EVar "rowsAt") (ELit (LString "properties"))) (EVar "report"))) (EApp (EApp (EVar "rowsAt") (ELit (LString "tests"))) (EVar "report")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (EVar "shownText")) (EApp (EVar "toList") (EApp (EApp (EVar "textAt") (ELit (LString "typeError"))) (EVar "report")))) (EApp (EApp (EVar "map") (EVar "shownRow")) (EApp (EApp (EVar "filter") (EVar "rowFailed")) (EVar "rows")))))))))
+(DTypeSig false "rowsAt" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "rowsAt" ((PVar "field") (PVar "json")) (EMatch (EApp (EApp (EVar "flatMap") (EVar "asArray")) (EApp (EApp (EVar "get") (EVar "field")) (EVar "json"))) (arm (PCon "Some" (PVar "rows")) () (EApp (EVar "toList") (EVar "rows"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "textAt" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "textAt" ((PVar "field") (PVar "json")) (EApp (EApp (EVar "flatMap") (EVar "asString")) (EApp (EApp (EVar "get") (EVar "field")) (EVar "json"))))
+(DTypeSig false "rowFailed" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "rowFailed" ((PVar "row")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EApp (EApp (EVar "textAt") (ELit (LString "status"))) (EVar "row"))) (EListLit (EApp (EVar "Some") (ELit (LString "pass"))) (EApp (EVar "Some") (ELit (LString "known-red")))))))
+(DTypeSig false "shownRow" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "shownRow" ((PVar "row")) (EBlock (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "flatMap") (EVar "asInt")) (EApp (EApp (EVar "get") (ELit (LString "line"))) (EVar "row"))) (arm (PCon "Some" (PVar "line")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "name") (EApp (EVar "toList") (EApp (EApp (EVar "orElse") (EApp (EApp (EVar "textAt") (ELit (LString "input"))) (EVar "row"))) (EApp (EApp (EVar "textAt") (ELit (LString "name"))) (EVar "row"))))) (DoLet false false (PVar "compared") (EMatch (ETuple (EApp (EApp (EVar "textAt") (ELit (LString "expected"))) (EVar "row")) (EApp (EApp (EVar "textAt") (ELit (LString "actual"))) (EVar "row"))) (arm (PTuple (PCon "Some" (PVar "want")) (PCon "Some" (PVar "got"))) ((GBool (EBinOp "/=" (ETuple (EVar "want") (EVar "got")) (ETuple (ELit (LString "")) (ELit (LString "")))))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EApp (EVar "shownText") (EVar "want")))) (ELit (LString ", actual "))) (EApp (EVar "$core.display") (EApp (EVar "shownText") (EVar "got")))) (ELit (LString ""))))) (arm PWild () (EListLit)))) (DoLet false false (PVar "detail") (EApp (EApp (EVar "map") (EVar "shownText")) (EApp (EVar "toList") (EApp (EApp (EVar "textAt") (ELit (LString "detail"))) (EVar "row"))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString ": "))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "place") (EVar "name")) (EVar "detail")) (EVar "compared"))))))
+(DTypeSig false "shownText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shownText" ((PVar "text")) (EBlock (DoLet false false (PVar "extra") (EBinOp "-" (EApp (EVar "stringLength") (EVar "text")) (EVar "rowTextChars"))) (DoExpr (EIf (EBinOp "<=" (EVar "extra") (ELit (LInt 0))) (EApp (EVar "debug") (EVar "text")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "rowTextChars")) (EVar "text"))))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "extra")))) (ELit (LString " later characters omitted]")))))))
+(DTypeSig false "failureReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "failureReport" ((PVar "out") (PVar "err")) (EBlock (DoLet false false (PVar "tail") (EApp (EVar "debug") (EApp (EVar "outputTail") (EBinOp "++" (EVar "out") (EVar "err"))))) (DoExpr (EMatch (EApp (EVar "failingRows") (EVar "out")) (arm (PList) () (EVar "tail")) (arm (PVar "rows") () (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EVar "length") (EVar "rows")) (EVar "failingRowsShown"))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more did not pass")))) (EListLit))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n  "))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "the rows that did not pass:"))) (EApp (EApp (EVar "take") (EVar "failingRowsShown")) (EVar "rows"))) (EVar "rest")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "the end of the output: ")) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))))))))
 (DTypeSig false "outputTail" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "outputTail" ((PVar "text")) (EApp (EApp (EVar "outputTailOf") (EVar "failureOutputTailChars")) (EVar "text")))
 (DTypeSig true "testAssertionCount" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" (atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
@@ -771,7 +871,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig false "assertionCountArgs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "assertionCountArgs" ((PVar "path") (PVar "extraArgs")) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "test"))) (EVar "extraArgs")) (EListLit (EVar "path") (ELit (LString "--json")))))
 (DTypeSig false "gradeAssertionCount" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))))
-(DFunDef false "gradeAssertionCount" ((PVar "bin") (PVar "path") (PVar "args") (PVar "spawned")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "unwords") (EBinOp "::" (EVar "bin") (EVar "args")))) (DoExpr (EMatch (EVar "spawned") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not run `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString " — an assertion failed, or the file did not run: "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "outputTail") (EBinOp "++" (EVar "out") (EVar "err")))))) (ELit (LString "")))) (EMatch (EApp (EVar "parse") (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": --json output did not parse: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "j")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "summary"))) (EVar "j")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary\" in --json output"))))) (arm (PCon "Some" (PVar "summary")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "passed"))) (EVar "summary")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary.passed\" in --json output"))))) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "asInt") (EVar "p")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": \"summary.passed\" is not an integer"))))) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (EVar "n"))))))))))))))))
+(DFunDef false "gradeAssertionCount" ((PVar "bin") (PVar "path") (PVar "args") (PVar "spawned")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "unwords") (EBinOp "::" (EVar "bin") (EVar "args")))) (DoExpr (EMatch (EVar "spawned") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not run `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString " — an assertion failed, or the file did not run: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "failureReport") (EVar "out")) (EVar "err")))) (ELit (LString "")))) (EMatch (EApp (EVar "parse") (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": --json output did not parse: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "j")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "summary"))) (EVar "j")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary\" in --json output"))))) (arm (PCon "Some" (PVar "summary")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "passed"))) (EVar "summary")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary.passed\" in --json output"))))) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "asInt") (EVar "p")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": \"summary.passed\" is not an integer"))))) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (EVar "n"))))))))))))))))
 (DTypeSig true "unrosteredUnits" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "unrosteredUnits" ((PVar "namer") (PVar "known") (PVar "entries")) (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "n")) (EVar "known"))))) (EApp (EApp (EVar "filterMap") (EVar "namer")) (EVar "entries"))))
 (DTypeSig true "missingUnits" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -783,7 +883,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig false "floorTitleOpen" (TyCon "String"))
 (DFunDef false "floorTitleOpen" () (ELit (LString "test \"")))
 (DTypeSig false "floorTitleMid" (TyCon "String"))
-(DFunDef false "floorTitleMid" () (ELit (LString ".mdk executed >=")))
+(DFunDef false "floorTitleMid" () (ELit (LString ".mdk executed ")))
 (DTypeSig false "titledFloorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "titledFloorName" ((PVar "titlePrefix") (PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EVar "floorTitleOpen") (EVar "titlePrefix"))) (EVar "line"))) (ELam ((PVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest")))) (EApp (EApp (EVar "indexOf") (EVar "floorTitleMid")) (EVar "rest"))))))
 (DTypeSig false "gradedFloorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -808,9 +908,9 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DUse false (UseGroup ("fs") ((mem "removeTree" false))))
 (DUse false (UseAlias ("env") "Env"))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
-(DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false) (mem "unwords" false))))
+(DUse false (UseGroup ("json") ((mem "Json" false) (mem "asArray" false) (mem "asInt" false) (mem "asString" false) (mem "get" false) (mem "parse" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "take" false) (mem "zipWith3" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "join" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false) (mem "unwords" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
@@ -851,6 +951,24 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DFunDef false "failureOutputTailChars" () (ELit (LInt 2000)))
 (DTypeSig false "outputTailOf" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "outputTailOf" ((PVar "limit") (PVar "text")) (EBlock (DoLet false false (PVar "extra") (EBinOp "-" (EApp (EVar "stringLength") (EVar "text")) (EVar "limit"))) (DoExpr (EIf (EBinOp "<=" (EVar "extra") (ELit (LInt 0))) (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "extra")))) (ELit (LString " earlier characters omitted] "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "drop") (EVar "extra")) (EVar "text")))) (ELit (LString "")))))))
+(DTypeSig false "failingRowsShown" (TyCon "Int"))
+(DFunDef false "failingRowsShown" () (ELit (LInt 5)))
+(DTypeSig false "rowTextChars" (TyCon "Int"))
+(DFunDef false "rowTextChars" () (ELit (LInt 400)))
+(DTypeSig false "failingRows" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "failingRows" ((PVar "out")) (EMatch (EApp (EVar "parse") (EVar "out")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false (PVar "examples") (EApp (EApp (EApp (EVar "option") (EListLit)) (EApp (EVar "rowsAt") (ELit (LString "examples")))) (EApp (EApp (EVar "get") (ELit (LString "doctests"))) (EVar "report")))) (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EVar "examples") (EApp (EApp (EVar "rowsAt") (ELit (LString "properties"))) (EVar "report"))) (EApp (EApp (EVar "rowsAt") (ELit (LString "tests"))) (EVar "report")))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "shownText")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "textAt") (ELit (LString "typeError"))) (EVar "report")))) (EApp (EApp (EMethodRef "map") (EVar "shownRow")) (EApp (EApp (EMethodRef "filter") (EVar "rowFailed")) (EVar "rows")))))))))
+(DTypeSig false "rowsAt" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "rowsAt" ((PVar "field") (PVar "json")) (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "asArray")) (EApp (EApp (EVar "get") (EVar "field")) (EVar "json"))) (arm (PCon "Some" (PVar "rows")) () (EApp (EMethodRef "toList") (EVar "rows"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "textAt" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "textAt" ((PVar "field") (PVar "json")) (EApp (EApp (EDictApp "flatMap") (EVar "asString")) (EApp (EApp (EVar "get") (EVar "field")) (EVar "json"))))
+(DTypeSig false "rowFailed" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "rowFailed" ((PVar "row")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EApp (EApp (EVar "textAt") (ELit (LString "status"))) (EVar "row"))) (EListLit (EApp (EVar "Some") (ELit (LString "pass"))) (EApp (EVar "Some") (ELit (LString "known-red")))))))
+(DTypeSig false "shownRow" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "shownRow" ((PVar "row")) (EBlock (DoLet false false (PVar "place") (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "asInt")) (EApp (EApp (EVar "get") (ELit (LString "line"))) (EVar "row"))) (arm (PCon "Some" (PVar "line")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "name") (EApp (EMethodRef "toList") (EApp (EApp (EMethodRef "orElse") (EApp (EApp (EVar "textAt") (ELit (LString "input"))) (EVar "row"))) (EApp (EApp (EVar "textAt") (ELit (LString "name"))) (EVar "row"))))) (DoLet false false (PVar "compared") (EMatch (ETuple (EApp (EApp (EVar "textAt") (ELit (LString "expected"))) (EVar "row")) (EApp (EApp (EVar "textAt") (ELit (LString "actual"))) (EVar "row"))) (arm (PTuple (PCon "Some" (PVar "want")) (PCon "Some" (PVar "got"))) ((GBool (EBinOp "/=" (ETuple (EVar "want") (EVar "got")) (ETuple (ELit (LString "")) (ELit (LString "")))))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EApp (EVar "shownText") (EVar "want")))) (ELit (LString ", actual "))) (EApp (EVar "$core.display") (EApp (EVar "shownText") (EVar "got")))) (ELit (LString ""))))) (arm PWild () (EListLit)))) (DoLet false false (PVar "detail") (EApp (EApp (EMethodRef "map") (EVar "shownText")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "textAt") (ELit (LString "detail"))) (EVar "row"))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString ": "))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "place") (EVar "name")) (EVar "detail")) (EVar "compared"))))))
+(DTypeSig false "shownText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shownText" ((PVar "text")) (EBlock (DoLet false false (PVar "extra") (EBinOp "-" (EApp (EVar "stringLength") (EVar "text")) (EVar "rowTextChars"))) (DoExpr (EIf (EBinOp "<=" (EVar "extra") (ELit (LInt 0))) (EApp (EMethodRef "debug") (EVar "text")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "rowTextChars")) (EVar "text"))))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "extra")))) (ELit (LString " later characters omitted]")))))))
+(DTypeSig false "failureReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "failureReport" ((PVar "out") (PVar "err")) (EBlock (DoLet false false (PVar "tail") (EApp (EMethodRef "debug") (EApp (EVar "outputTail") (EBinOp "++" (EVar "out") (EVar "err"))))) (DoExpr (EMatch (EApp (EVar "failingRows") (EVar "out")) (arm (PList) () (EVar "tail")) (arm (PVar "rows") () (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EMethodRef "length") (EVar "rows")) (EVar "failingRowsShown"))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more did not pass")))) (EListLit))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n  "))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "the rows that did not pass:"))) (EApp (EApp (EVar "take") (EVar "failingRowsShown")) (EVar "rows"))) (EVar "rest")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "the end of the output: ")) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))))))))
 (DTypeSig false "outputTail" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "outputTail" ((PVar "text")) (EApp (EApp (EVar "outputTailOf") (EVar "failureOutputTailChars")) (EVar "text")))
 (DTypeSig true "testAssertionCount" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" (atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
@@ -866,7 +984,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig false "assertionCountArgs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "assertionCountArgs" ((PVar "path") (PVar "extraArgs")) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "test"))) (EVar "extraArgs")) (EListLit (EVar "path") (ELit (LString "--json")))))
 (DTypeSig false "gradeAssertionCount" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))))
-(DFunDef false "gradeAssertionCount" ((PVar "bin") (PVar "path") (PVar "args") (PVar "spawned")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "unwords") (EBinOp "::" (EVar "bin") (EVar "args")))) (DoExpr (EMatch (EVar "spawned") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not run `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString " — an assertion failed, or the file did not run: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EVar "outputTail") (EBinOp "++" (EVar "out") (EVar "err")))))) (ELit (LString "")))) (EMatch (EApp (EVar "parse") (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": --json output did not parse: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "j")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "summary"))) (EVar "j")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary\" in --json output"))))) (arm (PCon "Some" (PVar "summary")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "passed"))) (EVar "summary")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary.passed\" in --json output"))))) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "asInt") (EVar "p")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": \"summary.passed\" is not an integer"))))) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (EVar "n"))))))))))))))))
+(DFunDef false "gradeAssertionCount" ((PVar "bin") (PVar "path") (PVar "args") (PVar "spawned")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "unwords") (EBinOp "::" (EVar "bin") (EVar "args")))) (DoExpr (EMatch (EVar "spawned") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not run `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString " — an assertion failed, or the file did not run: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "failureReport") (EVar "out")) (EVar "err")))) (ELit (LString "")))) (EMatch (EApp (EVar "parse") (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": --json output did not parse: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "j")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "summary"))) (EVar "j")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary\" in --json output"))))) (arm (PCon "Some" (PVar "summary")) () (EMatch (EApp (EApp (EVar "get") (ELit (LString "passed"))) (EVar "summary")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": no \"summary.passed\" in --json output"))))) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "asInt") (EVar "p")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": \"summary.passed\" is not an integer"))))) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (EVar "n"))))))))))))))))
 (DTypeSig true "unrosteredUnits" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "unrosteredUnits" ((PVar "namer") (PVar "known") (PVar "entries")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "known"))))) (EApp (EApp (EMethodRef "filterMap") (EVar "namer")) (EVar "entries"))))
 (DTypeSig true "missingUnits" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -878,7 +996,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig false "floorTitleOpen" (TyCon "String"))
 (DFunDef false "floorTitleOpen" () (ELit (LString "test \"")))
 (DTypeSig false "floorTitleMid" (TyCon "String"))
-(DFunDef false "floorTitleMid" () (ELit (LString ".mdk executed >=")))
+(DFunDef false "floorTitleMid" () (ELit (LString ".mdk executed ")))
 (DTypeSig false "titledFloorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "titledFloorName" ((PVar "titlePrefix") (PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EVar "floorTitleOpen") (EVar "titlePrefix"))) (EVar "line"))) (ELam ((PVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest")))) (EApp (EApp (EVar "indexOf") (EVar "floorTitleMid")) (EVar "rest"))))))
 (DTypeSig false "gradedFloorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))

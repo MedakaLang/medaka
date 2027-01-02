@@ -1,5 +1,5 @@
 # META
-source_lines=190
+source_lines=189
 stages=DESUGAR,MARK
 # SOURCE
 -- What inference asks of an expression's syntax alone: whether it builds a value or ends in a
@@ -74,15 +74,14 @@ calleeName env appExpr = match appSpineName appExpr
   Some name if not (lookupLocalFlag env name) => Some name
   _ => None
 
+-- Whether the value of [e] is one of its parts', which `endsIn` looks through [e] for.
 export
-endsInLambda : Expr -> Bool
-endsInLambda e = endsIn isLambda e
-
-isLambda : Expr -> Bool
-isLambda (ELam _ _) = True
--- Every other form is not one.
+takesAPartsValue : Expr -> Bool
+takesAPartsValue (EIf _ _ _ | EMatch _ _) = True
+takesAPartsValue (ELet _ _ _ _ _ | ELetGroup _ _ | EBlock _) = True
+-- Every other form is a value of its own.
 -- lint-disable-next-line rule-walker-wildcard
-isLambda _ = False
+takesAPartsValue _ = False
 
 -- Whether one of the parts whose value [e] takes satisfies [leaf].
 export
@@ -228,11 +227,10 @@ valueSpanLoc e = exprSpanLoc e
 (DFunDef false "buildsValue" (PWild) (EVar "False"))
 (DTypeSig true "calleeName" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "calleeName" ((PVar "env") (PVar "appExpr")) (EMatch (EApp (EVar "appSpineName") (EVar "appExpr")) (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "lookupLocalFlag") (EVar "env")) (EVar "name"))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
-(DTypeSig true "endsInLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "endsInLambda" ((PVar "e")) (EApp (EApp (EVar "endsIn") (EVar "isLambda")) (EVar "e")))
-(DTypeSig false "isLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isLambda" ((PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "isLambda" (PWild) (EVar "False"))
+(DTypeSig true "takesAPartsValue" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "takesAPartsValue" ((POr (PCon "EIf" PWild PWild PWild) (PCon "EMatch" PWild PWild))) (EVar "True"))
+(DFunDef false "takesAPartsValue" ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "EBlock" PWild))) (EVar "True"))
+(DFunDef false "takesAPartsValue" (PWild) (EVar "False"))
 (DTypeSig true "endsIn" (TyFun (TyFun (TyCon "Expr") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "endsIn" ((PVar "leaf") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "endsIn") (EVar "leaf")) (EVar "e")))
 (DFunDef false "endsIn" ((PVar "leaf") (PCon "EIf" PWild (PVar "t") (PVar "e"))) (EBinOp "||" (EApp (EApp (EVar "endsIn") (EVar "leaf")) (EVar "t")) (EApp (EApp (EVar "endsIn") (EVar "leaf")) (EVar "e"))))
@@ -322,11 +320,10 @@ valueSpanLoc e = exprSpanLoc e
 (DFunDef false "buildsValue" (PWild) (EVar "False"))
 (DTypeSig true "calleeName" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "calleeName" ((PVar "env") (PVar "appExpr")) (EMatch (EApp (EVar "appSpineName") (EVar "appExpr")) (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "lookupLocalFlag") (EVar "env")) (EVar "name"))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
-(DTypeSig true "endsInLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "endsInLambda" ((PVar "e")) (EApp (EApp (EVar "endsIn") (EVar "isLambda")) (EVar "e")))
-(DTypeSig false "isLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isLambda" ((PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "isLambda" (PWild) (EVar "False"))
+(DTypeSig true "takesAPartsValue" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "takesAPartsValue" ((POr (PCon "EIf" PWild PWild PWild) (PCon "EMatch" PWild PWild))) (EVar "True"))
+(DFunDef false "takesAPartsValue" ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "EBlock" PWild))) (EVar "True"))
+(DFunDef false "takesAPartsValue" (PWild) (EVar "False"))
 (DTypeSig true "endsIn" (TyFun (TyFun (TyCon "Expr") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "endsIn" ((PVar "leaf") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "endsIn") (EVar "leaf")) (EVar "e")))
 (DFunDef false "endsIn" ((PVar "leaf") (PCon "EIf" PWild (PVar "t") (PVar "e"))) (EBinOp "||" (EApp (EApp (EVar "endsIn") (EVar "leaf")) (EVar "t")) (EApp (EApp (EVar "endsIn") (EVar "leaf")) (EVar "e"))))
