@@ -2146,7 +2146,7 @@ as `medaka build` of that project does.
 
 The VM engine binds no host for foreign code, so a test, doctest or property of a library
 under `--engines vm` is refused at the target. For probe `t1`, `medaka test --engines vm
-t_test.mdk` prints ``error: t_test.mdk:3:7: the extern `twice` is reached via `main → … → twice`, and the target `eval/run` calls foreign code through no host ...``,
+t_test.mdk` prints ``error: t_test.mdk:3:7: the extern `twice` is reached from a test, and the target `eval/run` calls foreign code through no host ...``,
 and a doctest under it is an `ERROR` example with the same text. The position is the
 declaration's in the target, and the source line echoed under it carries the target's line
 number. The same holds for the text of a run of the probe: a trap under `medaka test` names

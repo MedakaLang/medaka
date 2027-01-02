@@ -311,8 +311,9 @@ public export data MultiRequest = MultiRequest {
   -- the doctest examples to judge beside the graph
   examples : List Example,
   stdlibTrees : StdlibTrees,
-  -- a group probe already compiled the target (`heldByGroup`)
-  held : Bool,
+  -- whether a group probe already compiled the target (`heldByGroup`), which
+  -- is asked once the target's graph is loaded
+  held : Unit -> <IO> Bool,
 }
 
 -- Which elaborated trees the phases of a run read: none, the graph as written,
@@ -343,11 +344,11 @@ shippedTrees request = match request.stdlibTrees
 
 -- Whether the walk this process is a child of already compiled [target] with
 -- every one of its tests, in a group probe (`tools/probe_group.mdk`); a target
--- with nothing to run is held the same way, with no test.  That
--- build is the emitter's strict one over this exact source, so the
--- typechecker's verdict on the file is in and the gate need not elaborate it
--- again.  A project profile judges more than the probe's build does, so a
--- target under one is always elaborated.
+-- with nothing to run is held the same way, with no test.  That build is the
+-- emitter's strict one over this exact source and the files of this process's
+-- latest load, so the typechecker's verdict on the file is in and the gate need
+-- not elaborate it again.  A project profile judges more than the probe's build
+-- does, so a target under one is always elaborated.
 export
 heldByGroup : TestOptions -> TestTarget -> <IO> Bool
 heldByGroup options target = match (options.engines, options.filter)
@@ -426,7 +427,7 @@ prepareMulti request =
       let (batch, injectedProgram) =
         examplesResolved walk written roots request.examples
       let prepared =
-        if request.held && request.treeUse == TreesUnread then
+        if request.treeUse == TreesUnread && request.held () then
           unlessRefused
             (preparedPair unreadTrees)
             (resolveGate roots load.jlSources mods written)

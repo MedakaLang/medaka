@@ -63,6 +63,10 @@ import types.target_profile.{
   runProfile,
   selectedProfile,
 }
+import ir.core_ir.{CProgram(..), DeclFacts(..)}
+import ir.extern_types.{ExternDeclFact(..), ExternUse(..)}
+import ir.extern_uses.{collectExternUses}
+import types.extern_source.{ExternBindingKind(..)}
 import ir.dce.{
   ReachRoots(..), declaresBuiltins, reachedExternChains, reachedExternRoutes,
   runtimeUnit
@@ -71,7 +75,7 @@ import types.effect_rows.{Atom}
 import types.effect_policy.{PolicyVerdict(..), ofLabel, refusedLike}
 import types.repr.{Scheme}
 import types.typecheck.{checkedFfiExternTypeNames}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omLookup}
 import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..), declaredText, effectRoute}
 import driver.diagnostic_value.{FileDiags(..), Diag(..), Severity(..), mkDiag}
@@ -123,14 +127,12 @@ public export data RunTerms = RunTerms {
 -- advises what the test verb can do.
 public export data RunAsker = RunVerb | TestVerb
 
--- A check or a build is held to its profile alone.
-profileAlone : TargetProfile -> RunTerms
-profileAlone profile = RunTerms {
-  profile = profile,
-  policy = None,
-  vm = True,
-  asker = RunVerb,
-}
+-- A check or a build is held to its profile alone.  [asker] says whether the
+-- program built is the user's or a probe of `medaka test`.
+export
+profileAlone : RunAsker -> TargetProfile -> RunTerms
+profileAlone asker profile =
+  RunTerms { profile = profile, policy = None, vm = True, asker = asker }
 
 -- The refusals of the program whose entry file is `file`; `[]` admits it.
 -- `paths` maps each module to its file, where a refused extern is located.  A
@@ -148,7 +150,7 @@ targetRefusal : TargetProfile ->
   List (String, String) ->
   TargetInputs ->
   List Diag
-targetRefusal profile = runRefusal (profileAlone profile)
+targetRefusal profile = runRefusal (profileAlone RunVerb profile)
 
 -- `targetRefusal` for a run held to `terms`.  A policy is judged once
 -- the profile's capability rule admits the entry, and a policy that refuses
@@ -171,7 +173,7 @@ runRefusal terms file paths analysis =
   match entry
     None => [missingEntryDiag terms.profile file]
     Some sch =>
-      let bound = bindingRefusals terms.profile paths analysis
+      let bound = bindingRefusals terms paths analysis
       match capabilityRefusal terms.profile analysis sch
         Some d => match bound
           [] => [d]
@@ -633,37 +635,41 @@ grantedEntries policy key atom =
 -- module `runtime` declares the built-ins, which `builtinRefusals` judges.
 -- The reach starts from what the profile's column runs (`externRootsOf`).
 -- A program declaring no user extern skips the reach.
-bindingRefusals : TargetProfile ->
-  List (String, String) ->
-  TargetInputs ->
-  List Diag
-bindingRefusals profile paths analysis =
-  let userExterns =
-    flatMap
-      ((mid, decls) =>
-        if mid == "runtime" then
-          []
-        else
-          map (ed => (mid, ed)) (externDecls decls))
-      analysis.tiModules
+bindingRefusals : RunTerms -> List (String, String) -> TargetInputs -> List Diag
+bindingRefusals terms paths analysis =
+  let userExterns = userExternsOf analysis
   match userExterns
     [] => []
     _ =>
       let chains =
         reachedExternChains
-          (externRootsOf (profileColumn profile))
+          (externRootsOf (profileColumn terms.profile))
           None
           analysis.tiCore
           analysis.tiModules
-      let arrayReturns =
-        omFromNames
-          (flatMap
-            arrayReturnKeys
-            (filter
-              ((_, decls) => isNonEmptyL (externDecls decls))
-              analysis.tiModules))
-          omEmpty
-      filterMap (unboundReached profile paths arrayReturns chains) userExterns
+      filterMap
+        (unboundReached terms paths (arrayReturnsOf analysis) chains)
+        userExterns
+
+userExternsOf : TargetInputs -> List (String, ExternDecl)
+userExternsOf analysis =
+  flatMap
+    ((mid, decls) =>
+      if mid == "runtime" then
+        []
+      else
+        map (ed => (mid, ed)) (externDecls decls))
+    analysis.tiModules
+
+arrayReturnsOf : TargetInputs -> OrdMap Unit
+arrayReturnsOf analysis =
+  omFromNames
+    (flatMap
+      arrayReturnKeys
+      (filter
+        ((_, decls) => isNonEmptyL (externDecls decls))
+        analysis.tiModules))
+    omEmpty
 
 externDecls : List Decl -> List ExternDecl
 externDecls [] = []
@@ -674,24 +680,25 @@ externDecls (_ :: rest) = externDecls rest
 -- The refusal of a declaration of the module `mid` that is reached and either
 -- not bound for the profile's host or declared to return an `Array Int`,
 -- located in the module's file.
-unboundReached : TargetProfile ->
+unboundReached : RunTerms ->
   List (String, String) ->
   OrdMap Unit ->
   List ((String, String), List String) ->
   (String, ExternDecl) ->
   Option Diag
-unboundReached profile paths arrayReturns chains (mid, ed) = do
+unboundReached terms paths arrayReturns chains (mid, ed) = do
   chain <- lookup (mid, ed.edName) chains
+  let profile = terms.profile
   let bound = match profileBindingHost profile
     Some h => anyList (b => b.ebHost == h) (externBindings ed)
     None => False
   if bound then
     if omHasKey (encodePair mid ed.edName) arrayReturns then
-      Some (arrayReturnDiag profile (lookupAssoc mid paths) (ed, chain))
+      Some (arrayReturnDiag terms (lookupAssoc mid paths) (ed, chain))
     else
       None
   else
-    Some (noBindingDiag profile (lookupAssoc mid paths) (ed, chain))
+    Some (noBindingDiag terms (lookupAssoc mid paths) (ed, chain))
 
 -- The keys of the externs of the module `mid` declared to return an
 -- `Array Int`, written out or through an alias the module declares.  A foreign
@@ -704,22 +711,17 @@ arrayReturnKeys (mid, decls) =
       if result == "Array" then Some (encodePair mid name) else None)
     (checkedFfiExternTypeNames decls)
 
-arrayReturnDiag : TargetProfile ->
-  Option String ->
-  (ExternDecl, List String) ->
-  Diag
-arrayReturnDiag profile path (ed, chain) =
+arrayReturnDiag : RunTerms -> Option String -> (ExternDecl, List String) -> Diag
+arrayReturnDiag terms path (ed, chain) =
   mkDiag
     SevError
     TFfiNoncrossable
-    "the extern `\{ed.edName}` is reached\{reachRoute chain}, and returns an `Array Int`, which the target `\{profileName profile}` cannot receive: a foreign call returns one value, so the array would come with no length; take the array as a parameter and have the foreign code fill it in place, since its elements are copied back when the call returns"
+    "the extern `\{ed.edName}` is reached\{reachRoute terms.asker chain}, and returns an `Array Int`, which the target `\{profileName terms.profile}` cannot receive: a foreign call returns one value, so the array would come with no length; take the array as a parameter and have the foreign code fill it in place, since its elements are copied back when the call returns"
     (Some (inFile path ed.edLoc))
 
-noBindingDiag : TargetProfile ->
-  Option String ->
-  (ExternDecl, List String) ->
-  Diag
-noBindingDiag profile path (ed, chain) =
+noBindingDiag : RunTerms -> Option String -> (ExternDecl, List String) -> Diag
+noBindingDiag terms path (ed, chain) =
+  let profile = terms.profile
   let hosts = joinWith ", " (map (b => "`\{b.ebHost}`") (externBindings ed))
   let target = profileName profile
   let why = match profileBindingHost profile
@@ -730,7 +732,7 @@ noBindingDiag profile path (ed, chain) =
   mkDiag
     SevError
     targetNoBindingCode
-    "the extern `\{ed.edName}` is reached\{reachRoute chain}, and \{why}"
+    "the extern `\{ed.edName}` is reached\{reachRoute terms.asker chain}, and \{why}"
     (Some (inFile path ed.edLoc))
 
 -- ── the built-in rule ───────────────────────────────────────────────────────
@@ -844,6 +846,98 @@ heldOnPurpose column name = match unprovidedOn column name
     Some (why, contains name policyHeld)
   _ => None
 
+-- ── a probe the emitter cannot lower ─────────────────────────────────────────
+-- The refusals of a probe of `medaka test` for the externs of [lowered], the
+-- program its emitter is about to lower, that the profile does not serve.  The
+-- emitter keeps of a library only what a test can dispatch to, which is less than
+-- the reach of the rules above, so those would refuse a file whose tests pass.
+-- Here they only say where the extern is named and how a test reaches it.  An
+-- extern no route leads to is left to the emitter, which stops at it.
+export
+probeRefusals : TargetProfile ->
+  List (String, String) ->
+  TargetInputs ->
+  CProgram ->
+  List Diag
+probeRefusals profile paths analysis lowered =
+  match unservedExterns profile lowered
+    [] => []
+    unserved =>
+      let terms = profileAlone TestVerb profile
+      let routes =
+        reachedExternRoutes
+          StartupRoots
+          (Some (runtimeUnit, analysis.tiRuntime))
+          analysis.tiCore
+          analysis.tiModules
+      let foreign =
+        map
+          (fact => (fact.originModule, fact.declaredName))
+          (filter (fact => fact.bindingKind == ForeignBinding) unserved)
+      let builtins = filterMap builtinKey unserved
+      filterMap
+          (unboundReached
+            terms
+            paths
+            (arrayReturnsOf analysis)
+            (map ((key, route) => (key, map snd route)) routes))
+          (filter
+            ((mid, ed) => any (== (mid, ed.edName)) foreign)
+            (userExternsOf analysis))
+        ++ unprovidedRefusals
+          terms
+          paths
+          analysis
+          (filter
+            (r =>
+              declaresBuiltins (fst (fst r))
+                && contains (routeBuiltin r) builtins)
+            (dedupBy routeBuiltin routes))
+
+-- One diagnostic for each reason of the profile's: the built-ins it lacks for one
+-- reason are told by the first of them.
+unprovidedRefusals : RunTerms ->
+  List (String, String) ->
+  TargetInputs ->
+  List ((String, String), List (String, String)) ->
+  List Diag
+unprovidedRefusals terms paths analysis routes = go routes
+  where
+    go [] = []
+    go (r :: rest) =
+      let reason o = map snd (lackedOn terms.profile (routeBuiltin o))
+      let (alike, others) = partition (o => reason o == reason r) rest
+      toList
+          (refusedBuiltin
+            terms
+            ""
+            paths
+            analysis
+            (routeBuiltin r)
+            (map routeBuiltin alike)
+            (snd r))
+        ++ go others
+
+-- The externs [lowered] refers to that the profile provides no lowering of, or no
+-- binding for its host.
+unservedExterns : TargetProfile -> CProgram -> List ExternDeclFact
+unservedExterns profile (lowered@(CProgram _ _ _ _ _ facts)) =
+  let bound fact = match profileBindingHost profile
+    Some host => isSome (lookup host fact.hostBindings)
+    None => False
+  filter
+    (fact => match fact.bindingKind
+      RuntimeBinding name => isSome (lackedOn profile name)
+      ForeignBinding => not (bound fact))
+    (filterMap
+      (use => omLookup use.useSymbol facts.factExterns)
+      (collectExternUses lowered))
+
+builtinKey : ExternDeclFact -> Option String
+builtinKey fact = match fact.bindingKind
+  RuntimeBinding name => Some name
+  ForeignBinding => None
+
 -- What a column's reach starts from: what its programs run.
 reachRootsOf : Backend -> ReachRoots
 reachRootsOf LlvmBackend = EmittedRoots
@@ -898,14 +992,16 @@ refusedBuiltin terms file paths analysis name alike route =
           (mkDiag
             SevError
             targetNotProvidedCode
-            "the built-in `\{name}` is reached\{reachRoute (map snd route)}, and \{why}\{alikeNote alike}\{nearestFrameNote analysis route}"
+            "the built-in `\{name}` is reached\{reachRoute terms.asker (map snd route)}, and \{why}\{alikeNote alike}\{nearestFrameNote analysis route}"
             (deliberateLoc terms paths analysis route))
       else
         mkDiag
           SevError
           targetNotProvidedCode
-          "the built-in `\{name}` is reached\{reachRoute (map snd route)}, and the target `\{profileName profile}` does not provide it (\{gapKindName kind}: \{why}): \{gapCause kind}\{gapAdvice profile kind name}"
-          (namingBindingLoc paths analysis route))
+          "the built-in `\{name}` is reached\{reachRoute terms.asker (map snd route)}, and the target `\{profileName profile}` does not provide it (\{gapKindName kind}: \{why}): \{gapCause kind}\{gapAdvice terms kind name}\{alikeNote alike}"
+          (match terms.asker
+            RunVerb => namingBindingLoc paths analysis route
+            TestVerb => userFrameLoc paths analysis route))
     (lackedOn profile name)
 
 -- A run that asked for the tree evaluator and reaches a built-in the VM alone
@@ -955,7 +1051,7 @@ deliberateMessage terms file analysis name why alike route =
       None => (why, "\{policyHelp file}, or \{buildHelp terms.profile file}")
       Some _ => ("the tree evaluator starts no subprocess", engineHelp)
   (
-    "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}",
+    "the built-in `\{name}` is reached\{reachRoute terms.asker chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}",
     help,
   )
 
@@ -1075,8 +1171,13 @@ gapCause GapUnported = "its lowering for this backend is not written yet"
 -- target, so its advice is to build.  An emitter's is to choose another
 -- target, except for a gap the compiler owes (`GapBug`), which no choice of
 -- target remedies.
-gapAdvice : TargetProfile -> GapKind -> String -> String
-gapAdvice profile kind name = match (profileColumn profile, kind)
+gapAdvice : RunTerms -> GapKind -> String -> String
+gapAdvice (RunTerms { asker = TestVerb, profile, ... }) _ name =
+  testAdvice (profileColumn profile) name
+gapAdvice (RunTerms { profile, ... }) kind name = match (
+  profileColumn profile,
+  kind,
+)
   (EvalBackend, _) if isUnprovidedOn EvalBackend name =>
     if contains name vmBound then
       "; run it on the default engine: leave `--engine eval` out"
@@ -1084,6 +1185,18 @@ gapAdvice profile kind name = match (profileColumn profile, kind)
       runAdvice profile name
   (_, GapBug) => ""
   _ => if emitterProvides name then "; choose a target that provides it" else ""
+
+-- A test runs on the engine it is asked for, so the other remedy is to ask for
+-- the native one.
+testAdvice : Backend -> String -> String
+testAdvice column name = match column
+  _ if isUnprovidedOn LlvmBackend name => ""
+  LlvmBackend => ""
+  WasmBackend => leaveOut "wasm"
+  _ => leaveOut "vm"
+  where
+    leaveOut engine =
+      "; leave `\{engine}` out of `--engines`, and the native engine runs the file's tests"
 
 runAdvice : TargetProfile -> String -> String
 runAdvice profile name =
@@ -1160,12 +1273,16 @@ definitionLoc n ((DLetGroup _ binds) :: rest) =
 definitionLoc n (_ :: rest) = definitionLoc n rest
 
 -- How a reached name is reached: from `main`, or from a body the program
--- emits, or a value it evaluates at startup, whatever `main` calls.
-reachRoute : List String -> String
-reachRoute [_] =
+-- emits, or a value it evaluates at startup, whatever `main` calls.  The `main`
+-- of a probe is no code of the user's, so a route from it is one from a test.
+reachRoute : RunAsker -> List String -> String
+reachRoute TestVerb ("main" :: rest) = match ownSteps rest
+  own@(_ :: _ :: _) => " from a test, via `\{joinWith " → " own}`"
+  _ => " from a test"
+reachRoute _ [_] =
   " from a top-level value, impl method, interface default or top-level let group"
-reachRoute ("main" :: rest) = " via `\{joinWith " → " ("main" :: rest)}`"
-reachRoute chain =
+reachRoute _ ("main" :: rest) = " via `\{joinWith " → " ("main" :: rest)}`"
+reachRoute _ chain =
   " from a top-level value, impl method, interface default or top-level let group, via `\{joinWith " → " chain}`"
 
 inFile : Option String -> Loc -> Loc

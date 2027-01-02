@@ -325,8 +325,7 @@ test "target_fixtures: a project's target is found from any directory and read o
 test "target_fixtures: a test that reaches an extern its host does not bind is refused at the extern" = withScratchDir
   (dir => expectAll [
     probeCase dir "js" "  bind js \"labs\"\n" 1 [
-      "js.mdk:3:7: the extern `labs` is reached via",
-      "has no binding for the host `c`",
+      "js.mdk:3:7: the extern `labs` is reached from a test, and has no binding for the host `c`",
       "(it binds `js`)",
     ],
     probeCase dir "both" "  bind js \"labs\"\n  bind c \"labs\"\n" 0 [
