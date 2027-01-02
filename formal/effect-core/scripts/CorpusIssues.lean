@@ -7,6 +7,8 @@
 -/
 import EffectCore.Corpus
 
-def main : IO Unit :=
+def main : IO Unit := do
   for e in EffectCore.Corpus.entries do
+    IO.println e.issue
+  for e in EffectCore.Corpus.runHeld do
     IO.println e.issue

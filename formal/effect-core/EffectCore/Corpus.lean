@@ -10,10 +10,14 @@
   `test/formal_effect_core.sh` holds that list to `entries` below, so an entry that
   is not in `entries` does not count, and the check at the end of this file holds
   every entry of `entries` to its two verdicts.
+
+  A hole the run closes is in the list `runHeld`: the checker accepts both programs,
+  and the run carries out the control's request and not the hole's.
 -/
 import EffectCore.Examples
 import EffectCore.Interfaces
 import EffectCore.Data
+import EffectCore.Frames.Refusal
 namespace EffectCore.Corpus
 open EffectCore Tm
 
@@ -528,18 +532,17 @@ def dirp (x : String) : ATm := .lit [.dir (s x)]
 /- MedakaLang/medaka#3636.  The order on file paths was the order on texts, so a
    path with a `..` lay within the pattern it begins like.
 
-     up : Unit -> <FileRead "data/*"> Result String String
-     up _ = readFile "data/../x"
+     up : String -> <FileRead "data/*"> Result String String
+     up leaf = readFile ("data/../" ++ leaf)
 
-   The issue's program is a write of `"data/../"` and a leaf the checker does not
-   see.  The entry is a read of one literal with the leaf spelled in it: a path
-   pattern of the model holds only a text the checker sees whole.  The control
-   reads `"data/x"`. -/
-def readAt (t : String) : FunDef :=
-  { bounds := [], param := .unit, row := fr (dirp "data"), res := strT, body := .read (.lit (s t)) }
+   The issue's program writes the file and this one reads it.  The control reads
+   `"data/" ++ leaf`. -/
+def readFrom (lead : String) : FunDef :=
+  { bounds := [], param := strT, row := fr (dirp "data"), res := strT,
+    body := .read (.cat (.lit (s lead)) (.var 0)) }
 
 def h3636 : Entry :=
-  { issue := 3636, site := some 0, hole := [readAt "data/../x"], control := [readAt "data/x"] }
+  { issue := 3636, site := some 0, hole := [readFrom "data/../"], control := [readFrom "data/"] }
 
 /- MedakaLang/medaka#6027.  An append to a value typed at a declared path bound
    took the bound's spelling for the value's, which may be the directory's own name.
@@ -597,6 +600,56 @@ def entries : List Entry :=
    h782, h784, h803, h814, h825, h3523, h5292, h5293, h5318,
    h1094, h1121, h3502, h3636, h6027, h6326]
 
+/-- A hole the run closes: one program of the model with frames, and `main` at the
+    path that leaves the bound and at one that does not. -/
+structure Held where
+  issue : Nat
+  prog : List Frames.FunDef
+  hole : Frames.Tm
+  control : Frames.Tm
+  /-- The path the hole asks for, and the control's. -/
+  asks : String × String
+
+/- MedakaLang/medaka#3564.  A `..` in a part of a path the checker does not see.
+
+     readCfg : String -> <FileRead "cfg/*"> Result String String
+     readCfg name = readFile ("cfg/" ++ name)
+
+   The checker takes the path to be within the bound by how it is spelled.  `main`
+   asks for `"../secret.txt"`, and in the control for `"app.toml"`. -/
+def unseenCfg : Frames.FunDef :=
+  let path : ATm := .lit [.pre (s "cfg/")]
+  { bounds := [], param := strT, row := fr (dirp "cfg"), res := strT,
+    body := .read path none (.cat (.lit (s "cfg/")) (.var 0)) }
+
+def callCfg (name : String) : Frames.Tm :=
+  .app ((fr (dirp "cfg")).subst [] []) none (.fn 0 [] []) (.lit (s name))
+
+def g3564 : Held :=
+  { issue := 3564, prog := [unseenCfg], hole := callCfg "../secret.txt", control := callCfg "app.toml",
+    asks := ("cfg/../secret.txt", "cfg/app.toml") }
+
+def runHeld : List Held := [g3564]
+
+/-- What is wrong with what a held entry's `main` does, if anything: it must be accepted,
+    ask for `path` and nothing else with its row in force, and have that carried out
+    where `carried` says so. -/
+def wrongRun (h : Held) (main : Frames.Tm) (path : String) (carried : Bool) : Option String :=
+  match Frames.infer h.prog [] [] main with
+  | none => some s!"#{h.issue}: the checker refuses `main` asking for {path}"
+  | some (_, r) =>
+    match (Frames.eval h.prog 100 [] [] [(r.eval (Frames.val []) (Frames.valr [])).fr] [] main).2 with
+    | [.read p fs] =>
+      if p != s path then some s!"#{h.issue}: the run asks for {String.ofList p}, not {path}"
+      else if (Frames.Ev.read p fs).granted [s "w"] != carried then
+        some s!"#{h.issue}: the run {if carried then "refuses" else "carries out"} a read of {path}"
+      else none
+    | _ => some s!"#{h.issue}: the run does not ask for {path} alone"
+
+def wrongHeld (h : Held) : Option String :=
+  if !Frames.checkProg h.prog then some s!"#{h.issue}: the checker refuses a function"
+  else (wrongRun h h.hole h.asks.1 false).or (wrongRun h h.control h.asks.2 true)
+
 /-- What is wrong with an entry's verdicts, if anything. -/
 def wrong (e : Entry) : Option String :=
   if e.hole.isEmpty || e.control.isEmpty then some s!"#{e.issue}: an entry needs a program on each side"
@@ -613,7 +666,7 @@ def wrong (e : Entry) : Option String :=
         else none
 
 #eval show IO Unit from do
-  let bad := entries.filterMap wrong
+  let bad := entries.filterMap wrong ++ runHeld.filterMap wrongHeld
   unless bad.isEmpty do throw (IO.userError ("; ".intercalate bad))
   if checkProg narrow2557 then throw (IO.userError "#2557: the checker accepts the hole at the narrow type")
   if checkProg narrow3523 then throw (IO.userError "#3523: the checker accepts the hole at the narrow type")
