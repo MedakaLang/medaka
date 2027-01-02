@@ -4973,3 +4973,40 @@ test "a statement read as an argument inside brackets is told so" =
     ),
     ("followed", followed (statements "\n  say \"a\" n\n  say \"b\" n)")),
   ]
+
+-- ── aliases in their own arguments ────────────────────────────────────────
+
+test "an alias in an argument of itself selects the instance of what it stands for" =
+  let program =
+    head arg =>
+      only
+        "type L a = List a\ntype Arrow a b = a -> b\n\ninterface K a where\n  size : a -> Int\n\nimpl K (\{head}) where\n  size _ = 7\n\nmain = println (size \{arg})\n"
+  expectEach [
+    ("a list of lists", prints (program "L (L Int)" "[[1]]") "7\n"),
+    ("through a pair", prints (program "L (Int, L Int)" "[(1, [2])]") "7\n"),
+    (
+      "an arrow",
+      prints
+        (program
+          "Arrow Int (Arrow Int Int)"
+          "((a b => a + b) : Int -> Int -> Int)")
+        "7\n",
+    ),
+  ]
+
+test "a cyclic alias in an instance's head is reported as one" = checks
+  (only
+    """
+    type C a = List (C a)
+
+    interface K a where
+      size : a -> Int
+
+    impl K (C Int) where
+      size _ = 7
+
+    main = println 1
+    """)
+  [
+    "error: main.mdk:1:11: type alias `C` is recursive; a type alias cannot refer to itself, so declare a `data` type instead",
+  ]

@@ -134,7 +134,6 @@ import frontend.ast.{
   mkIdent,
   tyConBuiltin,
   tyWithLoc,
-  tabKeyEq,
   tabKeyName,
 }
 import types.publish.{methodContextKey}
@@ -934,13 +933,19 @@ rejectCyclicAliases mctx prog
     match cyclicAliases whole
       [] => ()
       cyclic =>
-        let cyclicSet =
-          omFromNames (map (e => aliasNode (fst e)) cyclic) omEmpty
-        let isCyclic entry = omHasKey (aliasNode (fst entry)) cyclicSet
         -- The table lists the later declaration first.
         emitCyclicAliasErrors mctx prog (reverseL cyclic)
         mctx.mcCells.aliasTableRef :=
-          aliasTable (filterList (e => not (isCyclic e)) whole)
+          aliasTable (withoutCyclicAliases cyclic whole)
+
+-- The entries of [table] that are none of [cyclic], its own on a cycle.
+withoutCyclicAliases : List (TabKey, (List String, Ty)) ->
+  List (TabKey, (List String, Ty)) ->
+  List (TabKey, (List String, Ty))
+withoutCyclicAliases [] table = table
+withoutCyclicAliases cyclic table =
+  let onCycle = omFromNames (map (e => aliasNode (fst e)) cyclic) omEmpty
+  filterList (e => not (omHasKey (aliasNode (fst e)) onCycle)) table
 
 -- The entries of the table [whole] that lie on a cycle, in its order.
 cyclicAliases : List (TabKey, (List String, Ty)) ->
@@ -1983,49 +1988,44 @@ constraintVarNames (Constraint { constraintArgs = args }) =
 -- stamped on them, and an expansion is located at the occurrence it replaces.
 -- An alias applied at the wrong arity stays as written, as `fromAstTypeApp`
 -- leaves it, so its `T-ALIAS-ARITY` is still reported where the head elaborates.
--- [seen] holds the aliases expanded on the current path, so a cyclic alias
--- stops; `rejectCyclicAliases` reports it.
-tyAliasNormalForm : GraphAliases -> List TabKey -> Ty -> Ty
-tyAliasNormalForm aliases seen ty = match aliasExpansionStep aliases ty
-  Some (key, rhs) if not (anyList (k => tabKeyEq k key) seen) =>
-    tyAliasNormalForm aliases (key :: seen) (locateTyAt (firstTyLoc ty) rhs)
-  _ => tyAliasNormalFormKids aliases seen ty
+-- It ends because [aliases] holds no alias of a cycle (`graphAliases`); an alias in
+-- an argument of itself is no cycle.
+tyAliasNormalForm : GraphAliases -> Ty -> Ty
+tyAliasNormalForm aliases ty = match aliasExpansionStep aliases ty
+  Some rhs => tyAliasNormalForm aliases (locateTyAt (firstTyLoc ty) rhs)
+  None => tyAliasNormalFormKids aliases ty
 
 -- The children of a type that is not itself an alias occurrence.  An applied
 -- constructor's arguments are visited but its partial applications are not,
 -- since `fromAstTypeApp` reads an alias's arity off the whole spine.
-tyAliasNormalFormKids : GraphAliases -> List TabKey -> Ty -> Ty
-tyAliasNormalFormKids aliases seen (TyApp a b) = match tyAppSpine (TyApp a b)
+tyAliasNormalFormKids : GraphAliases -> Ty -> Ty
+tyAliasNormalFormKids aliases (TyApp a b) = match tyAppSpine (TyApp a b)
   (h@(TyCon { tyConName = _ }), args) =>
-    fold (acc arg => TyApp acc (tyAliasNormalForm aliases seen arg)) h args
-  _ =>
-    TyApp (tyAliasNormalForm aliases seen a) (tyAliasNormalForm aliases seen b)
-tyAliasNormalFormKids aliases seen (TyFun a b) =
-  TyFun (tyAliasNormalForm aliases seen a) (tyAliasNormalForm aliases seen b)
-tyAliasNormalFormKids aliases seen (TyTuple ts) =
-  TyTuple (map (tyAliasNormalForm aliases seen) ts)
-tyAliasNormalFormKids aliases seen (TyEffect es tails t) =
-  TyEffect es tails (tyAliasNormalForm aliases seen t)
-tyAliasNormalFormKids aliases seen (TyNamed n t d) =
-  TyNamed n (tyAliasNormalForm aliases seen t) d
-tyAliasNormalFormKids aliases seen (TyQual t ps l) =
-  TyQual (tyAliasNormalForm aliases seen t) ps l
-tyAliasNormalFormKids aliases seen (TyConstrained cs t) =
+    fold (acc arg => TyApp acc (tyAliasNormalForm aliases arg)) h args
+  _ => TyApp (tyAliasNormalForm aliases a) (tyAliasNormalForm aliases b)
+tyAliasNormalFormKids aliases (TyFun a b) =
+  TyFun (tyAliasNormalForm aliases a) (tyAliasNormalForm aliases b)
+tyAliasNormalFormKids aliases (TyTuple ts) =
+  TyTuple (map (tyAliasNormalForm aliases) ts)
+tyAliasNormalFormKids aliases (TyEffect es tails t) =
+  TyEffect es tails (tyAliasNormalForm aliases t)
+tyAliasNormalFormKids aliases (TyNamed n t d) =
+  TyNamed n (tyAliasNormalForm aliases t) d
+tyAliasNormalFormKids aliases (TyQual t ps l) =
+  TyQual (tyAliasNormalForm aliases t) ps l
+tyAliasNormalFormKids aliases (TyConstrained cs t) =
   TyConstrained
-    (map (constraintAliasNormalForm aliases seen) cs)
-    (tyAliasNormalForm aliases seen t)
-tyAliasNormalFormKids _ _ t = t
+    (map (constraintAliasNormalForm aliases) cs)
+    (tyAliasNormalForm aliases t)
+tyAliasNormalFormKids _ t = t
 
-constraintAliasNormalForm : GraphAliases ->
-  List TabKey ->
-  Constraint ->
-  Constraint
-constraintAliasNormalForm aliases seen (c@(Constraint { constraintArgs = args })) =
-  Constraint { c | constraintArgs = map (tyAliasNormalForm aliases seen) args }
+constraintAliasNormalForm : GraphAliases -> Constraint -> Constraint
+constraintAliasNormalForm aliases (c@(Constraint { constraintArgs = args })) =
+  Constraint { c | constraintArgs = map (tyAliasNormalForm aliases) args }
 
 -- One saturated alias application at the root of [ty], expanded once: the
--- alias's key and its right-hand side with the arguments substituted.
-aliasExpansionStep : GraphAliases -> Ty -> Option (TabKey, Ty)
+-- alias's right-hand side with the arguments substituted.
+aliasExpansionStep : GraphAliases -> Ty -> Option Ty
 aliasExpansionStep aliases ty = match tyAppSpine ty
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
     let key = tyTabKey o n
@@ -2038,7 +2038,7 @@ aliasExpansionStep aliases ty = match tyAppSpine ty
         let own = isSome aliases.gaHome && tabKeyModule key == aliases.gaHome
         let written = if own then unlocatedTy rhs else spanlessTy rhs
         let auths = optionOr [] (tabNameLookup aliases.gaLabels key)
-        Some (key, aliasExpansion auths (zipL params args) written)
+        Some (aliasExpansion auths (zipL params args) written)
       _ => None
   _ => None
 
@@ -2598,6 +2598,8 @@ graphAliasRow _ = []
 -- label and whether it is a pattern parameter, which say how its argument is
 -- read (`aliasExpansion`).
 -- [gaHome] is the module whose declarations are being read, when one is.
+-- An alias that lies on a cycle is left out, so a type that names one keeps its name;
+-- `rejectCyclicAliases` reports the alias.
 data GraphAliases = GraphAliases {
   gaTable : AliasTable,
   gaLabels : OrdMap (List (TabKey, AuthorityParams)),
@@ -2605,11 +2607,13 @@ data GraphAliases = GraphAliases {
 }
 
 graphAliases : List Decl -> GraphAliases
-graphAliases decls = GraphAliases {
-  gaTable = aliasTable (flatMap graphAliasRow decls),
-  gaLabels = tabNameIndex (flatMap graphAliasLabels decls),
-  gaHome = None,
-}
+graphAliases decls =
+  let rows = flatMap graphAliasRow decls
+  GraphAliases {
+    gaTable = aliasTable (withoutCyclicAliases (cyclicAliases rows) rows),
+    gaLabels = tabNameIndex (flatMap graphAliasLabels decls),
+    gaHome = None,
+  }
 
 graphAliasLabels : Decl -> List (TabKey, AuthorityParams)
 graphAliasLabels (DAttrib _ d) = graphAliasLabels d
@@ -2628,7 +2632,7 @@ authorityParamLabel _ = []
 aliasNormalDecl : GraphAliases -> Decl -> Decl
 aliasNormalDecl aliases (DAttrib a d) = DAttrib a (aliasNormalDecl aliases d)
 aliasNormalDecl aliases (d@(DImpl { tys = tys, reqs = reqs })) = DImpl { d |
-  tys = map (tyAliasNormalForm aliases []) tys,
+  tys = map (tyAliasNormalForm aliases) tys,
   reqs = map (aliasNormalRequire aliases) reqs,
 }
 aliasNormalDecl aliases (d@(DInterface { methods = methods })) =
@@ -2638,11 +2642,11 @@ aliasNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData
 
 aliasNormalRequire : GraphAliases -> Require -> Require
 aliasNormalRequire aliases (r@(Require { requireArgs = args })) =
-  Require { r | requireArgs = map (tyAliasNormalForm aliases []) args }
+  Require { r | requireArgs = map (tyAliasNormalForm aliases) args }
 
 aliasNormalMethod : GraphAliases -> IfaceMethod -> IfaceMethod
 aliasNormalMethod aliases (IfaceMethod name ty body loc) =
-  IfaceMethod name (tyAliasNormalForm aliases [] ty) body loc
+  IfaceMethod name (tyAliasNormalForm aliases ty) body loc
 
 -- The alias occurrences with arguments that `aliasNormalDecl` expands in [d], the
 -- outermost ones: an occurrence inside an argument is read with the argument.
