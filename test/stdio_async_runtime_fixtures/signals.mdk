@@ -1,10 +1,9 @@
-import async.{Async, awaitAny, liftIO, run, sleep}
+import async.{Async, awaitAny, liftIO, run, sleep, timeout}
 import async.cancel_token.{CancelToken}
-import async.deadline.{Deadline}
+import bytes as B
 import io_error.{IoError, toHostText}
-import process_async.{ReadResult(..)}
 import signal.{Signal(..), Watch, next}
-import stdio_async.{Stdio, open, readUntil, release}
+import stdio_async.{Stdio, open, read, release}
 import time.duration.{seconds}
 
 say : String -> <Stderr> Unit
@@ -55,12 +54,9 @@ channelAfterWatch () =
   let channel = opened ()
   watching (_ => ())
   say "ready"
-  let read =
-    run
-      (deferThen (Deadline.after (seconds 20)) (deadline =>
-        readUntil channel 16 deadline CancelToken.never))
-  say (match read
-    Ok EndOfStream => "end of input"
+  let got = run (timeout (seconds 20) (read channel 16))
+  say (match got
+    Some (Ok bytes) if B.length bytes == 0 => "end of input"
     _ => "no end of input")
 
 report : Result IoError String -> <Stderr> Unit

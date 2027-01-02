@@ -453,6 +453,11 @@ they cannot mutate an ordinary Medaka Ref from signal context.
 
 The following are historical interface sketches, not implementation contracts.
 `process_async.mdk` has since landed; its actual exports are in that module.
+Since 2026-12-31 its operations and those of `stdio_async.mdk` take no
+deadline and no token (`read`, `write`, `writeAll`, `drain`, `wait`, `start`)
+and are bounded by `async.timeout` and `async.until`; the names and result
+types below are the earlier ones. `docs/design/ASYNC-RUNTIME-DESIGN.md` has
+the rule.
 The stdio sketches are delivered in `stdio_async.mdk`; the scope sketch remains unqualified. Deadline and CancelToken constructors are private. A Deadline wraps a real
 `Wait e` produced by `after`, not an arbitrary caller-supplied wait whose
 `expired` result could never become true.
@@ -495,10 +500,11 @@ stdio_async.mdk (delivered; see Stdio and backpressure (#4854))
   release : Stdio -> <Stdin, Stdout> Result StdioError Unit
 ```
 
-`readUntil` returns one bounded chunk, not a frame or all output. Timeout/cancel
-consumes no bytes in that read call. `writeUntil` attempts the entire Bytes
-value and reports the committed prefix on timeout, cancel and real error;
-retry never replays that prefix. MCP framing, JSON and UTF-8 limits belong to
+A read returns one bounded chunk, not a frame or all output. Timeout/cancel
+consumes no bytes in that read call. A write of a whole message attempts the
+entire Bytes value and reports the committed prefix on a real error; since
+2026-12-31 a write that is cut does not report it, and `write` sends one piece
+and answers its count. MCP framing, JSON and UTF-8 limits belong to
 the consumer. The delivered StdioError is `StdioUnsupported String`,
 `StdioBusy`, `StdioClosed`, `StdioInvalid String` and `StdioFailed Int String`
 (errno and message); there is no lease or buffering-conflict variant.
@@ -722,11 +728,10 @@ as end of input (see Stdio and backpressure below). Nothing covers SIGKILL.
 #### Stdio and backpressure (#4854)
 
 The process-wide stdio byte channel is delivered. `stdlib/stdio_async.mdk` exports
-the abstract `Stdio` type, `StdioError`, `open`, `readUntil`, `writeUntil` and
-`release`. `ReadResult` and `WriteResult` come from `process_async`, and
-`Deadline` and `CancelToken` from `async.deadline` and `async.cancel_token`. The
-module imports `async`, `async.deadline`, `async.cancel_token`, `bytes`,
-`runtime` (for `StdioToken`), `time` and `process_async`; it has no compiler-tools imports and
+the abstract `Stdio` type, `StdioError`, `open`, `read`, `write`, `writeAll` and
+`release`. The
+module imports `async`, `async.deadline`, `bytes`,
+`runtime` (for `StdioToken`) and `time`; it has no compiler-tools imports and
 no second scheduler. Its raw externs `stdioOpenRaw`, `stdioTryReadRaw`,
 `stdioTryWriteRaw`, `stdioFdRaw` and `stdioReleaseRaw` are declared in
 `stdlib/runtime.mdk` over an opaque `StdioToken`; they are not in
@@ -785,7 +790,7 @@ bytes waiting, so the program ends the way it does when its client hangs up.
 - A child launched through `process` starts with default dispositions and the mask
   its parent had; launch blocks every signal until the child has reset them.
 - Not covered: SIGKILL; and a program that does not read its channel, one that waits in
-  `writeUntil` included, which notices nothing until a signal comes after the three
+  a write included, which notices nothing until a signal comes after the three
   seconds.
 
 Measured with `scripts/mcp_bench/prototypes/stdio_endpoint_launcher.py`:

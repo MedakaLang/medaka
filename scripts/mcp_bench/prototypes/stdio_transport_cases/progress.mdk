@@ -5,9 +5,8 @@ import bytes as B
 import time.duration.{millis}
 import async.cancel_token
 import async.deadline.{Deadline}
-import process_async.{ReadResult(..), WriteResult(..)}
 import transport.{Lease, acquire, release}
-import transport_async.{readUntil, writeUntil}
+import transport_async.{readUntil, writeUntil, ReadResult(..), WriteResult(..)}
 
 require : Bool -> String -> Unit
 require condition message = if condition then () else panic message

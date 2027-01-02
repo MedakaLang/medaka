@@ -4,11 +4,22 @@ import async.deadline.{Deadline}
 import bytes.{Bytes}
 import bytes as B
 import time.duration.{millis}
-import process_async.{ReadResult(..), WriteResult(..)}
 import transport.{
   Lease, Error, ReadStep(..), WriteStep(..), tryRead, tryWrite, readDescriptor,
   writeDescriptor
 }
+
+-- This adapter polls its own deadline and token, so it has its own answers.
+public export data ReadResult =
+  | Read Bytes
+  | EndOfStream
+  | ReadTimedOut
+  | ReadCancelled
+
+public export data WriteResult =
+  | Written Int
+  | WriteTimedOut Int
+  | WriteCancelled Int
 
 stop : Deadline -> CancelToken -> <Clock | e> Option Bool
 stop deadline token = match CancelToken.isCancelledNow token

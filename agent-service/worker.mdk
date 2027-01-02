@@ -6,11 +6,12 @@
    back, and a late answer would be read as the next call's. Stop it and
    launch another. -}
 
-import async.{Async, liftIO, sleep}
+import async.{Async, liftIO, sleep, timeout, until}
 import async.scope.{Scope}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes, encodeUtf8, decodeUtf8Lossy}
+import bytes as B
 import framing.{Partial, feed}
 import framing as Framing
 import json.{
@@ -21,10 +22,7 @@ import process.{
   LaunchProgress(..), StartError(..), SpawnOptions, abortStart, closeStdin,
   dispose, pid, pollExit, spawnOptions, workDirAt
 }
-import process_async.{
-  LaunchStop(..), ReadResult(..), StartResult(..), WaitResult(..),
-  WriteResult(..), readUntil, startUntil, terminateUntil, waitUntil, writeUntil
-}
+import process_async.{read, start, terminateUntil, wait, writeAll}
 import string.{drop, trim}
 import time.duration.{Duration, millis, seconds}
 import workspace.{fileStamp}
@@ -227,34 +225,30 @@ startIn : String ->
   CancelToken ->
   Async <Clock, Exec | e> (Result String (Process *))
 startIn program options deadline token = defer
-  started <- startUntil program options deadline token
-  let late = Err "\{program} did not start in time"
+  started <- until
+    (CancelToken.wait token)
+    (until (Deadline.wait deadline) (start program options))
   match started
-    Ok (Started process) => deferPure (Ok process)
-    Ok (StartTimedOut left) => defer
-      endLaunch left
-      deferPure late
-    Ok (StartCancelled left) => defer
-      endLaunch left
-      deferPure late
-    Err (StartRejected e) => deferPure (Err (display e))
-    Err (StartCleanupPending e ticket) => defer
-      endLaunch (LaunchCleanupPending ticket (Some e))
+    Some (Some (Ok process)) => deferPure (Ok process)
+    Some (Some (Err (StartRejected e))) => deferPure (Err (display e))
+    Some (Some (Err (StartCleanupPending e ticket))) => defer
+      endLaunch ticket
       deferPure (Err (display e))
+    Some None | None => deferPure (Err "\{program} did not start in time")
 
--- Waits until nothing is left of a launch that was given up. Its process may not
--- exist yet, and once it does only `abortStart` can end it. No limit is set: a
--- place freed earlier would be freed beside a compiler that is still coming.
-endLaunch : LaunchStop (LaunchTicket *) -> Async <Clock, Exec | e> Unit
-endLaunch (LaunchCleanupPending ticket _) = defer
+-- Waits until nothing is left of a launch that failed with its cleanup
+-- unfinished. Its process may not exist yet, and once it does only `abortStart`
+-- can end it. No limit is set: a place freed earlier would be freed beside a
+-- compiler that is still coming.
+endLaunch : LaunchTicket * -> Async <Clock, Exec | e> Unit
+endLaunch ticket = defer
   progress <- liftIO (_ => abortStart ticket)
   match progress
     Ok LaunchPending | Err _ => defer
       sleep (millis 2)
-      endLaunch (LaunchCleanupPending ticket None)
+      endLaunch ticket
     Ok (LaunchStarted process) => stopProcess process
     Ok (LaunchFailed _) | Ok LaunchAborted => deferPure ()
-endLaunch _ = deferPure ()
 
 -- The handshake. A worker that does not complete it is stopped here.
 introduce : Worker ->
@@ -323,14 +317,9 @@ listen : Worker -> Async <Clock, Exec, FileRead | e> Unit
 listen w = go ()
   where
     go _ = defer
-      got <- readUntil
-        w.process
-        ChildStderr
-        4096
-        Deadline.never
-        CancelToken.never
+      got <- read w.process ChildStderr 4096
       match got
-        Ok (Read bytes) =>
+        Ok bytes if B.length bytes > 0 =>
           w.complaints := keepEnd 2000 (!w.complaints ++ decodeUtf8Lossy bytes)
           go ()
         _ => deferPure ()
@@ -358,16 +347,16 @@ call w method params limit token = defer
     ("params", params),
   ]
   liftIO (_ => w.nextId := id + 1)
-  sent <- writeUntil
-    w.process
-    (encodeUtf8 (render request ++ "\n"))
-    deadline
-    token
+  sent <- until
+    (CancelToken.wait token)
+    (until
+      (Deadline.wait deadline)
+      (writeAll w.process (encodeUtf8 (render request ++ "\n"))))
   outcome <- match sent
-    Ok (Written _) => answerTo w id deadline token
-    Ok (WriteTimedOut _) => deferPure (Err CallTimedOut)
-    Ok (WriteCancelled _) => deferPure (Err CallCancelled)
-    Err _ => ending w
+    Some (Some (Ok _)) => answerTo w id deadline token
+    Some None => deferPure (Err CallTimedOut)
+    None => deferPure (Err CallCancelled)
+    Some (Some (Err _)) => ending w
   liftIO (_ => settle w outcome)
   deferPure outcome
 
@@ -392,11 +381,19 @@ answerTo w id deadline token = go ()
           Some outcome => deferPure outcome
           None => go ()
       [] => defer
-        tick <- Deadline.after (millis 250)
-        got <- readUntil w.process ChildStdout 65536 tick token
+        -- Asked before each read, as the read's own regions also do: a call
+        -- that was cancelled reads no further answer of a worker that never
+        -- stops writing.
+        got <- if CancelToken.isCancelledNow token then
+          deferPure None
+        else
+          until
+            (CancelToken.wait token)
+            (timeout (millis 250) (read w.process ChildStdout 65536))
         late <- Deadline.expired deadline
         match got
-          Ok (Read bytes) => match feed answerLimit bytes !w.partial
+          Some (Some (Ok bytes)) if B.length bytes
+            > 0 => match feed answerLimit bytes !w.partial
             Ok (lines, partial) => defer
               liftIO (_ =>
                 w.lines := lines
@@ -407,15 +404,15 @@ answerTo w id deadline token = go ()
                 (Err
                   (BadAnswer
                     "sent an answer longer than \{intToString answerLimit} bytes (\{intToString size})"))
-          Ok EndOfStream => ending w
-          Ok ReadTimedOut if late => deferPure (Err CallTimedOut)
+          Some (Some (Ok _)) => ending w
+          Some None if late => deferPure (Err CallTimedOut)
           -- A process that left the worker's group can hold its output open
           -- after it has ended, so the end of output is not waited for.
-          Ok ReadTimedOut => defer
+          Some None => defer
             running <- liftIO (_ => pollExit w.process == Ok None)
             if running then go () else ending w
-          Ok ReadCancelled => deferPure (Err CallCancelled)
-          Err _ => ending w
+          None => deferPure (Err CallCancelled)
+          Some (Some (Err _)) => ending w
 
 {- | What one line from a worker means to the call `id`. `None` is a
    notification, which answers nothing. -}
@@ -444,10 +441,9 @@ readAnswer id line = match parse line
 -- How the worker ended, once its pipes say it has.
 ending : Worker -> Async <Clock, Exec, FileRead | e> (Result CallFailure Json)
 ending w = defer
-  deadline <- Deadline.after (seconds 2)
-  waited <- waitUntil w.process deadline CancelToken.never
+  waited <- timeout (seconds 2) (wait w.process)
   let how = match waited
-    Ok (ChildExited status) => exitText status
+    Some (Ok status) => exitText status
     _ => "closed its output"
   let said = trim !w.complaints
   deferPure

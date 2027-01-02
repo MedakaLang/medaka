@@ -6,11 +6,14 @@
    call of the last two sorts runs as a task of its own, so a slow one holds up
    nothing but later calls to the same worker. -}
 
-import async.{Async, Semaphore, liftIO, newSemaphore, sleep, withPermit}
+import async.{
+  Async, Semaphore, liftIO, newSemaphore, sleep, timeout, until, withPermit
+}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import async.scope.{Scope}
 import bytes.{Bytes, encodeUtf8, decodeUtf8}
+import bytes as B
 import docs_tools.{
   Library, ResultForm, docsTools, formOf, searchDocs, showDocs, textProperty
 }
@@ -19,9 +22,8 @@ import framing as Framing
 import json.{
   Json(..), jArray, jObject, get, asArray, asObject, asString, parse, render
 }
-import process_async.{ReadResult(..), WriteResult(..)}
 import request_id.{requestIdIn}
-import stdio_async.{Stdio, StdioError(..), readUntil, writeUntil}
+import stdio_async.{Stdio, StdioError(..), read, writeAll}
 import string as Str
 import supervisor.{
   Outcome(..), Supervisor, callTool, close, speak, status, sweepIdle
@@ -133,9 +135,17 @@ listen : Server ->
 listen server forever = go Framing.empty
   where
     go partial = defer
-      got <- readUntil server.stdio 4096 forever server.hangUp
+      -- Asked before each read, as the read's own regions also do: after a
+      -- hang-up nothing more is read from a client that never stops writing.
+      got <- if CancelToken.isCancelledNow server.hangUp then
+        deferPure None
+      else
+        until
+          (CancelToken.wait server.hangUp)
+          (until (Deadline.wait forever) (read server.stdio 4096))
       match got
-        Ok (Read bytes) => match feed requestLimit bytes partial
+        Some (Some (Ok bytes)) if B.length bytes
+          > 0 => match feed requestLimit bytes partial
           Ok (lines, rest) => defer
             receiveAll server lines
             go rest
@@ -146,9 +156,9 @@ listen server forever = go Framing.empty
                 JNull
                 (-32600)
                 "a request may be at most \{intToString requestLimit} bytes")
-        Ok _ => deferPure ()
-        Err why => liftIO (_ =>
+        Some (Some (Err why)) => liftIO (_ =>
           ePutStrLn "[medaka] reading requests failed: \{stdioReason why}")
+        _ => deferPure ()
 
 receiveAll : Server ->
   List Bytes ->
@@ -304,14 +314,13 @@ reply server message = withPermit server.writing (if CancelToken.isCancelledNow
   server.hangUp then
   deferPure ()
 else defer
-  limit <- Deadline.after (seconds 60)
-  sent <- writeUntil
-    server.stdio
-    (encodeUtf8 (render message ++ "\n"))
-    limit
-    server.hangUp
+  sent <- until
+    (CancelToken.wait server.hangUp)
+    (timeout
+      (seconds 60)
+      (writeAll server.stdio (encodeUtf8 (render message ++ "\n"))))
   match sent
-    Ok (Written _) => deferPure ()
+    Some (Some (Ok _)) => deferPure ()
     _ => CancelToken.cancel server.hangUp)
 
 resultMessage : Json -> Json -> Json

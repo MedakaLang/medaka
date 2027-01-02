@@ -491,7 +491,8 @@ Yes, for the wait itself (**read**, `runtime/medaka_rt.c`):
 
 ### 4.3 Child processes and launch tickets
 
-- **A launch in flight.** A task cancelled inside `startUntil` holds a
+- **A launch in flight.** A task cancelled inside `start` (`startUntil` when
+  this was written) holds a
   `LaunchTicket`. Its finalizer calls `stopLaunch`, whose first step
   (`processAbortStartRaw`) does not block, and so runs in the turn of the
   cancellation. The answer `LaunchCleanupPending` means a child may still appear:

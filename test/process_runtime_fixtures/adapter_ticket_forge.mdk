@@ -1,4 +1,4 @@
-import process_async.{LaunchStop(..)}
-forge : LaunchStop (LaunchTicket "/bin/true")
-forge = LaunchCleanupPending (LaunchTicket 0) None
+import process.{StartError(..), ProcessError(..)}
+forge : StartError (LaunchTicket "/bin/true")
+forge = StartCleanupPending LaunchCancelled (LaunchTicket 0)
 main = forge

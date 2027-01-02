@@ -99,7 +99,7 @@ Every file can use these names without an import.
 * [`async.task`](async.task.md): Waiting for a spawned task that may have been cancelled.
 * [`async.cancel_token`](async.cancel_token.md): Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
 * [`async.deadline`](async.deadline.md): Time limits for tasks: a `Deadline` is a moment after which an operation gives up.
-* [`process_async`](process_async.md): Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
+* [`process_async`](process_async.md): Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish.
 * [`stdio_async`](stdio_async.md): The program's own standard input and output as a byte channel, for the async scheduler.
 
 ### Network

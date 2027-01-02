@@ -1,10 +1,10 @@
-import async.{Async, sleep, liftIO, yield}
+import async.{Async, sleep, liftIO, yield, timeout, until}
 import async.scope.{Scope, scope}
-import bytes.{Bytes, drop, encodeUtf8, fromArrayAssumeByteDomain}
+import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain}
+import bytes as B
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
-import process_async.{ReadResult(..), WriteResult(..)}
-import stdio_async.{Stdio, StdioError(..), open, readUntil, writeUntil, release}
+import stdio_async.{Stdio, StdioError(..), open, read, write, writeAll, release}
 import time.duration.{millis}
 
 pattern : Int -> Bytes
@@ -17,51 +17,57 @@ note line = liftIO (_ => ePutStrLn line)
 verdict : String -> Bool -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 verdict name ok = note (name ++ (if ok then "=ok" else "=FAIL"))
 
-echoLoop : Stdio ->
-  CancelToken ->
-  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
-echoLoop channel token = deferThen (Deadline.after
-  (millis 20000)) (deadline => deferThen (readUntil
-  channel
-  4096
-  deadline
-  token) (read => match read
-  Ok (Read chunk) => deferThen (writeUntil
-    channel
-    chunk
-    deadline
-    token) (wrote => match wrote
-    Ok (Written _) => echoLoop channel token
-    _ => note "echo-write-failed")
-  Ok EndOfStream => note "echo-eof"
-  _ => note "echo-read-failed"))
+echoLoop : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+echoLoop channel = deferThen
+  (timeout (millis 20000) (read channel 4096))
+  (got => match got
+    Some (Ok chunk) if B.length chunk == 0 => note "echo-eof"
+    Some (Ok chunk) => deferThen
+      (timeout (millis 20000) (writeAll channel chunk))
+      (wrote => match wrote
+        Some (Ok _) => echoLoop channel
+        _ => note "echo-write-failed")
+    _ => note "echo-read-failed")
+
+-- Writes `bytes` from `offset` on, one chunk at a time under `deadline`, and
+-- answers how far it got: a chunk that is cut has written nothing.
+writeCounting : Stdio ->
+  Bytes ->
+  Deadline ->
+  Int ->
+  Async <Clock, Stdout | e> Int
+writeCounting channel bytes deadline offset =
+  if offset >= B.length bytes then
+    deferPure offset
+  else
+    deferThen
+      (until
+        (Deadline.wait deadline)
+        (write channel (B.sliceClamped offset (offset + 4096) bytes)))
+      (wrote => match wrote
+        Some (Ok n) => writeCounting channel bytes deadline (offset + n)
+        _ => deferPure offset)
 
 flood : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
-flood channel =
+flood channel = defer
   let total = 1048576
   let payload = pattern total
-  let token = CancelToken.never
-  deferThen (Deadline.after (millis 300)) (short => deferThen (writeUntil
-    channel
-    payload
-    short
-    token) (first => match first
-    Ok (WriteTimedOut committed) => deferThen (note
-      "timed-out committed=\{committed}") (_ => deferThen (Deadline.after
-      (millis 20000)) (long => deferThen (readUntil
-      channel
-      1
-      long
-      token) (go => match go
-      Ok (Read _) => deferThen (writeUntil
-        channel
-        (drop committed payload)
-        long
-        token) (rest => match rest
-        Ok (Written n) => note "resumed written=\{n}"
-        _ => note "resume-failed")
-      _ => note "go-signal-failed")))
-    _ => note "no-timeout"))
+  short <- Deadline.after (millis 300)
+  committed <- writeCounting channel payload short 0
+  if committed >= total then
+    note "no-timeout"
+  else defer
+    note "timed-out committed=\{committed}"
+    long <- Deadline.after (millis 20000)
+    go <- until (Deadline.wait long) (read channel 1)
+    match go
+      Some (Ok bytes) if B.length bytes > 0 => defer
+        sent <- writeCounting channel payload long committed
+        if sent == total then
+          note "resumed written=\{sent - committed}"
+        else
+          note "resume-failed"
+      _ => note "go-signal-failed"
 
 ticks : Scope -> Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 ticks owner channel = defer
@@ -72,14 +78,11 @@ ticks owner channel = defer
     else
       deferThen (note "tick") (_ => deferThen (sleep (millis 20)) (_ =>
         ticker (i - 1)))
-  deferThen (Scope.spawn owner (ticker 5)) (_ => deferThen (Deadline.after
-    (millis 20000)) (deadline => deferThen (readUntil
-    channel
-    16
-    deadline
-    token) (read => match read
-    Ok ReadCancelled => note "read-cancelled"
-    _ => note "read-not-cancelled")))
+  deferThen (Scope.spawn owner (ticker 5)) (_ => deferThen (until
+    (CancelToken.wait token)
+    (timeout (millis 20000) (read channel 16))) (got => match got
+    None => note "read-cancelled"
+    _ => note "read-not-cancelled"))
 
 starve : Scope -> Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 starve owner channel =
@@ -90,15 +93,12 @@ starve owner channel =
       deferPure ()
     else
       deferThen (liftIO (_ => turns := !turns + 1)) (_ => ticker ()))
-  deferThen (Scope.spawn owner (ticker ())) (_ => deferThen (Deadline.after
-    (millis 20000)) (deadline => deferThen (writeUntil
-    channel
-    (pattern 32768)
-    deadline
-    CancelToken.never) (_ =>
+  deferThen (Scope.spawn owner (ticker ())) (_ => deferThen (timeout
+    (millis 20000)
+    (writeAll channel (pattern 32768))) (_ =>
     let seen = !turns
     finished := True
-    note "ticker-turns=\{seen}")))
+    note "ticker-turns=\{seen}"))
 
 sequence : List (Async <Clock, Signal, Stdin, Stdout, Stderr> Unit) ->
   Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
@@ -111,31 +111,23 @@ check : String ->
   Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 check name ok act = deferThen act (r => verdict name (ok r))
 
-readCancelled : Result StdioError ReadResult -> Bool
-readCancelled (Ok ReadCancelled) = True
-readCancelled _ = False
+-- A region that cut its operation answers `None`, for each limit around it.
+cut : Option a -> Bool
+cut = isNone
 
-readTimedOut : Result StdioError ReadResult -> Bool
-readTimedOut (Ok ReadTimedOut) = True
-readTimedOut _ = False
+sent : Option (Result (StdioError, Int) Unit) -> Bool
+sent (Some (Ok _)) = True
+sent _ = False
 
-readInvalid : Result StdioError ReadResult -> Bool
+readInvalid : Result StdioError Bytes -> Bool
 readInvalid (Err (StdioInvalid _)) = True
 readInvalid _ = False
 
-readClosed : Result StdioError ReadResult -> Bool
+readClosed : Result StdioError Bytes -> Bool
 readClosed (Err StdioClosed) = True
 readClosed _ = False
 
-writeCancelled : Result (StdioError, Int) WriteResult -> Bool
-writeCancelled (Ok (WriteCancelled 0)) = True
-writeCancelled _ = False
-
-writeTimedOut : Result (StdioError, Int) WriteResult -> Bool
-writeTimedOut (Ok (WriteTimedOut 0)) = True
-writeTimedOut _ = False
-
-writeClosed : Result (StdioError, Int) WriteResult -> Bool
+writeClosed : Result (StdioError, Int) Unit -> Bool
 writeClosed (Err (StdioClosed, 0)) = True
 writeClosed _ = False
 
@@ -143,41 +135,41 @@ edges : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 edges channel = defer
   fired <- CancelToken.new ()
   _ <- CancelToken.cancel fired
-  let idle = CancelToken.never
-  let one = encodeUtf8 "x"
-  deferThen (Deadline.after (millis 20000)) (far => deferThen (Deadline.after
-    (millis 0)) (gone => sequence [
-    check "pre-cancelled-read" readCancelled (readUntil channel 16 far fired),
-    check
-      "pre-cancelled-write"
-      writeCancelled
-      (writeUntil channel one far fired),
-    check "expired-read" readTimedOut (readUntil channel 16 gone idle),
-    check "expired-write" writeTimedOut (writeUntil channel one gone idle),
-    check "tie-read" readCancelled (readUntil channel 16 gone fired),
-    check "tie-write" writeCancelled (writeUntil channel one gone fired),
-    check "limit-0" readInvalid (readUntil channel 0 far idle),
-    check "limit-4097" readInvalid (readUntil channel 4097 far idle),
-  ]))
+  let stop = CancelToken.wait fired
+  deferThen (Deadline.after (millis 0)) (gone =>
+    let past = Deadline.wait gone
+    sequence [
+      check "pre-cancelled-read" cut (until stop (read channel 16)),
+      check
+        "pre-cancelled-write"
+        sent
+        (until stop (writeAll channel (encodeUtf8 "a"))),
+      check "expired-read" cut (until past (read channel 16)),
+      check
+        "expired-write"
+        sent
+        (until past (writeAll channel (encodeUtf8 "b"))),
+      check "tie-read" cut (until stop (until past (read channel 16))),
+      check
+        "tie-write"
+        cut
+        (until stop (until past (writeAll channel (encodeUtf8 "c")))),
+      check "limit-0" readInvalid (read channel 0),
+      check "limit-4097" readInvalid (read channel 4097),
+    ])
 
 misuse : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 misuse channel =
   let one = encodeUtf8 "x"
-  deferThen (Deadline.after (millis 20000)) (far => sequence [
+  deferThen (deferPure ()) (_ => sequence [
     verdict "second-open-busy" (match open ()
       Err StdioBusy => True
       _ => False),
     verdict "release-ok" (match release channel
       Ok _ => True
       _ => False),
-    check
-      "read-after-release"
-      readClosed
-      (readUntil channel 16 far CancelToken.never),
-    check
-      "write-after-release"
-      writeClosed
-      (writeUntil channel one far CancelToken.never),
+    check "read-after-release" readClosed (read channel 16),
+    check "write-after-release" writeClosed (writeAll channel one),
   ])
 
 phases : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
@@ -188,11 +180,9 @@ lease _ = match open ()
   Err _ => ePutStrLn "open-failed"
   Ok channel =>
     println "during"
-    let deadline = Async.run (Deadline.after (millis 20000))
     bestEffort
       "the parent checks the protocol bytes"
-      (Async.run
-        (writeUntil channel (encodeUtf8 "PROTO\n") deadline CancelToken.never))
+      (Async.run (writeAll channel (encodeUtf8 "PROTO\n")))
     bestEffort "the parent checks what follows" (release channel)
     println "after"
 
@@ -256,9 +246,7 @@ main = match args ()
     Err _ => ePutStrLn "open-failed"
     Ok channel =>
       let run = match mode
-        "echo" => deferThen (echoLoop
-          channel
-          CancelToken.never) (_ => liftIO (_ =>
+        "echo" => deferThen (echoLoop channel) (_ => liftIO (_ =>
           bestEffort "the verdict is the earlier output" (release channel)))
         "flood" => deferThen (flood channel) (_ => liftIO (_ =>
           bestEffort "the verdict is the earlier output" (release channel)))

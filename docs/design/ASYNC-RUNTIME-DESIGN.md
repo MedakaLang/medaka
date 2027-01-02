@@ -277,6 +277,45 @@ answers carry what a cancelled task cannot give, the bytes written, the
 output collected so far and the launch's cleanup ticket. Whether those go too
 is undecided.
 
+**The process and stdio operations follow** (2026-12-31): `process_async` and
+`stdio_async` took a `Deadline` and a `CancelToken` in every operation and had
+no form without them. They now have only the forms without: `start`, `read`,
+`write`, `writeAll`, `drain` and `wait` of `process_async`, and `read`, `write`
+and `writeAll` of `stdio_async`, bounded by `timeout` and `until` like every
+other operation, under row C7. The result types `ReadResult`, `WriteResult`,
+`WaitResult`, `StartResult` and `LaunchStop` went with the limited forms; a
+read of no bytes is the end of a stream, as it is for a socket.
+`terminateUntil` stays: it is shielded, and its deadline is what it does, not
+a limit on it.
+
+Three answers of the limited forms carried what a cut task cannot give, and
+each has another home:
+
+- **The count of a write that stopped part way.** `write` sends one piece and
+  answers how much, and a `write` that is cut has written nothing, so a loop
+  over it that adds each answer to a `Ref` in the step after the write always
+  knows its count, also when the loop is cut. `writeAll` is that loop without
+  the count, and says so.
+- **The bytes a drain had read.** A cut `drain` loses them. The limit belongs
+  on the `wait`: when it passes, the child is stopped, its streams end, and
+  the drains answer everything. A caller that cannot stop the child loops over
+  `read`, which consumes nothing when cut.
+- **The ticket of a launch that was stopped.** A cut `start` aborts its launch
+  in a finalizer that runs until the launch has settled, so there is no
+  ticket to hand back. A failing abort is asked again for about five seconds
+  and then given up without a report; a child may then remain, and its
+  launch keeps its place in the runtime's queue.
+
+What the rule does not cover is the same as for sockets, and costs more here.
+A `start` that has answered has handed its process over; a `race` that drops
+the answer of a loser, or a limit that cuts a scope whose task had the
+answer, leaves the child running with no owner (a review measured 305 of
+341 such races, and 455 of 800 scopes cut within 2.5 ms of the launch). The
+limited forms had the same hole one level out, a `startUntil` in a task of a
+scope that was cut. The answer is `bracket (start …) stop use`: no task runs
+between the end of an acquire and the start of its use, so a start that
+answered is always released.
+
 **Still to come**: a `select` over waits that says which fired. What a
 blocking call on another thread does when its task is cancelled belongs to the
 design of that thread pool.

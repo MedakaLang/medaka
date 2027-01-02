@@ -146,8 +146,8 @@ moduleGroups = [
       ("async.task", ["join"]),
       ("async.cancel_token", ["CancelToken", "cancel"]),
       ("async.deadline", ["Deadline", "after"]),
-      ("process_async", ["startUntil"]),
-      ("stdio_async", ["readUntil"]),
+      ("process_async", ["start"]),
+      ("stdio_async", ["read"]),
     ],
   },
   ModuleGroup {
