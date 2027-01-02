@@ -379,8 +379,8 @@ exit 1
 
 ## Where to look things up
 
-- Library functions: the [library index](../stdlib/index.md) lists every name with its
-  type. The prelude is the [`core`](../stdlib/core.md) page.
+- Library functions: [names by module](../stdlib/all-names.md) lists every name with
+  its type. The prelude is the [`core`](../stdlib/core.md) page.
 - Syntax: the [syntax reference](../spec/SYNTAX.md) has an example of each construct.
 - Common tasks: the table at the end of
   [Working with Data](06-working-with-data.md#how-do-i), and
