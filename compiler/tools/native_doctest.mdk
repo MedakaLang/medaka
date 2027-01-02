@@ -28,9 +28,7 @@ import support.path.{canonicalOrSelf, hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..)}
 import driver.build_report.{BuildReport, ppBuildReport}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
-import driver.build_request.{
-  probeBuildPaths, BuildOptions(..), probeBuildOptions
-}
+import driver.build_request.{BuildOptions(..), probeBuildOptions}
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
@@ -41,6 +39,7 @@ import tools.probe_backend.{
   ProbeBackend,
   ProbeSubject(..),
   buildProbe,
+  probeBuildPaths,
   probeBuildFailure,
   probeBuiltHow,
   probeLabel,

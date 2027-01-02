@@ -27,8 +27,8 @@ import tools.test_json.{
 }
 import tools.test_options.{
   testArgSpec, parseTestEngines, parseTestCasesFlag, parseTestIntFlag,
-  parseTestQuiet, parseTestTimeoutFlag, adoptTestPolicy, PhaseScope(..),
-  TestOptions(..), TestRequest(..)
+  parseTestQuiet, parseTestTimeoutFlag, adoptTestPolicy, enginesRootFault,
+  PhaseScope(..), TestOptions(..), TestRequest(..)
 }
 import tools.test_gate.{TestReportError(..)}
 import tools.test_report.{GradedReport}
@@ -56,7 +56,9 @@ runTestCmd held argv0 =
     runEvalWorkerCmd a
   else match requestOf held a
     Err msg => testDie "medaka test: \{msg}"
-    Ok request => runTestTargets request (flag "--json" a) a.positionals
+    Ok request => match enginesRootFault request.rqOptions.engines
+      Some why => testDie "medaka test: \{why}"
+      None => runTestTargets request (flag "--json" a) a.positionals
 
 -- What the flags ask for, with the run's seeds and policy set from them.
 requestOf : Option PolicySource -> Args -> <IO> Result String TestRequest

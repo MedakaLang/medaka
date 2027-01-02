@@ -22,7 +22,7 @@ import driver.interface_files.{
   PreludeInputs(..), SideFile(..), staleLine, checkPreludeElab,
   preludeDeclsVerdict, reportStaleLine
 }
-import support.util.{envOr, joinWith, contains}
+import support.util.{joinWith, contains}
 import support.stage_count.{stageExit}
 import support.path.{asArgument, baseOf, chopExt}
 import support.timer.{perfEnabled, now, emitPhase, emitTotal, perfArm}
@@ -134,7 +134,7 @@ runBuildModes a = match flagValue "--emit-rt-obj" a
     Some objPath =>
       let root = installedRoot ()
       let cc = buildCc ()
-      let medaka = envOr "MEDAKA" "./medaka"
+      let medaka = executablePath ()
       match emitPreludeObj cc root medaka objPath
         Ok rep => println (ppBuildReport rep)
         Err rep => dieMsg (ppBuildReport rep)
@@ -169,7 +169,7 @@ runBuildPlainCmd a =
           let target = buildTargetOrDie a input
           perfArm perfT0
           let root = installedRoot ()
-          let medaka = envOr "MEDAKA" "medaka"
+          let medaka = executablePath ()
           let cc = buildCc ()
           let inputAbs = input
           let allowInternal = flag "--allow-internal" a
@@ -494,7 +494,7 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
         stageExit 1
       Ok prelude =>
         let notices = jsonPreludeNotices target prelude
-        let medaka = envOr "MEDAKA" "medaka"
+        let medaka = executablePath ()
         let cc = buildCc ()
         let keepIrCli = flag "--keep-ir" a
         let stampBuild = flag "--stamp-build" a

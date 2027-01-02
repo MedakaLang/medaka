@@ -407,10 +407,19 @@ abiProbe dir = match abiProbeSetup dir
     Err e => fail "ABI header: \{e}"
     Ok header => match makeDirAll "\{dir}/root/runtime"
       Err e => fail "ABI root setup: \{e}"
-      Ok _ => match linkAll [
-        ("\{medakaRoot ()}/compiler", "\{dir}/root/compiler"),
-        ("\{medakaRoot ()}/stdlib", "\{dir}/root/stdlib"),
-      ]
+      Ok _ => match (linkAll
+        (map
+          (name => ("\{medakaRoot ()}/\{name}", "\{dir}/root/\{name}"))
+          [
+            "compiler",
+            "stdlib",
+            "runtime/medaka_rt.c",
+            "runtime/medaka_runtime.h",
+            "runtime/medaka_process.c",
+            "runtime/medaka_process.h",
+            "runtime/medaka_stdio.c",
+            "runtime/medaka_stdio.h",
+          ]))
         Err e => fail "ABI root links: \{e}"
 
         Ok _ =>

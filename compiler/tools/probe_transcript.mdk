@@ -65,6 +65,7 @@ import frontend.lexer.{
   lineStartsOf,
   offsetToLineColFast,
 }
+import support.path.{joinPath}
 import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import string.{contains, indexOf, replaceAll, stripPrefix, trimAscii}
@@ -88,6 +89,17 @@ public export data Section = Section {
 export
 testSeedRef : Ref (Option Int)
 testSeedRef = Ref None
+
+-- The `medaka` a run starts for its workers and probes: the binary the user ran when
+-- this process is the `medaka test` CLI, the one caller that adopts a run seed
+-- (`test_seed.initTestSeed`), so that the verdicts are that binary's own whatever
+-- library [root] holds.  A test or a probe that links this module is not the CLI: its
+-- children are the one at the root.
+export
+runningMedaka : String -> <IO> String
+runningMedaka root = match !testSeedRef
+  Some _ => executablePath ()
+  None => joinPath root "medaka"
 
 -- A policy file as the run read it: the name it was given by, and its text.
 public export data PolicySource = PolicySource {

@@ -5,6 +5,8 @@
 -- The verb itself, which reads argv into these, is `tools/test_verb.mdk`.
 
 import tools.doctest.{Engine(..), engineName}
+import driver.install_root.{installedRoot, libraryFiles, rootFault}
+import driver.native_abi.{nativeRootFault}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.probe_transcript.{PolicySource(..), testPolicyRef}
 import tools.run_policy.{absoluteIn, machineRemarks, readPolicy, testRemarks}
@@ -16,7 +18,7 @@ import args.{
   withStrictDash
 }
 import string.{trimAscii, split}
-import list.{unique}
+import list.{findMap, unique}
 import int as Int
 
 -- Which rows of the human report print: every row, or (`--quiet`) every row but
@@ -314,6 +316,22 @@ enginesReady (engine :: rest) = match probeBackendOf engine
     _ <- probeBackendReady backend
     enginesReady rest
   None => enginesReady rest
+
+-- Why no test can run from the install's root under [engines]: what one of them
+-- reads is not there.  The root is every file's, so this is asked once.
+export
+enginesRootFault : List Engine -> <IO> Option String
+enginesRootFault engines =
+  let root = installedRoot ()
+  findMap (engine => engineRootFault engine root) engines
+
+engineRootFault : Engine -> String -> <IO> Option String
+engineRootFault engine root =
+  let user = "`medaka test --engines \{engineName engine}`"
+  match engine
+    EngNative => nativeRootFault user root
+    EngWasm => rootFault user root (libraryFiles ++ ["test/wasm/run.js"])
+    _ => rootFault user root libraryFiles
 
 export
 engineNotReady : String -> String -> String
