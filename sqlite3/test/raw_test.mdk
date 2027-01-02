@@ -7,7 +7,7 @@
    of the binding. The same binary is then run under valgrind memcheck. -}
 
 import list.{filter, findMap, lookup, reverse, sort}
-import probe_support.{
+import test.probe_support.{
   Mode(..), Probe(..), gradeLines, okStdout, oracleLine, projectDir,
   requireTools, runProbeAs, withBuiltProbe
 }

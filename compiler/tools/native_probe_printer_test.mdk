@@ -137,16 +137,22 @@ collisionManifest : String
 collisionManifest =
   """
 [package]
-name = "np_runtime_dep_fixture"
+name = "native_probe_collision_fixture"
 
 [dependencies]
-np_runtime_dep_fixture = "."
+np_runtime_dep_fixture = "dep"
 """
 
 test "native probe manifests refuse a runtime dependency collision" =
   withProjectFixtures
     collisionManifest
-    [("main.mdk", "main = 1\n")]
+    [
+      ("main.mdk", "main = 1\n"),
+      (
+        "dep/medaka.toml",
+        "[package]\nname = \"np_runtime_dep_fixture\"\n",
+      ),
+    ]
     (target =>
       let collision = scratchProbeManifest ScratchProbe {
         spName = "native_probe_collision",

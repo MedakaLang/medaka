@@ -716,9 +716,7 @@ answer.
 - **What was checked** is `checked`: each changed file and every file of the project that
   imports it, directly or not, loaded through the programs and tests in `entries` (the
   first 50 of `entryCount`), together where one load can hold them, as `medaka_check`
-  does. A load looks for an import in its entry's directory first, so a file that reads
-  other files on its own than below a program is an entry too. A program checked only
-  as a module of that load is in `incomplete.programsCheckedAsModules`.
+  does. A program checked only as a module of that load is in `incomplete.programsCheckedAsModules`.
   `limit` (5000 files) bounds one call; the changed files are always checked, and each
   dependent the bound leaves out is in `checked.notLoaded`. That is no gap: the index
   places the rename in every file of the project and compares what every name means, so

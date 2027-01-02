@@ -1,4 +1,5 @@
-import a.{Box(..), boxValue}
+import src.a.{Box(..), boxValue}
 
-export useBox : Box -> Int
+export
+useBox : Box -> Int
 useBox b = boxValue b

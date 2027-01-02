@@ -29,8 +29,10 @@ import frontend.ast.{ModuleHome(..), ModuleId(..), moduleKey}
 import driver.package_graph.{entryDirOf}
 import string as Str
 import list.{last}
+import path as Path
 import support.util.{
   contains,
+  startsWith,
   reverseL,
   joinDot,
   sortUniqS,
@@ -133,16 +135,18 @@ mintImported scope path owningRoot =
 
 -- `mintAt` measured at `path`, the file at `cPath` as spelled below `root`,
 -- with `root` canonicalized: the id of a file whose realpath leaves every root.
+-- A root above the working directory (`..`) holds a path that does not start with
+-- it (`entryUnder`), which is measured from the working directory.
 mintSpelled : MintScope ->
   String ->
   String ->
   String ->
   <IO> Option (ModuleId, String)
-mintSpelled scope cPath root path =
-  mintAt
-    scope
-    cPath
-    "\{realPathIn scope.real root}/\{relUnderRoots [root] path}"
+mintSpelled scope cPath root path = mintAt scope cPath (if underDir root path
+  || startsWith "/" path then
+  "\{realPathIn scope.real root}/\{relUnderRoots [root] path}"
+else
+  Path.normalize "\{realPathIn scope.real "."}/\{path}")
 
 -- The id of the file at the canonical path `cPath`, measured at `at`, which
 -- is `cPath` itself or an import's spelling of it, with the root of its home.

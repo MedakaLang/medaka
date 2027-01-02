@@ -782,17 +782,17 @@ test "a cycle through a src-prefixed project module is located" =
 name = "p"
 """),
       ("src/main.mdk", """
-import util.x.*
+import src.util.x.*
 
 main = 1
 """),
       ("src/util/x.mdk", """
-import util.y.*
+import src.util.y.*
 
 x = 1
 """),
       ("src/util/y.mdk", """
-import util.x.*
+import src.util.x.*
 
 y = 1
 """),
@@ -800,7 +800,7 @@ y = 1
     ["check", "@src/main.mdk"]
     [
       "util/y.mdk:1:0: cyclic dependency: src.util.x → src.util.y → src.util.x",
-      "1 | import util.x.*",
+      "1 | import src.util.x.*",
     ]
 
 test "a cycle through a dep-prefixed module is located" =
@@ -1927,7 +1927,7 @@ main = println 1
 name = "dep"
 """),
     ("app/vendor/dep/m.mdk", """
-import dep.nothere
+import nothere.at
 
 export v : Int
 v = 1
@@ -1937,7 +1937,4 @@ v = 1
     "dot_dependency"
     tree
     ["check", "@app/main.mdk"]
-    [
-      "app/vendor/dep/m.mdk:1:0: import `dep` in ",
-      "/app/vendor/dep/medaka.toml"
-    ]
+    ["app/vendor/dep/m.mdk:1:0: import `nothere", "/app/vendor/dep)"]

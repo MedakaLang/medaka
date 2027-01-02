@@ -6535,6 +6535,59 @@ export value = match R 2
             ),
           ])
 
+-- # A file beside the open one is not at the project's root
+
+-- `import helper` beside a `helper` in `sub`, and `import beside` of a file only there.
+besideSrc : String
+besideSrc = """import beside.{who}
+
+main = println who
+"""
+
+test "an import in an open file of a project starts at the project's root" = withScratchDir
+  (dir =>
+    let tree = do
+      _ <- layOut "\{dir}/app" [
+        ("medaka.toml", "[package]\nname = \"app\"\n"),
+        ("helper.mdk", helperOf "ROOT"),
+      ]
+      layOut "\{dir}/app/sub" [
+        ("helper.mdk", helperOf "SUB"),
+        ("beside.mdk", helperOf "SUB"),
+        ("a.mdk", linkedSrc),
+        ("b.mdk", besideSrc),
+      ]
+    match tree
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/app/sub/a.mdk"
+        let besideUri = "file://\{dir}/app/sub/b.mdk"
+        let (errors, out) = drive [
+          initCaps,
+          didOpenMsg uri linkedSrc,
+          rpc 2 "textDocument/definition" (posParams uri 2 15),
+          didOpenMsg besideUri besideSrc,
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            ("the file loads clean", expectEqual [] (onUri objs uri)),
+            (
+              "the import is the root's module",
+              expectEqual
+                ["file://\{dir}/app/helper.mdk"]
+                (resultTo 2 objs |> elems |> map (strField "uri")),
+            ),
+            (
+              "an import of the file beside it is told its name from the root",
+              expectTextContainsAll
+                ["unknown module: beside", "write `import sub.beside`"]
+                (render (jArray (onUri objs besideUri))),
+            ),
+          ])
+
 -- # An open file that is a link into a nested package
 
 linkedSrc : String

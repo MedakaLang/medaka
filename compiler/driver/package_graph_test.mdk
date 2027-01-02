@@ -1092,6 +1092,7 @@ faultKey (NotFetched l) = "unfetched \{l.dlManifest} \{l.dlName}"
 faultKey (NoCacheDirectory l) = "nocache \{l.dlManifest} \{l.dlName}"
 faultKey (LeavesEntry l entry) = "leaves \{l.dlManifest} \{l.dlName} \{entry}"
 faultKey (KeyNotName l name) = "key \{l.dlManifest} \{l.dlName} \{name}"
+faultKey (NamesItself l) = "itself \{l.dlManifest} \{l.dlName}"
 faultKey (NamesNoPackage l what) =
   "unnamed \{l.dlManifest} \{l.dlName} \{debug what}"
 

@@ -1078,7 +1078,13 @@ loadErrorDiag stdlibDir tsrc target (err@(LoadUnknownModule mid importer site)) 
   let roots = toList projectRoot ++ toList stdlibDir
   let decls = parseLocated src
   let note = nestedImportNote roots mid decls
-  let help = missingModuleHelp projectRoot stdlibDir (importWritten mid decls)
+  let help =
+    missingModuleHelp
+      projectRoot
+      (entryDirectory file)
+      stdlibDir
+      mid
+      (importWritten mid decls)
   let hint = match help
     Some text => "; \{text}"
     None => option "" availableModulesHint stdlibDir
@@ -2066,8 +2072,8 @@ moduleStepKey m =
 -- alone: the loader rewrites each `import` target for the package that OWNS the
 -- path (`rewriteDecls`), so two byte-identical sources in two packages are two
 -- different trees, and a source-only key hands the second module the first one's
--- imports.  It carries the rewritten targets because the entry's directory is searched
--- first: one file read under two entries can import two different modules.  Falls back
+-- imports.  It carries the rewritten targets because a file of no project is read under
+-- the directory of its entry: under two entries it can import two different modules.  Falls back
 -- to a plain desugar when the loader has no source record for the path.
 desugarModule : String -> String -> List Decl -> List Decl
 desugarModule mid path prog = match loadedSourceOf path

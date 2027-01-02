@@ -1,5 +1,5 @@
-import util as U
-import other as O
+import src.util as U
+import src.other as O
 
 main : <IO> Unit
 main =

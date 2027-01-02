@@ -290,13 +290,14 @@ runVmSplit mode libs entryPath arguments = do
   let catalog =
     join "\n" (filter (startsWith "export extern data ") (lines coreSource))
   let home = entryDirOf (medakaRoot () ++ "/stdlib") entryPath
+  let root = findProjectRootOrSelf home
   let roots = match mode
-    PreludeFree => [home]
-    WithPrelude => [home, medakaRoot () ++ "/stdlib"]
+    PreludeFree => [root]
+    WithPrelude => [root, medakaRoot () ++ "/stdlib"]
   loaded <- mapErr
     loadErrorMessage
     (loadProgramFilesLocatedE (_ => None) entryPath roots)
-  let deps = readDeps (findProjectRootOrSelf home)
+  let deps = readDeps root
   let libKeys = map (lib => (lib, libraryKey deps roots lib)) libs
   let unknown =
     filter ((_, key) => not (any (m => m.modId == key) loaded)) libKeys

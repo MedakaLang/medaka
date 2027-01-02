@@ -1,7 +1,7 @@
 -- Loaded as an entry and as `b.mdk`'s import, this file has one module id
 -- (`compiler/driver/loader_test.mdk`).
 
-import helper.{Widget(..), widgetValue}
+import src.helper.{Widget(..), widgetValue}
 
 public export data Box = Box Widget
 

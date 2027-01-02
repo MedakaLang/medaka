@@ -26,7 +26,7 @@
 import env
 import lib.value.{Value(..)}
 import list.{drop, filter, filterMap, take, zip}
-import probe_support.{
+import test.probe_support.{
   Case(..), Mode(..), Probe(..), ensureDir, gradeAll, gradeLines, inDir,
   modeName, okStdout, requireTools, runProbeAs, spawnIn, suppressionFile,
   withBuiltProbe
@@ -36,7 +36,7 @@ import int
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectNoFindings, fail
 }
-import value_gen.{
+import test.value_gen.{
   badLiteral, badTexts, badBase, corpus, literal, parseRendered, parseShellLine,
   sameValue, shellQuery
 }

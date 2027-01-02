@@ -141,6 +141,7 @@ findManifestDir cur = nearestAbove manifestThere cur
 -- the answer keeps that spelling, so a path printed under it reads as it was
 -- named.  The walk ends at the filesystem root, where `..` is the directory
 -- itself.
+export
 nearestAbove : (String -> <IO> Bool) -> String -> <IO> Option String
 nearestAbove isRoot cur =
   if isRoot cur then
@@ -994,7 +995,8 @@ public export data Shadowed = Shadowed {
 -- at its line, or a manifest that exists and cannot be read, which has no line;
 -- `KeyNotName line name` a line whose key is not the `[package] name` of the
 -- package it names; `NamesNoPackage line unnamed` a line whose directory is not
--- a package a dependency can be, `unnamed` saying why.
+-- a package a dependency can be, `unnamed` saying why; `NamesItself` a line
+-- whose directory is the package that declares it.
 public export data PackageError =
   | TwoRoots DepLine DepLine
   | ShadowingName DepLine Shadowed
@@ -1009,6 +1011,7 @@ public export data PackageError =
   | ManifestUnread String (Option Int) String
   | KeyNotName DepLine String
   | NamesNoPackage DepLine Unnamed
+  | NamesItself DepLine
   deriving (Eq, Debug)
 
 -- Why a directory a dependency line names is no package: it holds no
@@ -1037,6 +1040,7 @@ faultSites (ManifestUnread manifest (Some n) _) = [(manifest, n)]
 faultSites (ManifestUnread _ None _) = []
 faultSites (KeyNotName l _) = [siteOf l]
 faultSites (NamesNoPackage l _) = [siteOf l]
+faultSites (NamesItself l) = [siteOf l]
 
 -- The manifests [err] is in, one for each line it is at; a fault of a key or of
 -- an unreadable manifest is in its manifest whether or not it has a line.
@@ -1077,6 +1081,8 @@ rootDependent (ManifestUnread _ _ _) = False
 rootDependent (KeyNotName _ _) = True
 -- a dependency's line the root names too is replaced, and not judged
 rootDependent (NamesNoPackage _ _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (NamesItself _) = True
 
 siteOf : DepLine -> (String, Int)
 siteOf l = (l.dlManifest, l.dlLine)
@@ -1446,7 +1452,8 @@ packageRootAt roots dir c = omHasKey c roots || manifestThere dir
 -- hands out; `pgPackageRoots` the canonical roots of every package of the load
 -- but the entry's: each dependency's and the stdlib's; `pgRootCanon` the
 -- canonical directory of the root package; `pgDirs` the directory of each
--- package, in reach order, as its manifest's faults spell it.
+-- package, in reach order, as its manifest's faults spell it; `pgNames` the
+-- `[package] name` each package states, by its canonical directory.
 export data PackageGraph = PackageGraph {
   pgRoots : List String,
   pgRootCanon : String,
@@ -1461,6 +1468,7 @@ export data PackageGraph = PackageGraph {
   pgDeclarers : OrdMap DepLine,
   pgOverrides : List (DepLine, DepLine),
   pgDirs : List String,
+  pgNames : OrdMap String,
   -- The real paths the load of this graph has found (`support.path.RealPaths`).
   pgReal : RealPaths,
 }
@@ -1650,6 +1658,7 @@ lineFaults facts choice clashing c lf =
 isNamingFault : PackageError -> Bool
 isNamingFault (KeyNotName _ _) = True
 isNamingFault (NamesNoPackage _ _) = True
+isNamingFault (NamesItself _) = True
 isNamingFault _ = False
 
 sourceFaults : Facts -> OrdMap Unit -> String -> LineFact -> List PackageError
@@ -1661,7 +1670,7 @@ sourceFaults facts clashing c lf =
       if not lf.lfPlaced then
         [NoCacheDirectory l]
       else if present lf then
-        namingFault facts clashing lf
+        namingFault facts clashing c lf
       else if omHasKey l.dlName clashing then
         []
       else if lf.lfOnDisk == AFile then
@@ -1673,20 +1682,21 @@ sourceFaults facts clashing c lf =
     PathSource => match entryLeft facts c lf
       Some entry => [LeavesEntry l entry]
       None => match lf.lfOnDisk
-        ADirectory => namingFault facts clashing lf
+        ADirectory => namingFault facts clashing c lf
         AFile => [NotADirectory l]
         ALink => [LinkedEntry l]
         Absent => [MissingDirectory l]
 
--- The fault of the line [lf] whose directory is no package a dependency can be
--- (the stdlib, a directory with no manifest, a manifest with no `[package]
--- name`), or whose key is not the `[package] name` of the package it names.  A
--- name two directories require is the two-roots fault's.  A manifest with
--- refused lines is faulted for them alone, and a manifest the reader cannot
--- read, or whose `name` is of another type, has a fault of its own.
-namingFault : Facts -> OrdMap Unit -> LineFact -> List PackageError
-namingFault facts clashing lf
+-- The fault of the line [lf] of the package [c] whose directory is no package a
+-- dependency can be ([c] itself, the stdlib, a directory with no manifest, a
+-- manifest with no `[package] name`), or whose key is not the `[package] name` of
+-- the package it names.  A name two directories require is the two-roots fault's.
+-- A manifest with refused lines is faulted for them alone, and a manifest the
+-- reader cannot read, or whose `name` is of another type, has a fault of its own.
+namingFault : Facts -> OrdMap Unit -> String -> LineFact -> List PackageError
+namingFault facts clashing c lf
   | omHasKey lf.lfLine.dlName clashing = []
+  | lf.lfCanon == c = [NamesItself lf.lfLine]
   | isStdlibDir facts lf.lfCanon = [NamesNoPackage lf.lfLine TheStdlib]
   | otherwise = match omLookup lf.lfCanon facts.fNames
     Some name =>
@@ -1827,6 +1837,7 @@ graphOf facts choice order =
         |> omFromFirst,
     pgOverrides = overrides facts choice others,
     pgDirs = map (c => optionOr c (omLookup c facts.fDirs)) order,
+    pgNames = facts.fNames,
     pgReal = newRealPaths (),
   }
 
@@ -1915,6 +1926,8 @@ canonOf g root = optionOr root (omLookup root g.pgCanon)
 -- load's other packages, which bound every package's files (`boundaryBelow`).
 -- `pcCanon` maps a root as the load spells it to its canonical directory, so
 -- that judging an import canonicalizes the file and not its root again.
+-- `pcOwn` is the package's own name, when its manifest states one, and its
+-- directory: a name its modules do not import each other by.
 export data PackageCtx = PackageCtx {
   pcRoots : List String,
   pcNames : OrdMap String,
@@ -1922,6 +1935,7 @@ export data PackageCtx = PackageCtx {
   pcEntry : OrdMap Unit,
   pcBounds : OrdMap Unit,
   pcCanon : OrdMap String,
+  pcOwn : Option (String, String),
   pcReal : RealPaths,
 }
 
@@ -1943,6 +1957,8 @@ contextOf g root =
     pcEntry = g.pgEntryCanon,
     pcBounds = g.pgPackageRoots,
     pcCanon = g.pgCanon,
+    pcOwn =
+      map (n => (n, rootPackageSpelled g)) (omLookup g.pgRootCanon g.pgNames),
     pcReal = g.pgReal,
   }
   if omHasKey c g.pgEntryCanon then
@@ -1951,13 +1967,21 @@ contextOf g root =
     { entryCtx |
       pcRoots = ownRootFirst root (toList g.pgStdlib),
       pcNames = omEmpty,
+      pcOwn = None,
     }
   else match omLookup c g.pgPackages
     Some names => { entryCtx |
       pcRoots = ownRootFirst root (toList g.pgStdlib),
       pcNames = names,
+      pcOwn = map (n => (n, root)) (omLookup c g.pgNames),
     }
     None => entryCtx
+
+-- The directory of the root package as the load's roots spell it, else its
+-- canonical one.
+rootPackageSpelled : PackageGraph -> String
+rootPackageSpelled g =
+  optionOr g.pgRootCanon (find (r => canonOf g r == g.pgRootCanon) g.pgRoots)
 
 -- The names [ctx]'s package declares, each with the directory its effective
 -- line names.
@@ -1989,6 +2013,7 @@ declaredContext deps roots = PackageCtx {
     omFromPairs
       (map (r => (r, canonicalOrSelf r)) (map snd deps ++ roots))
       omEmpty,
+  pcOwn = None,
   pcReal = newRealPaths (),
 }
 
@@ -1998,19 +2023,23 @@ declaredContext deps roots = PackageCtx {
 -- not (that package's line); a file of another package, whose root lies
 -- between the root the import was spelled under and the file, or above the
 -- file's real path (the file and that package's root, both as that root
--- spells them); nothing at all.
+-- spells them); a module of the importing package, spelled with the package's own
+-- name first (that name and the package's directory); nothing at all.
 public export data ImportTarget =
   | Found String String
   | NotInPackage String String
   | Undeclared DepLine
   | OtherPackage String String
+  | OwnName String String
   | NotFound
   deriving (Eq, Debug)
 
 -- Resolve the import [modId] from [ctx].  A first segment that the package
 -- declares resolves inside that package or not at all.  Otherwise the first
 -- root holding the file decides: a file that belongs to another package
--- there is that package's, and no later root is tried.
+-- there is that package's, and no later root is tried.  The package's own name
+-- is asked before the names other packages declare, one of which may be this
+-- package's (a dependency cycle).
 export
 resolveImport : PackageCtx -> String -> <IO> ImportTarget
 resolveImport ctx modId = match Str.split "." modId
@@ -2019,9 +2048,11 @@ resolveImport ctx modId = match Str.split "." modId
     Some root => inPackage ctx seg0 root rest
     None => match firstUnder ctx ctx.pcRoots segs
       Some found => found
-      None => match omLookup seg0 ctx.pcDeclarers
-        Some l => Undeclared l
-        None => NotFound
+      None => match ctx.pcOwn
+        Some (name, dir) if name == seg0 => OwnName name dir
+        _ => match omLookup seg0 ctx.pcDeclarers
+          Some l => Undeclared l
+          None => NotFound
 
 inPackage : PackageCtx -> String -> String -> List String -> <IO> ImportTarget
 inPackage _ name root [] = NotInPackage name root

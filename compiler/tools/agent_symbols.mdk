@@ -800,7 +800,7 @@ buildSnapshot stdlibDir root id files kept =
     fdFound = hmNew (),
   }
   let targetOf path = importTarget finder (hmGet path packages) path
-  -- whether each file is an entry, and the modules its imports were looked up by
+  -- the modules each file's imports were looked up by
   let asked = hmNew ()
   -- What is kept of a file is used again only while the set of files makes of it
   -- what it did, and its imports name the modules they did.
@@ -814,7 +814,7 @@ buildSnapshot stdlibDir root id files kept =
           any (== extra.exSite) (hmGet path sites)
             && all
               ((spelling, was) =>
-                map targetText (targetOf path extra.exEntry spelling) == was)
+                map targetText (targetOf path spelling) == was)
               extra.exAsked
       hmSet path known holding
       known
@@ -846,14 +846,13 @@ buildSnapshot stdlibDir root id files kept =
               (withDoctests inExamples (identifiersAmong src tokens offsets))
               tally.tlTokens
           noteBelow path (linesBelow src tokens offsets)
-          let entry = isEntry path decls
           let lookups = Ref []
           let keyOf spelling =
-            let found = targetOf path entry spelling
+            let found = targetOf path spelling
             lookups := (spelling, map targetText found) :: !lookups
             map (s => s.scModule) found
           let rekeyed = rekeyImports keyOf decls
-          hmSet path (entry, reverse !lookups) asked
+          hmSet path (reverse !lookups) asked
           Some (rekeyed, positions)
   -- the files indexed or used again, the last first
   let order = Ref []
@@ -865,12 +864,11 @@ buildSnapshot stdlibDir root id files kept =
     siWalked =
       whole rows path =>
         if whole then accountWalked tally rows path
-        let (entry, lookups) = optionOr (False, []) (hmGet path asked)
+        let lookups = optionOr [] (hmGet path asked)
         hmSet
           path
           Extra {
             exSite = optionOr "" (hmGet path sites),
-            exEntry = entry,
             exAsked = lookups,
             exWritten = hmGet path written,
             exBelow = hmGet path belows,
@@ -1076,33 +1074,23 @@ data Finder = Finder {
 }
 
 -- The source an import spelled [spelling] in the file [path] names, by the loader's
--- own search.  A program or a test file is a load's entry, so with [entry] its
--- directory is searched before its package's; any other module is read through its
--- package's directory first.  A search is made once for a directory, a package and
--- a spelling.
+-- own search: in the directory of the file's package, then the library.  A search is
+-- made once for a package and a spelling.
 importTarget : Finder ->
   Option Package ->
   String ->
-  Bool ->
   String ->
   <IO> Option Source
-importTarget finder pkg path entry spelling =
-  let home = dirOf path
+importTarget finder pkg path spelling =
   let (root, deps) = match pkg
     Some p => (p.pkRoot, p.pkDeps)
-    None => (home, [])
-  let search =
-    "\{debug entry} \{debug (isSome pkg)}\n\{home}\n\{root}\n\{spelling}"
+    None => (dirOf path, [])
+  let search = "\{debug (isSome pkg)}\n\{root}\n\{spelling}"
   match hmGet search finder.fdFound
     Some found => found
     None =>
-      let roots =
-        if entry then
-          [home, root, finder.fdLibrary]
-        else
-          [root, finder.fdLibrary, home]
       let found = do
-        file <- moduleFileOf deps roots spelling
+        file <- moduleFileOf deps [root, finder.fdLibrary] spelling
         known <- hmGet (canonicalOrSelf file) finder.fdByReal
         hmGet known finder.fdSources
       hmSet search found finder.fdFound
@@ -1112,14 +1100,6 @@ importTarget finder pkg path entry spelling =
 -- project's file and a library's can be one module.
 targetText : Source -> String
 targetText source = "\{source.scModule}\t\{source.scPath}"
-
-isEntry : String -> List Decl -> Bool
-isEntry path decls = endsWith "_test.mdk" path || any declaresMain decls
-
-declaresMain : Decl -> Bool
-declaresMain (DFunDef _ "main" _ _ _ _) = True
-declaresMain (DAttrib _ inner) = declaresMain inner
-declaresMain _ = False
 
 -- ── symbols ──────────────────────────────────────────────────────────────────
 
