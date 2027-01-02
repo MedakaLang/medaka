@@ -250,6 +250,10 @@ label or a `Prefix` axis, `check` refuses it at the element (`T-EFFECT-PARAM`,
 for a literal `*`. A value can still hold one, since a file name can: the element
 derived from `readFile "a*b"` is exact, a manifest prints it, and a manifest is
 accepted back as a policy, so a policy may name it, with the same exact meaning. A
+name that ends in `*` is the exception. No element spells it alone, so the element
+derived from `readFile "d/a*"` is the pattern, and a manifest, a policy and a built
+binary's profile all read it as one: every name in `d/` that begins with `a`. That
+is wider than what the call reads, and never narrower. A
 `Set` member is a name, where `*` is an ordinary character.
 
 **A file path is confined by the place it names, at the call.** The order above
