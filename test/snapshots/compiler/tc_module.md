@@ -1,5 +1,5 @@
 # META
-source_lines=3804
+source_lines=3807
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -56,7 +56,7 @@ import types.tc_signatures.{contractBinding, declareRigidVars, preunifySigsEx}
 import types.tc_solve_check.{
   checkCallObligationsU, declaredPredicateSlots, withKnownSupers,
   funSlotTableAfterPass, registerConstraintRegs, registerInferredConstraints,
-  rejectUnsuppliedCalls, setModulePredicateSlots
+  rejectUnsuppliedCalls, setModulePredicateSlots, settleScopeQualifiers
 }
 import types.tc_unify.{unify, unifyIn}
 import types.tc_goals.{GoalKind(..), ObligationSite(..), UObligation(..)}
@@ -1387,8 +1387,8 @@ extendPropParams env ((PropParam x at _ ty) :: rest) =
 --
 -- The end of a module, in order: the types settle; a literal pattern takes its
 -- scrutinee's type; an open numeric variable is defaulted (DICT-SEMANTICS §6.3 D1), and
--- the goals settle at what that fixed; rows and authorities follow the types
--- (EFFECTS-SEMANTICS §6.9); the root closes (`settleRoot`, `closeModuleRows`); what an
+-- the goals settle at what that fixed; rows, authorities and qualifiers follow the
+-- types (EFFECTS-SEMANTICS §6.9); the root closes (`settleRoot`, `closeModuleRows`); what an
 -- exported type still leaves open is closed or refused (`closeExports`).
 settleLiveGoals : ModuleCtx -> Unit -> Unit
 settleLiveGoals mctx _ =
@@ -1401,6 +1401,9 @@ settleLiveGoals mctx _ =
     (dynFor mctx)
     omEmpty
     (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
+  -- A later group can also have given it an authority the root solves, which its own
+  -- scope had none of to settle.
+  settleScopeQualifiers mctx 0 0
 
 -- The variables the types of the module's closed members leave open (`liveVarIdsOf`).
 liveIdSet : ModuleCtx -> Map Int Unit
@@ -3818,7 +3821,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueHelp" false) (mem "cyclicValueMsg" false) (mem "openExportHelp" false) (mem "openExportMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("types" "tc_signatures") ((mem "contractBinding" false) (mem "declareRigidVars" false) (mem "preunifySigsEx" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "funSlotTableAfterPass" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUnsuppliedCalls" false) (mem "setModulePredicateSlots" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "funSlotTableAfterPass" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUnsuppliedCalls" false) (mem "setModulePredicateSlots" false) (mem "settleScopeQualifiers" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_goals") ((mem "GoalKind" true) (mem "ObligationSite" true) (mem "UObligation" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "CheckRunSeed" true) (mem "DynCtx" true) (mem "DrainFinding" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ModuleCtx" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "dynFor" false))))
@@ -3980,7 +3983,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "extendPropParams" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendPropParams" ((PVar "env") (PCons (PCon "PropParam" (PVar "x") (PVar "at") PWild (PVar "ty")) (PVar "rest"))) (EBlock (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAtIfSome") (EApp (EVar "Some") (EVar "at"))) (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule"))) (DoExpr (EApp (EApp (EVar "refuseBinderRow") (EVar "mctx")) (EVar "ty"))) (DoLet false false (PVar "declared") (EFieldAccess (EApp (EApp (EVar "astTypeFreshTbl") (EVar "mctx")) (EVar "ty")) "ctMono")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordHoverBinder") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EApp (EVar "Some") (EVar "at"))) (EVar "declared")) (EListLit))) (DoExpr (EApp (EApp (EVar "extendPropParams") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "x")) (EApp (EVar "monoScheme") (EVar "declared")))) (EVar "rest")))))
 (DTypeSig false "settleLiveGoals" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "settleLiveGoals" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EVar "determineLiveGoals") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "settleDeferredPatLits") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "defaultModuleNums") (EVar "mctx")) (EApp (EVar "determineLiveGoals") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "equateGoalIndices") (EApp (EVar "dynFor") (EVar "mctx"))) (EVar "omEmpty")) (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls") "items") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls") "items") "value"))))))
+(DFunDef false "settleLiveGoals" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EVar "determineLiveGoals") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "settleDeferredPatLits") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "defaultModuleNums") (EVar "mctx")) (EApp (EVar "determineLiveGoals") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "equateGoalIndices") (EApp (EVar "dynFor") (EVar "mctx"))) (EVar "omEmpty")) (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls") "items") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls") "items") "value")))) (DoExpr (EApp (EApp (EApp (EVar "settleScopeQualifiers") (EVar "mctx")) (ELit (LInt 0))) (ELit (LInt 0))))))
 (DTypeSig false "liveIdSet" (TyFun (TyCon "ModuleCtx") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "liveIdSet" ((PVar "mctx")) (EApp (EApp (EVar "idSetInsertAll") (EApp (EApp (EVar "flatMap") (EApp (EVar "liveVarIdsOf") (EVar "mctx"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "liveMembersRef") "value") "lmMonos"))) (EVar "Map.empty")))
 (DTypeSig false "determineLiveGoals" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
@@ -4230,7 +4233,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueHelp" false) (mem "cyclicValueMsg" false) (mem "openExportHelp" false) (mem "openExportMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("types" "tc_signatures") ((mem "contractBinding" false) (mem "declareRigidVars" false) (mem "preunifySigsEx" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "funSlotTableAfterPass" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUnsuppliedCalls" false) (mem "setModulePredicateSlots" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "funSlotTableAfterPass" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUnsuppliedCalls" false) (mem "setModulePredicateSlots" false) (mem "settleScopeQualifiers" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_goals") ((mem "GoalKind" true) (mem "ObligationSite" true) (mem "UObligation" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "CheckRunSeed" true) (mem "DynCtx" true) (mem "DrainFinding" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ModuleCtx" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "dynFor" false))))
@@ -4392,7 +4395,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "extendPropParams" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendPropParams" ((PVar "env") (PCons (PCon "PropParam" (PVar "x") (PVar "at") PWild (PVar "ty")) (PVar "rest"))) (EBlock (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAtIfSome") (EApp (EVar "Some") (EVar "at"))) (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule"))) (DoExpr (EApp (EApp (EVar "refuseBinderRow") (EVar "mctx")) (EVar "ty"))) (DoLet false false (PVar "declared") (EFieldAccess (EApp (EApp (EVar "astTypeFreshTbl") (EVar "mctx")) (EVar "ty")) "ctMono")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordHoverBinder") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EApp (EVar "Some") (EVar "at"))) (EVar "declared")) (EListLit))) (DoExpr (EApp (EApp (EVar "extendPropParams") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "x")) (EApp (EVar "monoScheme") (EVar "declared")))) (EVar "rest")))))
 (DTypeSig false "settleLiveGoals" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "settleLiveGoals" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EVar "determineLiveGoals") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "settleDeferredPatLits") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "defaultModuleNums") (EVar "mctx")) (EApp (EVar "determineLiveGoals") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "equateGoalIndices") (EApp (EVar "dynFor") (EVar "mctx"))) (EVar "omEmpty")) (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls") "items") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls") "items") "value"))))))
+(DFunDef false "settleLiveGoals" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EVar "determineLiveGoals") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "settleDeferredPatLits") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "defaultModuleNums") (EVar "mctx")) (EApp (EVar "determineLiveGoals") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "equateGoalIndices") (EApp (EVar "dynFor") (EVar "mctx"))) (EVar "omEmpty")) (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls") "items") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls") "items") "value")))) (DoExpr (EApp (EApp (EApp (EVar "settleScopeQualifiers") (EVar "mctx")) (ELit (LInt 0))) (ELit (LInt 0))))))
 (DTypeSig false "liveIdSet" (TyFun (TyCon "ModuleCtx") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "liveIdSet" ((PVar "mctx")) (EApp (EApp (EVar "idSetInsertAll") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "liveVarIdsOf") (EVar "mctx"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "liveMembersRef") "value") "lmMonos"))) (EVar "Map.empty")))
 (DTypeSig false "determineLiveGoals" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
