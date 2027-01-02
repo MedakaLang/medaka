@@ -6,6 +6,7 @@
 -- decides only whether a call is admitted, and the call is then made by its
 -- name: a place here is the text of a path with no link on it.
 
+import eval.canonical_path.{canonPath, pathComponents, appendComponent, pathMax}
 import support.util.{
   reverseL,
   joinWith,
@@ -15,7 +16,6 @@ import support.util.{
   anyList,
   allList,
   isEmptyL,
-  filterList,
   initList,
 }
 import list.{last}
@@ -71,12 +71,6 @@ public export data Judged =
   | Refused (List String) Said
   | HostFailed String String
 
--- The longest path the runtime reads, and `mdk_canon_path` canonicalizes, is
--- one byte short of PATH_MAX.
-export
-pathMax : Int
-pathMax = 4096
-
 -- The longest name of one directory entry (NAME_MAX).
 nameMax : Int
 nameMax = 255
@@ -90,17 +84,8 @@ walkLinks = 40
 walkDepth : Int
 walkDepth = 128
 
--- Components of a path split on `/`, with the empty and `.` ones dropped.
-export
-pathComponents : String -> List String
-pathComponents p = filterList (c => c /= "" && c /= ".") (splitOnChar '/' p)
-
 fromRoot : List String -> String
 fromRoot names = "/" ++ joinWith "/" names
-
-export
-appendComponent : String -> String -> String
-appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 
 -- `mdk_path_text`: [p] as an absolute path by its text alone, over [cwd] when
 -- relative.  A `..` removes the name before it only while that name is one of
@@ -467,7 +452,7 @@ exactPlace _ _ _ = Outside
 exactCanon : String -> String -> Bool -> <FileRead | e> Said
 exactCanon canon text entry =
   if textSpecial canon then
-    if namesNow text canon entry then Canonical else Strayed
+    if namesSpecial text canon entry then Canonical else Strayed
   else if inexact canon then
     Inexact
   else match namedPlace canon
@@ -491,6 +476,18 @@ namesNow text canon entry =
     baseName text == baseName canon && leadsNow (dirName text) (dirName canon)
   else
     leadsNow text canon
+
+-- `namesNow` for a place `textSpecial` names.  A pipe, or a removed file that a
+-- descriptor holds, has a canonical form there, the descriptor's link, which
+-- `canonicalizePath` does not give and `canonPath` does.
+namesSpecial : String -> String -> Bool -> <FileRead | e> Bool
+namesSpecial text canon entry =
+  if entry then
+    baseName text == baseName canon
+      && namesSpecial (dirName text) (dirName canon) False
+  else
+    let form = canonPath False text
+    form == Some canon || pointedFrom canonPath form text == Some canon
 
 leadsNow : String -> String -> <FileRead | e> Bool
 leadsNow text canon = hasForm (optionOr text (linkEnd text)) canon
@@ -597,7 +594,7 @@ patternIn : String ->
   <FileRead | e> Said
 patternIn root dir stem names call =
   if textSpecial dir then
-    if namesNow root dir False then Canonical else Strayed
+    if namesSpecial root dir False then Canonical else Strayed
   else if inexact dir then
     Inexact
   else if isEmptyL names && call.onEntry then

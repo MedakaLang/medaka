@@ -1,6 +1,8 @@
 -- A reader opened through a link, and read once the link leads out: the
--- refusal is the same whether or not the place is there.
-import file.{closeReader, openReader, readLine}
+-- refusal is the same whether or not the place is there.  Opened where the link
+-- leads out, and read under a narrower bound, it is refused by the path it was
+-- opened by, and not by the place.
+import file.{Reader, closeReader, openReader, readLine}
 import io_error.{IoError(..)}
 
 point : String -> <FileWrite "ls/in/*", FileLink> Unit
@@ -22,6 +24,20 @@ after target =
         Ok _ => line
         Err e => "close: \{e.message}"
 
+line : Reader "ls/in/l/f" -> <FileRead "ls/in/*"> String
+line reader = match readLine reader
+  Ok _ => "Ok"
+  Err e => "Err \{e.message}"
+
+opened : Unit -> <FileRead, FileWrite "ls/in/*", FileLink> String
+opened () =
+  point "../out/there"
+  match openReader "ls/in/l/f"
+    Err e => "open: \{e.message}"
+    Ok reader =>
+      point "kept"
+      line reader
+
 main : <FileRead, FileWrite, FileLink, Stdout> Unit
 main =
   let _ = map makeDir ["ls", "ls/in", "ls/in/kept", "ls/out", "ls/out/there"]
@@ -29,3 +45,5 @@ main =
   println (after "../out/there")
   println (after "../out/missing")
   println (after "/proc/999999999/task")
+  let _ = writeFile "ls/out/there/f" "line\n"
+  println (opened ())

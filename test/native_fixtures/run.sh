@@ -1219,7 +1219,8 @@ through two links: Err ENOENT, Err ENOTCAPABLE: le/a/f $outside [\"le/a/*\"]" in
 # The wasm host has no streams.
 confine_case link_above_stream . "Err ls/in/l/f $outside [\"ls/in/*\"]
 Err ls/in/l/f $outside [\"ls/in/*\"]
-Err ls/in/l/f $outside [\"ls/in/*\"]" interp
+Err ls/in/l/f $outside [\"ls/in/*\"]
+Err ls/in/l/f $outside" interp
 # A pattern whose directory was removed answers "no file" only while its
 # written text still names that directory: a link pointed at another directory
 # since, or a directory moved to where the link was, is refused.

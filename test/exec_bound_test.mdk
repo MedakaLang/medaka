@@ -779,6 +779,48 @@ test "a file with no name any more is read by the name of the descriptor that ho
     ]
     "a stream: one\nthe whole file: one\ntwo\n"
 
+-- An element that is a link to such a name is judged by the descriptor's link,
+-- whatever is on it, and every engine gives the same answer.
+test "a pipe and a removed file are read through a link to the name of the descriptor" =
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => withScratchDir (dir =>
+      let program = fixture "through_descriptor"
+      let ready = do
+        makeDir "\{dir}/in"
+        makeSymlink "/dev/stdin" "\{dir}/in/si"
+        makeSymlink "/dev/fd" "\{dir}/in/fd"
+        build "through_descriptor" "\{dir}/program"
+      let engines = [
+        ("built", ["\{dir}/program"]),
+        ("vm", [medakaBin (), "run", program]),
+        ("eval", [medakaBin (), "run", "--engine", "eval", program]),
+      ]
+      let piped = "echo one | \"$@\""
+      let removed = "echo one > gone; exec 0<gone; rm gone; exec \"$@\""
+      let fromPipe = unlines [
+        "a link: Ok \"one\\n\"",
+        "a stream at it: Ok None",
+        "a pattern in a link: Ok \"\"",
+      ]
+      let fromRemoved = unlines [
+        "a link: Ok \"one\\n\"",
+        "a stream at it: Ok Some \"one\"",
+        "a pattern in a link: Ok \"one\\n\"",
+      ]
+      let under feed printed =
+        map
+          ((engine, command) => (
+            "\{engine}: \{feed}",
+            expectEqual
+              (Ok (0, printed))
+              (inTree dir "sh" (["-c", feed, "sh"] ++ command)),
+          ))
+          engines
+      match ready
+        Err e => fail e
+        Ok _ => expectEach (under piped fromPipe ++ under removed fromRemoved))
+    _ => pass
+
 -- The name of a descriptor is the file it holds only for a removed file on
 -- one of the program's own descriptors.  `/proc/<pid>/cwd` and its like have
 -- the same kind of text and lead into what another process sees, and a

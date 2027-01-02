@@ -1,11 +1,25 @@
 -- A path's canonical form, and whether a grant's elements admit it.
 
-import eval.file_place.{pathComponents, appendComponent, pathMax}
 import list.{drop, last, take}
 import support.util.{
   contains, listLen, reverseL, anyList, joinWith, splitOnChar, initList,
-  mapOption, startsWith, endsWith
+  mapOption, startsWith, endsWith, filterList
 }
+
+-- The longest path the runtime reads, and `mdk_canon_path` canonicalizes, is
+-- one byte short of PATH_MAX.
+export
+pathMax : Int
+pathMax = 4096
+
+-- Components of a path split on `/`, with the empty and `.` ones dropped.
+export
+pathComponents : String -> List String
+pathComponents p = filterList (c => c /= "" && c /= ".") (splitOnChar '/' p)
+
+export
+appendComponent : String -> String -> String
+appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 
 -- ── Confinement ───────────────────────────────────────────────────────────
 -- `mdk_confine` in runtime/medaka_rt.c states the rules and the reason for

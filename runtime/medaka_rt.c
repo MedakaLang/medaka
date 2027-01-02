@@ -6968,7 +6968,9 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
    * with no link is where nothing is there yet. */
   if (label == 'r' && form.kind == 1 && !form.has_followed && form.has_pointed) {
     strcpy(form.followed, form.pointed);
-    form.has_followed = mdk_path_append(form.followed, form.stem);
+    /* No path is so long, so there is nothing to rule. */
+    if (!mdk_path_append(form.followed, form.stem)) return 1;
+    form.has_followed = 1;
   }
   const char *at = form.has_followed ? form.followed
                    : label == 'r' && form.has_pointed ? form.pointed : 0;

@@ -1005,9 +1005,11 @@ whether a file exists, is judged by where the link points:
   around it, and is not told apart either.
 - Not closed: a link whose target goes out of a bound and comes back in
   (`../out/d/../../in/x`) leads to a place inside, if `out/d` is there. A
+  plain link `in/l` to `../out/d`, with `out/d` itself a link to `../in/kept`,
+  does the same with no `..` after the name outside. A
   pattern around it refuses the link. But an element fixed while the link was
   so, or a stream read through it, is admitted or not by whether `out/d` is
-  there.
+  there, or by where it leads.
 - The check by canonical form (§5) admits the same place to a read under a
   bound, so a reader opened at the link once its target is there, and
   `canonicalizePath` of it, are held as the read is.
