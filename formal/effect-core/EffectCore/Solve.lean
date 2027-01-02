@@ -446,15 +446,16 @@ def solveFrom (loose : St → List Nat) (S : List FunDef) (fd : FunDef) : FunDef
   let s := iterate fd.bounds cs true 400 s
   { fd with body := s.tm b }
 
-/-- The least solution, or where the checker refuses it one with the texts of type variables,
-    of lambdas' parameters or of both at the whole domain, which is what the compiler writes
-    for them.  More can be known of a
+/-- The function with the least solution filled in. -/
+def solve : List FunDef → FunDef → FunDef := solveFrom (fun _ => [])
+
+/-- Whether the checker accepts a solution with the texts of type variables, of lambdas'
+    parameters or of both at the whole domain.  The compiler takes a text that goes through
+    a generic function or a lambda within an append for one not seen.  More can be known of a
     text than helps it: after `"a/b"`, a text not seen stays within `a/b*`, and `"/.."` does
     not (`"a/b" ++ same "/.."`, which the run refuses). -/
-def solve (S : List FunDef) (fd : FunDef) : FunDef :=
-  let least := solveFrom (fun _ => []) S fd
-  if checkFun S least then least else
-    ([St.inTypes, St.inParams, fun st => st.inTypes ++ st.inParams].map (solveFrom · S fd)).find?
-      (checkFun S) |>.getD least
+def unseenOk (S : List FunDef) (fd : FunDef) : Bool :=
+  [St.inTypes, St.inParams, fun st => st.inTypes ++ st.inParams].any
+    fun loose => checkFun S (solveFrom loose S fd)
 
 end EffectCore.Solve

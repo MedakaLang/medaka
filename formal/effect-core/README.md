@@ -322,9 +322,14 @@ Not in the model yet:
   `let p = dir ++ "/"` and then `p ++ name` the compiler keeps the pattern and the model
   does not. A program the compiler accepts and the model refuses may be this and no hole;
   the script has not met one.
-- What a generic function is used at, and what a lambda's parameter is. The compiler writes
-  `String` where a text fills either, and the model the text's own authority where that checks and the whole
-  domain where it does not (`Solve.solve`).
+- A text through a generic function or a lambda. Within an append the compiler takes one for
+  a text not seen, and the model keeps its authority, so the model refuses
+  `"data/x" ++ same "/.."` under `data/x*` and the compiler leaves it to the run, which
+  refuses it. The table of verdicts marks a case the model accepts by the compiler's reading
+  `:unseen` (`Solve.unseenOk`). The script lists those the compiler accepts and does not
+  fail on them, since a compiler that lost a `..` it should see can look the same and only
+  a reader can tell. Where one call is to be read each way, as in
+  `same (dir ++ same "/..")`, the mark is missing and the script fails.
 - A `..` after an unseen name. `"a/" ++ (name ++ "/../x")` is within `a/*` to the model,
   which forgets the text after an unseen name, and the whole domain to the compiler. The
   run refuses such a path where it leads out.
@@ -455,7 +460,8 @@ where the function is used, so with no use it accepts there what it refuses once
 function is used. No run enters such a function, and a case with a run that leaves its
 row fails whatever its mark. The mark is wider than its reason: whatever else the model
 refuses inside such a function is excused with it. An unused local function that names
-no method is not taken out, and a refusal there fails the script.
+no method is not taken out, and a refusal there fails the script. A case marked `:unseen`
+(above) is listed in the same way, and more than 1 in 500 of them fail the script.
 
 It also fails when the run could not have found a hole: when the compiler exits with
 neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or

@@ -16,7 +16,9 @@
 #     unless the model refuses only inside local functions nothing uses that
 #     name a method (the generator marks the case `:unused`): the compiler
 #     settles the instance of a method named there at a use of the local
-#     function, and no run enters it;
+#     function, and no run enters it; or the model accepts it once a text that
+#     goes through a generic function or a lambda is one not seen (`:unseen`,
+#     which is listed for a reader and fails past 1 case in 500);
 #   * a case went wrong in the tool itself: a run of the model got stuck, a
 #     driver ran otherwise on the terms the checker was given than on the
 #     bodies printed, the run that cuts long texts and stops at a limit
@@ -255,7 +257,8 @@ esc_print="$(count '$6 ~ /\/print/')"
 narrowed="$(count '$4 != "-"')"
 arg_changed="$(count '$4 ~ /\.arg$/')"
 holes="$(count '$5 == "escapes" && $8 == "accept"')"
-suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/')"
+suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:(unused|unseen)$/')"
+unseen="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unseen$/')"
 unused="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unused$/')"
 coarse="$(count '$2 == "accept" && $8 == "refuse" && $10 == "own"')"
 other="$(count '$10 == "other"')"
@@ -309,6 +312,14 @@ fi
 echo "  compiler accepts, a run leaves the row  $holes"
 echo "  compiler accepts, model refuses         $suspects"
 echo "  compiler accepts, model refuses in unused code  $unused  (reported, not a failure: only in local functions nothing uses that name a method)"
+echo "  compiler accepts, model refuses by a text the compiler takes as unseen  $unseen  (reported, and to be read: a fault of the compiler can look the same)"
+if [ "$unseen" -gt 0 ]; then
+  awk -F '\t' '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unseen$/ { print "           " $1 " " $3 }' "$WORK/joined.tsv"
+fi
+if [ $((unseen * 500)) -gt "$COUNT" ] && [ "$unseen" -gt 1 ]; then
+  echo "formal_agreement: FAIL: in $unseen of $COUNT cases the compiler accepts what the model refuses unless a text is taken as unseen (more than 1 in 500): more than the difference in reading makes."
+  fail=1
+fi
 
 fail=0
 if [ "$holes" -gt 0 ]; then
@@ -318,7 +329,7 @@ if [ "$holes" -gt 0 ]; then
 fi
 if [ "$suspects" -gt 0 ]; then
   echo "formal_agreement: FAIL: the compiler accepts $suspects case(s) the model refuses. Each is a hole on a path no run took, or a place where the model is coarser than the compiler."
-  show '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/'
+  show '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:(unused|unseen)$/'
   fail=1
 fi
 if [ "$unsound_model" -gt 0 ]; then

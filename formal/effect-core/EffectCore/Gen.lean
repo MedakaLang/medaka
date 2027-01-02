@@ -1533,6 +1533,10 @@ structure Verdict where
       uses that name a method are taken out of it (`Solve.live`): a refusal is
       then in code no run enters. -/
   unused : Bool := false
+  /-- Whether the model accepts every function once a text that goes through a generic
+      function or a lambda is one not seen (`Solve.unseenOk`).  A fault of the compiler
+      can be the same, so such a case is for a reader to judge. -/
+  unseen : Bool := false
   /-- The first driver whose run asks for something outside its row. -/
   escapes : Option Nat
   /-- Whether a read is among the requests outside a row, and whether a print is. -/
@@ -1587,6 +1591,7 @@ def judge (c : Case) : Verdict :=
     else "ran"
   { refused := all.find? fun i => !oks[i]!
     unused := liveOk && !oks.all id
+    unseen := !oks.all id && all.all fun i => oks[i]! || Solve.unseenOk (P.take i) P[i]!
     escapes := (runs.find? fun (i, r) => leaves i r.1.2 (fun _ => true)).map (·.1)
     reads := out fun ev => ev matches .read _
     prints := out fun ev => ev matches .print
@@ -1612,7 +1617,7 @@ def lineOf (seed : Nat) (c : Case) : String :=
     | none => "-"
   "\t".intercalate
     ["p" ++ toString seed, if v.refused.isNone then "accept" else "refuse",
-     nameOf v.refused ++ (if v.unused then ":unused" else ""),
+     nameOf v.refused ++ (if v.unused then ":unused" else if v.unseen then ":unseen" else ""),
      c.mutation, if v.escapes.isNone then "inside" else "escapes",
      nameOf v.escapes ++ (if v.reads then "/read" else "") ++ (if v.prints then "/print" else ""),
      v.state]

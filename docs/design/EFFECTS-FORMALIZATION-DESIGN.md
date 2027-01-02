@@ -517,17 +517,19 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    - The generator writes paths: in one program in two the label is `FileRead` and the
      signatures write the three patterns. In the first 144,000 programs the compiler
      accepted five the model refused, none with a run that leaves its row, and each
-     changed the model or its judge. The compiler reads a run of appends as one
+     changed the model, its judge or what the script reports. The compiler reads a run of appends as one
      (`Solve.regroup`). The solver and the checker counted an authority's patterns
      differently at the limit of `ATm.cat`, which now leaves out a pattern another one
-     absorbs. A text passed to a generic function or to a lambda is a text not seen
-     to the compiler, and the solver tries that reading second. And an `if` between two functions that take callbacks of different effects
+     absorbs. An `if` between two functions that take callbacks of different effects
      takes a callback within both their rows, for which the model had no type (`Ty.near`).
+     And a text that goes through a generic function or a lambda within an append is a
+     text not seen to the compiler: two programs, which the model still refuses and the
+     script lists for a reader.
      The last 48,000 of them (seeds 13000000 to 15015999, 16,000 from each million; half
-     of each order), judged by the model as the fifth left it: both accept 18,159, both
+     of each order), judged by the model as the fifth left it: both accept 18,158, both
      refuse 27,257, 16,476 have a run that leaves its row, as its requests are spelled, and
-     the compiler accepts none of those and none the model refuses. Of the 24,000 with paths both accept 8,768,
-     and 8,360 have such a run. These programs are weak evidence for the rules on
+     the compiler accepts none of those and one the model refuses, which is the second of
+     the two. Of the 24,000 with paths both accept 8,767, and 8,360 have such a run. These programs are weak evidence for the rules on
      appends, which the enumeration above tests: about one path program in ten has a
      function that appends to a parameter typed at a path.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run

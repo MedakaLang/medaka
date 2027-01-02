@@ -545,14 +545,16 @@ theorem ATm.none_den {a : ATm} (h : a.none = true) {δ : Nat → Auth} {x : Str}
     next text may make one.  The text `a/../x` begins with `a/`, and a path pattern asked
     of the two afterwards holds the one and not the other. -/
 def Pat.absorbs (p q : Pat) : Bool :=
-  p.covers q && match p, q with
+  p == q || p.covers q && match p, q with
     | .pre (_ :: _), .exact t | .pre (_ :: _), .pre t =>
       !Path.hasDots (Path.comps t) && (Path.split t).2 != ['.']
     | _, _ => true
 
 theorem Pat.absorbs_sound {p q : Pat} (h : p.absorbs q = true) (t : Str) (hd : q.den t) : p.den t := by
-  simp only [Pat.absorbs, Bool.and_eq_true] at h
-  exact Pat.covers_sound h.1 t hd
+  simp only [Pat.absorbs, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+  rcases h with h | h
+  · exact h ▸ hd
+  · exact Pat.covers_sound h.1 t hd
 
 /-- An authority with no pattern another of its patterns absorbs.  Of two that absorb
     each other, as two spellings of one path do, the first stays. -/
