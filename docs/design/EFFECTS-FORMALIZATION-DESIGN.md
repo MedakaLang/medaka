@@ -489,7 +489,8 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      the runtime holds such a read to the directory of its lead and not to the wider
      one its row may name.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
-   nightly on 20,000 programs from seeds no earlier night used.
+   nightly on 20,000 programs from seeds no earlier night used, and on 2,000 from fixed
+   seeds for a pull request that reaches the compiler or the model (no required check).
    - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,093,
      both refuse 12,513. 5,727 of the programs have a run that leaves its declared row,
      and the compiler accepts none of them. It accepts none that the model refuses. The
