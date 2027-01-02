@@ -1,0 +1,1337 @@
+{- | One function in every place a binding can stand: at the top level, in a
+   `where`, in a `let` and a `let rec`, in a local function of a local
+   function, and as the helper of an instance's method.
+
+   A local binding obeys the rules of a top-level one
+   (docs/design/LOCAL-BINDINGS-DESIGN.md), so a row of `cases` states one
+   answer and every position owes it: what the program prints, the codes
+   `medaka check` refuses it with, or the trap it stops at and the source text
+   the trap points at. `exceptions` lists the positions that answer otherwise
+   today, each with the reason and what owns it. An exception whose position
+   answers as its row does fails the test, so the list only falls.
+
+   The programs are rendered from the table into one directory. One `medaka
+   check` judges them all. Those it accepts are imported by one program that
+   prints every answer, which runs on the VM, natively and on Wasm. A trap
+   ends a process, so the programs that stop are picked by an argument, on the
+   VM and natively; a Wasm trap names no source text. -}
+
+import compiler_cli_test_support.{
+  boundedInTree,
+  boundedVerbsSeconds,
+  emitterBin,
+  wasmBuildArgv,
+  writeTree,
+}
+import list.{
+  get, head, last, lookup, partition, replicate, zip, reverse, sort, take,
+  unique
+}
+import path.{basename}
+import string as Str
+import string.{
+  contains,
+  drop,
+  indexOf,
+  join,
+  lines,
+  replaceAll,
+  split,
+  splitAt,
+  stripPrefix,
+  stripSuffix,
+  trim,
+  unlines,
+}
+import test.{
+  expectEqual,
+  expectNoFindings,
+}
+import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
+
+-- # The table
+
+data Position =
+  | Top
+  | Where
+  | Let
+  | LetRec
+  | Nested
+  | Method
+  deriving (Eq, Debug)
+
+positions : List Position
+positions = [Top, Where, Let, LetRec, Nested, Method]
+
+-- The position as the tail of a module's name.
+slug : Position -> String
+slug Top = "top"
+slug Where = "where"
+slug Let = "let"
+slug LetRec = "letrec"
+slug Nested = "nested"
+slug Method = "method"
+
+-- What a program does.  The codes of a refusal are sorted, each once; the text
+-- of a trap runs from the place it names to the end of the line.
+data Shows =
+  | Prints String
+  | Refused (List String)
+  | Traps String String
+  deriving (Eq, Debug)
+
+-- A binding as its clauses, or with the type written on it.
+data Def = Plain (List String) | Typed String String String
+
+-- The bindings under test, and the body of `f` that uses them.
+data Form = Form { defs : List Def, use : String }
+
+data Case = Case {
+  name : String,
+  -- declarations above `f`
+  pre : String,
+  params : String,
+  -- the arguments `f` is called with
+  call : String,
+  -- the context and the type of `f`, which a method's interface has to write
+  context : String,
+  type_ : String,
+  -- whether `f` has its signature in the other positions
+  signed : Bool,
+  form : Form,
+  -- the same at the top level, where a binding takes what it captures as arguments
+  atTop : Option Form,
+  -- the names and the declarations of a second module, which calls `f`
+  client : Option (String, String),
+  shows : Shows,
+}
+
+plain : String -> List Def -> String -> Shows -> Case
+plain name defs use shows = Case {
+  name = name,
+  pre = "",
+  params = "n",
+  call = "3",
+  context = "",
+  type_ = "Int -> Int",
+  signed = False,
+  form = Form { defs, use },
+  atTop = None,
+  client = None,
+  shows = shows,
+}
+
+lifted : List Def -> String -> Option Form
+lifted defs use = Some Form { defs, use }
+
+-- ## Dictionaries
+
+measure : String
+measure =
+  """
+  interface Size a where
+    size : a -> Int
+
+  impl Size Int where
+    size x = x
+
+  impl Size String where
+    size _ = 100
+  """
+
+-- A goal at a type no instance here has: the importer declares one.
+open_ : String
+open_ =
+  """
+  export interface Size a where
+    size : a -> Int
+
+  export impl Size Int where
+    size x = x
+  """
+
+-- A client's own type: an instance has to name one.
+own : String
+own = "data Own = Own\n\n"
+
+-- Two parameters, and no instance at a list.
+convert : String
+convert =
+  """
+  interface Conv a b where
+    conv : a -> b -> Int
+
+  impl Conv Int Char where
+    conv x _ = x
+
+  listConv : Conv a (List Int) => a -> Int
+  listConv x = conv x [1]
+  """
+
+dictionaries : List Case
+dictionaries = [
+  { plain "dict_one" [Plain ["g k = size k + 1"]] "g n" (Prints "4") |
+    pre = measure,
+  },
+  { plain "dict_one_typed" [Typed "g" "Size b => b -> Int" "k => size k + 1"] "g n" (Prints "4") |
+    pre = measure,
+  },
+  { plain "dict_several" [Plain ["g k j = (debug k, k < k, size j)"]] "g n \"s\"" (Prints "(\"3\", False, 100)") |
+    pre = measure,
+    type_ = "Int -> (String, Bool, Int)",
+  },
+  { plain "dict_several_typed" [Typed "g" "(Debug b, Ord b, Size c) => b -> c -> (String, Bool, Int)" "k j => (debug k, k < k, size j)"] "g n \"s\"" (Prints "(\"3\", False, 100)") |
+    pre = measure,
+    type_ = "Int -> (String, Bool, Int)",
+  },
+  { plain "dict_super_typed" [Typed "g" "Ord b => b -> Bool" "k => k == k"] "g n" (Prints "True") |
+    type_ = "Int -> Bool",
+  },
+  { plain "dict_recursive" [Plain ["g k j = if j == 0 then size k else size k + g k (j - 1)"]] "g n 2" (Prints "9") |
+    pre = measure,
+  },
+  { plain
+    "dict_mutual"
+    [
+      Plain ["g k j = if j == 0 then size k else h k (j - 1)"],
+      Plain ["h k j = if j == 0 then 0 - size k else g k (j - 1)"],
+    ]
+    "g n 3"
+    (Prints "-3") |
+    pre = measure,
+  },
+  { plain "dict_by_result" [Plain ["g k = (fromEntries [(k, 1)], k)"]] "fst (g n)" (Prints "fromList [(3, 1)]") |
+    pre = "import map.{Map}\n",
+    type_ = "Int -> Map Int Int",
+    signed = True,
+  },
+  { plain "dict_method_named" [Plain ["g = size"]] "g n" (Prints "3") |
+    pre = measure,
+  },
+  { plain "dict_of_enclosing" [Plain ["g k = size x + k"]] "g 1" (Prints "4") |
+    pre = measure,
+    params = "x",
+    context = "Size a",
+    type_ = "a -> Int",
+    signed = True,
+    atTop = lifted [Plain ["g x k = size x + k"]] "g x 1",
+  },
+  { plain "dict_of_enclosing_unsigned" [Plain ["g k = size x + k"]] "g 1" (Prints "4") |
+    pre = measure,
+    params = "x",
+    context = "Size a",
+    type_ = "a -> Int",
+    atTop = lifted [Plain ["g x k = size x + k"]] "g x 1",
+  },
+  { plain "dict_of_enclosing_and_own" [Plain ["g k = size x + size k"]] "g \"s\" + g 1" (Prints "107") |
+    pre = measure,
+    params = "x",
+    context = "Size a",
+    type_ = "a -> Int",
+    signed = True,
+    atTop = lifted [Plain ["g x k = size x + size k"]] "g x \"s\" + g x 1",
+  },
+  { plain "dict_super_of_enclosing" [Plain ["g y = x == y"]] "g x" (Prints "True") |
+    params = "x",
+    context = "Ord a",
+    type_ = "a -> Bool",
+    signed = True,
+    atTop = lifted [Plain ["g x y = x == y"]] "g x x",
+  },
+  { plain "dict_given_beside_instance" [Plain ["g k = conv x [k]"]] "g 1" (Prints "7") |
+    pre = convert ++ "\nimpl Conv Bool (List Int) where\n  conv _ _ = 7\n",
+    params = "x",
+    call = "True",
+    context = "Conv a (List Int)",
+    type_ = "a -> Int",
+    signed = True,
+    atTop = lifted [Plain ["g x k = conv x [k]"]] "g x 1",
+  },
+  -- The goal of `g` is more general than the given, and no instance here has its shape.
+  { plain "dict_given_from_importer" [Plain ["g k = conv x [k]"]] "g 1" (Prints "7") |
+    pre = replaceAll "interface" "export interface" convert,
+    params = "x",
+    call = "Own",
+    context = "Conv a (List Int)",
+    type_ = "a -> Int",
+    signed = True,
+    atTop = lifted [Plain ["g x k = conv x [k]"]] "g x 1",
+    client = Some (
+      "f, Conv",
+      "\{own}impl Conv Own (List Int) where\n  conv _ _ = 7\n",
+    ),
+  },
+  { plain "dict_given_otherwise_used" [Plain ["g k = conv x [k]"]] "g 'c'" (Refused ["T-MISSING-CONSTRAINT"]) |
+    pre = convert ++ "\nimpl Conv Int (List Int) where\n  conv _ _ = 7\n",
+    params = "x",
+    context = "Conv a (List Int)",
+    type_ = "a -> Int",
+    signed = True,
+    atTop = lifted [Plain ["g x k = conv x [k]"]] "g x 'c'",
+  },
+  { plain "dict_two_givens_choose" [Plain ["g k = conv x [k]"]] "g 1 + g 'c'" (Prints "9") |
+    pre =
+      convert
+        ++ "\nimpl Conv Bool (List Int) where\n  conv _ _ = 7\n"
+        ++ "\nimpl Conv Bool (List Char) where\n  conv _ _ = 2\n",
+    params = "x",
+    call = "True",
+    context = "(Conv a (List Int), Conv a (List Char))",
+    type_ = "a -> Int",
+    signed = True,
+    atTop = lifted [Plain ["g x k = conv x [k]"]] "g x 1 + g x 'c'",
+  },
+  -- Nothing here but the given has the shape, so the given says what `[]` holds.
+  { plain "dict_given_settles_typed" [Typed "g" "Conv b (List Int) => b -> Int" "k => conv k []"] "g x" (Prints "7") |
+    pre = replaceAll "interface" "export interface" convert,
+    params = "x",
+    call = "Own",
+    context = "Conv a (List Int)",
+    type_ = "a -> Int",
+    signed = True,
+    client = Some
+      (
+        "f, Conv",
+        "\{own}impl Conv Own (List Int) where\n  conv _ _ = 7\n",
+      ),
+  },
+  -- With two instances of the shape it does not.
+  { plain "dict_given_beside_instances_typed" [Typed "g" "Conv b (List Int) => b -> Int" "k => conv k []"] "g True" (Refused ["T-AMBIGUOUS-INSTANCE"]) |
+    pre =
+      convert
+        ++ "\nimpl Conv Bool (List Int) where\n  conv _ _ = 7\n"
+        ++ "\nimpl Conv Bool (List Char) where\n  conv _ _ = 2\n",
+  },
+  { plain "dict_undeclared_typed" [Typed "g" "b -> Int" "k => size k"] "g n" (Refused ["T-MISSING-CONSTRAINT"]) |
+    pre = measure,
+  },
+  { plain "dict_unused_unanswerable" [Plain ["g k = size [k]"]] "n" (Prints "3") |
+    pre = measure,
+  },
+  { plain "dict_unanswerable" [Plain ["g k = size [k]"]] "g x" (Refused ["T-NO-IMPL"]) |
+    pre = measure,
+    params = "x",
+    type_ = "a -> Int",
+    signed = True,
+  },
+  { plain "dict_from_importer" [Plain ["g k = size [k]"]] "g x" (Prints "41") |
+    pre = open_,
+    params = "x",
+    call = "Own",
+    context = "Size (List a)",
+    type_ = "a -> Int",
+    client =
+      Some ("f, Size", "\{own}impl Size (List Own) where\n  size _ = 41\n"),
+  },
+  { plain "dict_from_importer_recursive" [Plain ["g k j = if j == 0 then 0 else size [k] + g k (j - 1)"]] "g x 2" (Prints "82") |
+    pre = open_,
+    params = "x",
+    call = "Own",
+    context = "Size (List a)",
+    type_ = "a -> Int",
+    client =
+      Some ("f, Size", "\{own}impl Size (List Own) where\n  size _ = 41\n"),
+  },
+  { plain "dict_from_importer_two_types" [Plain ["g k = size [k]"]] "g x + g (Some x)" (Prints "42") |
+    pre = open_,
+    params = "x",
+    call = "Own",
+    context = "(Size (List a), Size (List (Option a)))",
+    type_ = "a -> Int",
+    client = Some
+      (
+        "f, Size",
+        "\{own}impl Size (List Own) where\n  size _ = 41\n\nimpl Size (List (Option Own)) where\n  size _ = 1\n",
+      ),
+  },
+  -- The instance here is at another effect row than the goal's.
+  { plain "dict_row_from_importer" [Plain ["g k = ask (_ => shout 1) k"]] "g x" (Prints "loud\n1") |
+    pre =
+      """
+        export interface Ask a b where
+          ask : a -> b -> <Stdout> Int
+
+        export impl Ask (Unit -> Int) Int where
+          ask h _ = h ()
+
+        shout : Int -> <Stdout> Int
+        shout k =
+          let _ = println "loud"
+          k
+        """,
+    params = "x",
+    call = "Own",
+    context = "Ask (Unit -> <Stdout> Int) a",
+    type_ = "a -> <Stdout> Int",
+    client = Some (
+      "f, Ask",
+      "\{own}impl Ask (Unit -> <Stdout> Int) Own where\n  ask h _ = h ()\n",
+    ),
+  },
+  { plain "dict_container_from_importer" [Plain ["g k = fromEntries [(k, 1)]"]] "g x" (Prints "fromList [(3, 1)]") |
+    params = "x",
+    context = "FromEntries t (a, Int)",
+    type_ = "a -> t",
+    client =
+      Some ("f", """
+        import map.{Map}
+
+        answerAs : Map Int Int
+        answerAs = f 3
+        """),
+  },
+]
+
+-- ## Recursion, two types, clauses
+
+perfect : String
+perfect = """
+  data Tree a = Leaf a | Node (Tree (a, a))
+  """
+
+shapes : List Case
+shapes = [
+  plain
+    "rec_self"
+    [Plain ["g k = if k == 0 then 1 else k * g (k - 1)"]]
+    "g n"
+    (Prints "6"),
+  plain
+    "rec_self_typed"
+    [Typed "g" "Int -> Int" "k => if k == 0 then 1 else k * g (k - 1)"]
+    "g n"
+    (Prints "6"),
+  { plain
+    "rec_mutual"
+    [
+      Plain ["even k = if k == 0 then True else odd (k - 1)"],
+      Plain ["odd k = if k == 0 then False else even (k - 1)"],
+    ]
+    "even n"
+    (Prints "False") |
+    type_ = "Int -> Bool",
+  },
+  plain
+    "rec_other_type"
+    [Plain ["g k x = if k == 0 then 0 else 1 + g (k - 1) [x]"]]
+    "g n True"
+    (Refused ["T-INFINITE-TYPE", "T-TYPE-MISMATCH"]),
+  plain
+    "rec_other_type_typed"
+    [
+      Typed
+        "g"
+        "Int -> b -> Int"
+        "k x => if k == 0 then 0 else 1 + g (k - 1) [x]",
+    ]
+    "g n True"
+    (Prints "3"),
+  { plain "rec_nested_data_typed" [Typed "g" "Tree b -> Int" "t => match t\n  Leaf _ => 0\n  Node u => 1 + g u"] "g (Node (Node (Leaf ((n, n), (n, n)))))" (Prints "2") |
+    pre = perfect,
+  },
+  plain
+    "rec_group_one_typed"
+    [
+      Typed "g" "Int -> b -> b" "k x => if h k then x else g (k - 1) x",
+      Plain ["h k = if k == 0 then True else g 0 True && g 0 'c' == 'd'"],
+    ]
+    "g n n"
+    (Prints "3"),
+  { plain "two_types" [Plain ["g x = [x]"]] "(g n, g True)" (Prints "([3], [True])") |
+    type_ = "Int -> (List Int, List Bool)",
+  },
+  { plain "two_types_typed" [Typed "g" "b -> List b" "x => [x]"] "(g n, g True)" (Prints "([3], [True])") |
+    type_ = "Int -> (List Int, List Bool)",
+  },
+  { plain "two_types_by_sibling" [Plain ["one x = [x]"], Plain ["g k = (one k, one True)"]] "g n" (Prints "([3], [True])") |
+    type_ = "Int -> (List Int, List Bool)",
+  },
+  { plain "two_types_by_earlier_sibling" [Plain ["g k = (one k, one True)"], Plain ["one x = [x]"]] "g n" (Prints "([3], [True])") |
+    type_ = "Int -> (List Int, List Bool)",
+  },
+  { plain "two_types_value" [Plain ["none = []"]] "(n :: none, True :: none)" (Prints "([3], [True])") |
+    type_ = "Int -> (List Int, List Bool)",
+  },
+  { plain "two_types_constrained" [Plain ["g x = size x"]] "g n + g \"s\"" (Prints "103") |
+    pre = measure,
+  },
+  { plain "numeral_two_types" [Plain ["two _ = 2"]] "(two () + n, two () * 1.5)" (Refused ["T-TYPE-MISMATCH"]) |
+    type_ = "Int -> (Int, Float)",
+  },
+  { plain "numeral_value_at_float" [Plain ["scale = 100"], Plain ["g k = k * scale"]] "g 1.5" (Refused ["T-TYPE-MISMATCH"]) |
+    type_ = "Int -> Float",
+  },
+  { plain "ref_two_types" [Plain ["cell = Ref None"]] "(!cell == Some n, !cell == Some True)" (Refused ["T-TYPE-MISMATCH"]) |
+    type_ = "Int -> (Bool, Bool)",
+  },
+  { plain "ref_general_typed" [Typed "cell" "Ref (Option b)" "Ref None"] "!cell == Some n" (Refused ["T-SIG-OVER-EXPANSIVE"]) |
+    type_ = "Int -> Bool",
+  },
+  plain
+    "too_general_typed"
+    [Typed "g" "b -> c" "x => x"]
+    "g n + 0"
+    (Refused ["T-TYPE-TOO-GENERAL"]),
+  plain
+    "wrong_type_typed"
+    [Typed "g" "Int -> Int" "k => debug k"]
+    "g n"
+    (Refused ["T-TYPE-MISMATCH"]),
+  { plain "guards" [Plain ["""
+        g k
+          | k > 2 = "big"
+          | k > 0 = "small"
+          | otherwise = "none"
+        """]] "g n" (Prints "\"big\"") |
+    type_ = "Int -> String",
+  },
+  { plain "clauses" [Plain ["g 0 _ = \"zero\"", "g _ True = \"yes\"", "g k False = debug k"]] "g 0 True ++ g n True ++ g n False" (Prints "\"zeroyes3\"") |
+    type_ = "Int -> String",
+  },
+  plain
+    "clauses_constructors"
+    [Plain ["g None = 0", "g (Some k) = k"]]
+    "g (Some n) + g None"
+    (Prints "3"),
+  plain
+    "clauses_typed"
+    [Typed "g" "Option Int -> Int" "k => match k\n  None => 0\n  Some j => j"]
+    "g (Some n) + g None"
+    (Prints "3"),
+]
+
+-- ## What a local binding takes from around it
+
+captures : List Case
+captures = [
+  { plain "capture_parameter" [Plain ["g k = k + n"]] "g 1" (Prints "4") |
+    atTop = lifted [Plain ["g n k = k + n"]] "g n 1",
+  },
+  { plain "capture_pattern" [Plain ["g k = k + a * b"]] "g 1" (Prints "7") |
+    params = "(a, Some b)",
+    call = "(2, Some 3)",
+    type_ = "(Int, Option Int) -> Int",
+    atTop = lifted [Plain ["g a b k = k + a * b"]] "g a b 1",
+  },
+  { plain "capture_in_guard" [Plain ["""
+            g k = match Some k
+              None => 0
+              Some a if a == n => 100
+              Some a => a
+            """]] "g 1 + g n" (Prints "101") |
+    atTop =
+      lifted
+        [
+          Plain [
+            """
+                g n k = match Some k
+                  None => 0
+                  Some a if a == n => 100
+                  Some a => a
+                """,
+          ],
+        ]
+        "g n 1 + g n n",
+  },
+  { plain "capture_sibling" [Plain ["base = n * 10"], Plain ["g k = k + base"]] "g 1" (Prints "31") |
+    atTop =
+      lifted [Plain ["base n = n * 10"], Plain ["g n k = k + base n"]] "g n 1",
+  },
+  { plain "capture_escapes" [Plain ["g k = k + n"]] "map g [1, 2]" (Prints "[4, 5]") |
+    type_ = "Int -> List Int",
+    atTop = lifted [Plain ["g n k = k + n"]] "map (g n) [1, 2]",
+  },
+  { plain "capture_partial" [Plain ["g k j = k * 100 + j * 10 + n"]] "map (g 1) [2]" (Prints "[123]") |
+    type_ = "Int -> List Int",
+    atTop = lifted [Plain ["g n k j = k * 100 + j * 10 + n"]] "map (g n 1) [2]",
+  },
+  { plain "capture_written_cell" [Plain ["g _ = cell := !cell + 1"]] "let _ = g () in let _ = g () in !cell" (Prints "5") |
+    params = "cell",
+    call = "(Ref 3)",
+    type_ = "Ref Int -> Int",
+    atTop =
+      lifted
+        [Plain ["g cell _ = cell := !cell + 1"]]
+        "let _ = g cell () in let _ = g cell () in !cell",
+  },
+  { plain "capture_in_recursion" [Plain ["g k = if k == 0 then n else m + g (k - 1)"]] "g 2" (Prints "13") |
+    params = "n m",
+    call = "3 5",
+    type_ = "Int -> Int -> Int",
+    atTop =
+      lifted
+        [Plain ["g n m k = if k == 0 then n else m + g n m (k - 1)"]]
+        "g n m 2",
+  },
+  { plain "capture_type" [Plain ["g k = [x, k]"]] "g x" (Prints "[3, 3]") |
+    params = "x",
+    type_ = "a -> List a",
+    signed = True,
+    atTop = lifted [Plain ["g x k = [x, k]"]] "g x x",
+  },
+  { plain "capture_type_typed" [Typed "g" "a -> List a" "k => [x, k]"] "g x" (Prints "[3, 3]") |
+    params = "x",
+    type_ = "a -> List a",
+    signed = True,
+    atTop = lifted [Typed "g" "a -> a -> List a" "x k => [x, k]"] "g x x",
+  },
+  { plain "capture_ties_new_name_typed" [Typed "g" "b -> List b" "k => [x]"] "g x" (Refused ["T-TYPE-TOO-GENERAL"]) |
+    params = "x",
+    type_ = "a -> List a",
+    signed = True,
+    atTop = lifted [Typed "g" "a -> b -> List b" "x k => [x]"] "g x x",
+  },
+]
+
+-- ## Effects and paths
+
+says : String
+says =
+  """
+  say : Int -> <Stdout> Int
+  say k =
+    let _ = println ("say " ++ debug k)
+    k
+  """
+
+store : String
+store =
+  """
+  effect Store Prefix
+
+  load : (path : String) -> <Store path> String
+  load path = "read " ++ path
+  """
+
+effects : List Case
+effects = [
+  { plain "effect_performs" [Plain ["g k = say k + 1"]] "g n" (Prints "say 3\n4") |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_performs_typed" [Typed "g" "Int -> <Stdout> Int" "k => say k + 1"] "g n" (Prints "say 3\n4") |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_undeclared_typed" [Typed "g" "Int -> Int" "k => say k + 1"] "g n" (Refused ["T-EFFECT-LEAK"]) |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_undeclared_outside" [Plain ["g k = say k + 1"]] "g n" (Refused ["T-EFFECT-LEAK"]) |
+    pre = says,
+    signed = True,
+  },
+  { plain "effect_of_argument" [Plain ["g h = h 1 + h 2"]] "g say + g (k => k)" (Prints "say 1\nsay 2\n6") |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_of_argument_typed" [Typed "g" "(Int -> <e> Int) -> <e> Int" "h => h 1 + h 2"] "g say + g (k => k)" (Prints "say 1\nsay 2\n6") |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_of_argument_pure_use" [Plain ["g h = h 1 + h 2"]] "g (k => k)" (Prints "3") |
+    signed = True,
+  },
+  { plain "effect_beyond_argument_typed" [Typed "g" "(Int -> <e> Int) -> <e> Int" "h => h (say 1)"] "g say" (Refused ["T-EFFECT-LAUNDER"]) |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_recursive" [Plain ["g h k = if k == 0 then 0 else h k + g h (k - 1)"]] "g say 2 + g (k => k) 2" (Prints "say 2\nsay 1\n6") |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_recursive_typed" [Typed "g" "(Int -> <e> Int) -> Int -> <e> Int" "h k => if k == 0 then 0 else h k + g h (k - 1)"] "g say 2 + g (k => k) 2" (Prints "say 2\nsay 1\n6") |
+    pre = says,
+    type_ = "Int -> <Stdout> Int",
+  },
+  { plain "effect_of_captured" [Plain ["g k = h k + 1"]] "g 1" (Prints "say 1\n2") |
+    pre = says,
+    params = "h",
+    call = "say",
+    type_ = "(Int -> <e> Int) -> <e> Int",
+    signed = True,
+    atTop = lifted [Plain ["g h k = h k + 1"]] "g h 1",
+  },
+  { plain "effect_names_enclosing_typed" [Typed "g" "Int -> <e> Int" "k => h k + 1"] "g 1" (Prints "say 1\n2") |
+    pre = says,
+    params = "h",
+    call = "say",
+    type_ = "(Int -> <e> Int) -> <e> Int",
+    signed = True,
+    atTop =
+      lifted
+        [Typed "g" "(Int -> <e> Int) -> Int -> <e> Int" "h k => h k + 1"]
+        "g h 1",
+  },
+  { plain "path_typed" [Typed "g" "(p : String) -> <Store p> String" "p => load p"] "g \"cfg/a\"" (Prints "\"read cfg/a\"") |
+    pre = store,
+    type_ = "Int -> <Store \"cfg/a\"> String",
+    signed = True,
+  },
+  { plain "path_outside_typed" [Typed "g" "Int -> <Store \"cfg/*\"> String" "_ => load \"etc/a\""] "g n" (Refused ["T-EFFECT-LEAK"]) |
+    pre = store,
+    type_ = "Int -> <Store> String",
+  },
+  { plain "path_outside" [Plain ["g _ = load \"etc/a\""]] "g n" (Refused ["T-EFFECT-LEAK"]) |
+    pre = store,
+    type_ = "Int -> <Store \"cfg/*\"> String",
+    signed = True,
+  },
+  { plain "path_captured" [Plain ["g _ = load root"]] "g ()" (Prints "\"read cfg\"") |
+    pre = store,
+    params = "root",
+    call = "\"cfg\"",
+    type_ = "(root : String) -> <Store root> String",
+    signed = True,
+    atTop = lifted [Plain ["g root _ = load root"]] "g root ()",
+  },
+  { plain "path_of_argument" [Plain ["g p = load p"]] "g root" (Prints "\"read cfg\"") |
+    pre = store,
+    params = "root",
+    call = "\"cfg\"",
+    type_ = "(root : String) -> <Store root> String",
+    signed = True,
+  },
+  { plain "path_recursive_typed" [Typed "g" "Int -> (r : String @Store*) -> <Store r> String" "k r => if k == 0 then load r else g (k - 1) \"\\{r}/a\""] "g 2 root" (Prints "\"read cfg/a/a\"") |
+    pre = store,
+    params = "root",
+    call = "\"cfg\"",
+    type_ = "(root : String @Store*) -> <Store root> String",
+    signed = True,
+  },
+  { plain "path_names_enclosing_typed" [Typed "g" "Unit -> <Store root> String" "_ => load root"] "g ()" (Prints "\"read cfg\"") |
+    pre = store,
+    params = "root",
+    call = "\"cfg\"",
+    type_ = "(root : String) -> <Store root> String",
+    signed = True,
+    atTop =
+      lifted
+        [
+          Typed
+            "g"
+            "(root : String) -> Unit -> <Store root> String"
+            "root _ => load root",
+        ]
+        "g root ()",
+  },
+]
+
+-- ## Loops, traps, names
+
+runs : List Case
+runs = [
+  plain
+    "loop_deep"
+    [Plain ["g k acc = if k == 0 then acc else g (k - 1) (acc + 1)"]]
+    "g 1500000 n"
+    (Prints "1500003"),
+  { plain "loop_captures" [Plain ["g k acc = if k == 0 then acc else g (k - step) (acc + n)"]] "g 1500000 0" (Prints "4500000") |
+    params = "n step",
+    call = "3 1",
+    type_ = "Int -> Int -> Int",
+    atTop =
+      lifted
+        [
+          Plain [
+            "g n step k acc = if k == 0 then acc else g n step (k - step) (acc + n)",
+          ],
+        ]
+        "g n step 1500000 0",
+  },
+  { plain
+    "loop_mutual"
+    [
+      Plain ["even k = if k == 0 then True else odd (k - 1)"],
+      Plain ["odd k = if k == 0 then False else even (k - 1)"],
+    ]
+    "even 1500000"
+    (Prints "True") |
+    type_ = "Int -> Bool",
+  },
+  plain
+    "loop_constrained"
+    [Plain ["g k acc = if k == 0 then acc else g (k - 1) (acc + 1)"]]
+    "g 1500000.0 n"
+    (Prints "1500003"),
+  plain
+    "trap_division"
+    [Plain ["g k = k / (k - 3)"]]
+    "g n"
+    (Traps "E-DIV-ZERO" "k / (k - 3)"),
+  { plain "trap_index" [Plain ["g k = xs[k]"]] "g 9" (Traps "E-INDEX-OOB" "xs[k]") |
+    params = "xs",
+    call = "[| 1, 2 |]",
+    type_ = "Array Int -> Int",
+    atTop = lifted [Plain ["g xs k = xs[k]"]] "g xs 9",
+  },
+  plain
+    "trap_no_clause"
+    [Plain ["g 1 = 1"]]
+    "g n"
+    (Traps "E-NONEXHAUSTIVE-MATCH" "g 1 = 1"),
+  plain
+    "trap_second_clause"
+    [Plain ["g None = 0", "g (Some k) = k / (k - 3)"]]
+    "g (Some n)"
+    (Traps "E-DIV-ZERO" "k / (k - 3)"),
+  { plain "trap_in_constrained" [Plain ["g k j = if size k == j then j / (j - 3) else 0"]] "g n 3" (Traps "E-DIV-ZERO" "j / (j - 3) else 0") |
+    pre = measure,
+  },
+  plain "name_of_prelude" [Plain ["map k = k * 2"]] "map n" (Prints "6"),
+  { plain "name_main" [Plain ["main k = k * 2"]] "main n" (Prints "6") |
+    atTop = lifted [Plain ["entry k = k * 2"]] "entry n",
+  },
+  { plain "name_of_top_level" [Plain ["other k = k * 2"]] "other n" (Prints "6") |
+    pre = """
+      other k = k * 1000
+
+      keep = other 1
+      """,
+    atTop = lifted [Plain ["another k = k * 2"]] "another n",
+  },
+  plain "name_of_parameter" [Plain ["g n = n * 2"]] "g 1 + n" (Prints "5"),
+  { plain "name_of_method" [Plain ["size k = k * 2"]] "size n" (Prints "6") |
+    pre = measure,
+    atTop = lifted [Plain ["twice k = k * 2"]] "twice n",
+  },
+  plain "name_of_own_type" [Typed "g" "g -> g" "g => g"] "g n" (Prints "3"),
+]
+
+cases : List Case
+cases = dictionaries ++ shapes ++ captures ++ effects ++ runs
+
+-- # Where a position answers otherwise
+
+data Exception = Exception {
+  rows : List String,
+  at : List Position,
+  gives : Shows,
+  -- the issue or the section that owns the difference
+  owner : String,
+  reason : String,
+}
+
+exceptions : List Exception
+exceptions = [
+  Exception {
+    rows = ["clauses"],
+    at = [Let, LetRec],
+    gives = Traps "E-NONEXHAUSTIVE-MATCH" "g 0 True ++ g n True ++ g n False",
+    owner = "docs/spec/SYNTAX.md",
+    reason = "each `let` is a binding of its own, and the later one shadows",
+  },
+  Exception {
+    rows = ["clauses_constructors"],
+    at = [Let, LetRec],
+    gives = Traps "E-NONEXHAUSTIVE-MATCH" "g None",
+    owner = "docs/spec/SYNTAX.md",
+    reason = "each `let` is a binding of its own, and the later one shadows",
+  },
+  Exception {
+    rows = ["guards"],
+    at = [Let, LetRec],
+    gives = Refused ["P-PARSE"],
+    owner = "docs/spec/SYNTAX.md",
+    reason = "a `let` takes no `|` guards",
+  },
+  Exception {
+    rows = [
+      "dict_mutual", "rec_mutual", "loop_mutual", "two_types_by_earlier_sibling"
+    ],
+    at = [Let, LetRec],
+    gives = Refused ["R-UNBOUND"],
+    owner = "docs/spec/SYNTAX.md",
+    reason = "a `let` binds one name, and only what follows it sees the name",
+  },
+  Exception {
+    rows = ["numeral_two_types"],
+    at = [Where, Nested, Method],
+    gives = Prints "(5, 3.0)",
+    owner = "docs/spec/SYNTAX.md, docs/spec/DICT-SEMANTICS.md §6.3 D3",
+    reason =
+      "a `where` function generalizes a numeral it answers; elsewhere it is an `Int`",
+  },
+  Exception {
+    rows = ["numeral_value_at_float"],
+    at = [Where, Nested, Method],
+    gives = Prints "150.0",
+    owner = "docs/spec/SYNTAX.md, docs/spec/DICT-SEMANTICS.md §6.3 D3",
+    reason =
+      "a sibling in a `where` fixes the type of a numeral; elsewhere it is an `Int`",
+  },
+  Exception {
+    rows = ["dict_unused_unanswerable"],
+    at = [Where, Let, LetRec, Nested, Method],
+    gives = Refused ["T-NO-IMPL"],
+    owner = "docs/spec/DICT-SEMANTICS.md §4.2 OD2",
+    reason =
+      "another module can use a top-level binding, and none can use a local one",
+  },
+  Exception {
+    rows = ["dict_unanswerable"],
+    at = [Top],
+    gives = Refused ["T-MISSING-CONSTRAINT"],
+    owner = "docs/spec/DICT-SEMANTICS.md §4.2 OD2",
+    reason =
+      "an unsigned top-level binding takes the goal into its type, so the use is judged",
+  },
+  Exception {
+    rows = ["dict_given_otherwise_used"],
+    at = [Method],
+    gives = Refused ["T-IMPL-TOO-SPECIFIC"],
+    owner = "compiler/DIAGNOSTIC-CODES-DESIGN.md",
+    reason =
+      "a method's context is its interface's, and the same refusal has a code of its own",
+  },
+  Exception {
+    rows = ["rec_other_type"],
+    at = [Let, LetRec],
+    gives = Refused ["T-INFINITE-TYPE"],
+    owner = "docs/design/LOCAL-BINDINGS-DESIGN.md, stage 3",
+    reason = "a group also reports what follows from the first error",
+  },
+  Exception {
+    rows = [
+      "rec_self_typed",
+      "rec_other_type_typed",
+      "rec_nested_data_typed",
+      "effect_recursive_typed",
+      "path_recursive_typed",
+    ],
+    at = [Let],
+    gives = Refused ["R-NONREC-VALUE-LET"],
+    owner = "docs/design/LOCAL-BINDINGS-DESIGN.md, stage 1",
+    reason = "`let g : T = …` is no recursion, and `let rec` takes no type",
+  },
+  Exception {
+    rows = ["rec_group_one_typed"],
+    at = [Let],
+    gives = Refused ["R-NONREC-VALUE-LET", "R-UNBOUND"],
+    owner = "docs/spec/SYNTAX.md",
+    reason = "a `let` binds one name, and only what follows it sees the name",
+  },
+  Exception {
+    rows = ["rec_other_type_typed", "rec_nested_data_typed"],
+    at = [Where, Nested, Method],
+    gives = Refused ["T-INFINITE-TYPE"],
+    owner = "docs/design/LOCAL-BINDINGS-DESIGN.md, stage 2",
+    reason = "the written type is not what the recursive call sees",
+  },
+  Exception {
+    rows = ["rec_group_one_typed"],
+    at = [Where, Nested, Method],
+    gives = Refused ["T-TYPE-MISMATCH"],
+    owner = "docs/design/LOCAL-BINDINGS-DESIGN.md, stage 2",
+    reason = "the written type does not free the rest of the group",
+  },
+  Exception {
+    rows = ["path_recursive_typed"],
+    at = [Where, Nested, Method],
+    gives = Refused ["T-AUTHORITY"],
+    owner = "issue #6286 (a local function loses a path bound), program 5",
+    reason = "the written type is not what the recursive call sees",
+  },
+  Exception {
+    rows = ["path_names_enclosing_typed"],
+    at = [Where, Let, Nested, Method],
+    gives = Refused ["R-UNBOUND-AUTHORITY"],
+    owner = "docs/design/LOCAL-BINDINGS-DESIGN.md, stage 2",
+    reason = "a local type cannot name a path of the enclosing signature",
+  },
+  Exception {
+    rows = ["trap_no_clause"],
+    at = [Let, LetRec],
+    gives = Traps "E-NONEXHAUSTIVE-MATCH" "g n",
+    owner = "issue #3692 (a runtime error without its place)",
+    reason = "the clause of a `let` function is a lambda, which keeps no place",
+  },
+  Exception {
+    rows = ["capture_ties_new_name_typed"],
+    at = [Where, Let, Nested, Method],
+    gives = Prints "[3]",
+    owner = "docs/design/LOCAL-BINDINGS-DESIGN.md, stage 2",
+    reason = "the type's new name became a type from around the binding",
+  },
+  Exception {
+    rows = ["ref_general_typed"],
+    at = [Where, Let, Nested, Method],
+    gives = Prints "False",
+    owner = "docs/design/LOCAL-BINDINGS-DESIGN.md, stage 2",
+    reason = "the binding is less general than its type says, without an error",
+  },
+]
+
+-- The traps a native build names no place for (#3692), by what they give.  One
+-- that gets its place fails the test.
+placeless : List Shows
+placeless = [
+  Traps "E-INDEX-OOB" "xs[k]",
+  Traps "E-NONEXHAUSTIVE-MATCH" "g n",
+  Traps "E-NONEXHAUSTIVE-MATCH" "g None",
+  Traps "E-NONEXHAUSTIVE-MATCH" "g 0 True ++ g n True ++ g n False",
+]
+
+-- # A program from a row
+
+data Program = Program { case : Case, at : Position, id : String }
+
+-- A typed binding has no `let rec` form, and a group of values nothing recursive.
+programs : List Program
+programs = do
+  case <- cases
+  at <- filter (stands case) positions
+  [Program { case = case, at = at, id = "\{case.name}_\{slug at}" }]
+
+stands : Case -> Position -> Bool
+stands case LetRec = all isPlainFunction case.form.defs
+stands _ _ = True
+
+isPlainFunction : Def -> Bool
+isPlainFunction (Plain (clause :: _)) = match split " = " (headLine clause)
+  left :: _ => contains " " left
+  [] => False
+isPlainFunction _ = False
+
+headLine : String -> String
+headLine text = optionOr "" (head (lines text))
+
+formAt : Program -> Form
+formAt program = match program.at
+  Top => optionOr program.case.form program.case.atTop
+  _ => program.case.form
+
+-- The module of `f`, and the one that calls it when that is another.
+modules : Program -> List (String, String)
+modules program =
+  let case = program.case
+  let body = unlines (case.pre :: hosted program)
+  match case.client
+    None => [("\{program.id}.mdk", "\{body}\n\{answer "(f \{case.call})"}")]
+    Some (names, decls) => [
+      ("\{program.id}.mdk", replaceAll "\nf " "\nexport f " body),
+      (
+        "\{program.id}_user.mdk",
+        "import \{program.id}.{\{names}}\n\n\{decls}\n\{clientAnswer case decls}",
+      ),
+    ]
+
+answer : String -> String
+answer value = """
+  export
+  answer _ = println (debug \{value})
+  """
+
+-- A client that fixes the type of the answer names it itself.
+clientAnswer : Case -> String -> String
+clientAnswer case decls =
+  if contains "answerAs" decls then
+    answer "answerAs"
+  else
+    answer "(f \{case.call})"
+
+-- `f` with the bindings of the form in their position.
+hosted : Program -> List String
+hosted program =
+  let case = program.case
+  let form = formAt program
+  let head = "f \{case.params} ="
+  let sig = if case.signed then [signature "f" case ""] else []
+  match program.at
+    Top => flatMap topDef form.defs ++ sig ++ ["\{head} \{form.use}"]
+    Where => sig ++ ["\{head} \{form.use}"] ++ whereOf 2 form
+    Nested =>
+      sig
+        ++ ["\{head} outer ()", "  where", "    outer _ = \{form.use}"]
+        ++ whereOf 6 form
+    Method =>
+      [
+          "interface Host h where",
+          "  \{signature "host" case "h -> "}",
+          "",
+          "data H = H",
+          "",
+          "impl Host H where",
+          "  host H \{case.params} = \{form.use}",
+        ]
+        ++ whereOf 4 form
+        ++ [""]
+        ++ sig
+        ++ ["\{head} host H \{case.params}"]
+    Let =>
+      sig ++ [head] ++ flatMap (letDef "let") form.defs ++ ["  \{form.use}"]
+    LetRec =>
+      sig ++ [head] ++ flatMap (letDef "let rec") form.defs ++ ["  \{form.use}"]
+
+signature : String -> Case -> String -> String
+signature name case receiver =
+  let context = if case.context == "" then "" else "\{case.context} => "
+  "\{name} : \{context}\{receiver}\{case.type_}"
+
+whereOf : Int -> Form -> List String
+whereOf n form =
+  indented n "where" ++ flatMap (def => whereDef (n + 2) def) form.defs
+
+whereDef : Int -> Def -> List String
+whereDef n (Plain clauses) = flatMap (indented n) clauses
+whereDef n (Typed name t value) = indented n "\{name} : \{t} = \{value}"
+
+topDef : Def -> List String
+topDef (Plain clauses) = flatMap (indented 0) clauses ++ [""]
+topDef (Typed name t value) = ["\{name} : \{t}", "\{name} = \{value}", ""]
+
+letDef : String -> Def -> List String
+letDef word (Plain clauses) = flatMap (c => indented 2 "\{word} \{c}") clauses
+letDef word (Typed name t value) =
+  indented 2 "\{word} \{name} : \{t} = \{value}"
+
+indented : Int -> String -> List String
+indented n text =
+  let pad = join "" (replicate n " ")
+  map (line => "\{pad}\{line}") (filter (/= "") (lines text))
+
+-- # What the programs do
+
+-- The codes of the refusals of each module, from the lines of one check.
+codesOf : String -> List (String, String)
+codesOf output = filterMap refusal (lines output)
+
+refusal : String -> Option (String, String)
+refusal line = do
+  rest <- stripPrefix "error: " line
+  file <- head (split ":" rest)
+  code <- stripSuffix "]" (optionOr "" (last (split "[" rest)))
+  Some (moduleOf file, code)
+
+moduleOf : String -> String
+moduleOf file =
+  let stem = optionOr file (stripSuffix ".mdk" (basename file))
+  optionOr stem (stripSuffix "_user" stem)
+
+-- The module that answers for the program.
+answering : Program -> String
+answering program =
+  if isSome program.case.client then "\{program.id}_user" else program.id
+
+expected : Program -> Shows
+expected program =
+  optionOr program.case.shows (map (e => e.gives) (exceptionFor program))
+
+stops : Program -> Bool
+stops program = match expected program
+  Traps _ _ => True
+  _ => False
+
+section : String
+section = "== "
+
+-- One program that prints the answer of each of [accepted] under its name.
+allMain : List Program -> String
+allMain accepted =
+  unlines
+    (map (p => "import \{answering p} as \{qualifier p}") accepted
+      ++ ["", "main ="]
+      ++ flatMap
+        (p => ["  println \"\{section}\{p.id}\"", "  \{qualifier p}.answer ()"])
+        accepted)
+
+-- One program that runs the one its argument names.
+trapsMain : List Program -> String
+trapsMain trapping =
+  unlines
+    (map (p => "import \{answering p} as \{qualifier p}") trapping
+      ++ ["", "main = match args ()"]
+      ++ map (p => "  [\"\{p.id}\"] => \{qualifier p}.answer ()") trapping
+      ++ ["  _ => println \"no such program\""])
+
+qualifier : Program -> String
+qualifier p = "P_\{p.id}"
+
+-- The text under each name of [output].
+sectionsOf : String -> List (String, String)
+sectionsOf output =
+  map
+    (part => match lines part
+      name :: rest => (trim name, trim (unlines rest))
+      [] => ("", ""))
+    (split "\n\{section}" "\n\{output}")
+
+-- The trap a run stopped at, with the source text at the place it names.
+trapOf : Program -> String -> Option Shows
+trapOf program err = do
+  line <- find (contains "runtime error [") (lines err)
+  (place, message) <- splitAround "runtime error [" line
+  (code, _) <- splitAround "]" message
+  if place == "" then Some (Traps code "") else placed program code place
+
+placed : Program -> String -> String -> Option Shows
+placed program code place = do
+  source <- lookup "\{program.id}.mdk" (modules program)
+  match reverse (split ":" place)
+    _ :: col :: row :: _ => do
+      r <- stringToInt row
+      c <- stringToInt col
+      text <- get (r - 1) (lines source)
+      Some (Traps code (drop c text))
+    _ => None
+
+splitAround : String -> String -> Option (String, String)
+splitAround mark text =
+  let at = indexOf mark text
+  map (n => (fst (splitAt n text), drop (n + Str.length mark) text)) at
+
+-- # Grading
+
+exceptionFor : Program -> Option Exception
+exceptionFor program =
+  find (e => elem program.case.name e.rows && elem program.at e.at) exceptions
+
+elem : Eq a => a -> List a -> Bool
+elem x xs = any (== x) xs
+
+-- What is wrong with [seen], the answer of [program] on [engine].
+grade : String -> (Program, Shows) -> Option String
+grade engine (program, seen) =
+  let owed = onEngine engine program.case.shows
+  let told = what => Some "\{program.id} on \{engine}: \{what}"
+  match exceptionFor program
+    None if seen == owed => None
+    None => told "\{debug seen}, and its row says \{debug owed}"
+    Some e if seen == onEngine engine e.gives => None
+    Some _ if seen == owed => told "as its row; take it out of `exceptions`"
+    Some e => told "\{debug seen}, and its exception says \{debug e.gives}"
+
+onEngine : String -> Shows -> Shows
+onEngine "native" (shows@(Traps code _))
+  | elem shows placeless = Traps code ""
+onEngine _ shows = shows
+
+-- An exception that says what its row says, or that names no program.
+idleExceptions : List String
+idleExceptions = do
+  e <- exceptions
+  row <- e.rows
+  at <- e.at
+  match find (p => p.case.name == row && p.at == at) programs
+    None => ["the exception \{row} at \{slug at} names no program"]
+    Some p if p.case.shows == e.gives =>
+      ["the exception \{row} at \{slug at} says what the row says"]
+    Some _ => []
+
+-- # Running them
+
+limitSeconds : Int
+limitSeconds = 600
+
+inTree : List String -> <IO> (String, List String)
+inTree args = (
+  "env",
+  [
+      "MEDAKA_ROOT=\{medakaRoot ()}",
+      "MEDAKA_EMITTER=\{emitterBin ()}",
+      medakaBin (),
+    ]
+    ++ args,
+)
+
+failureOf : String -> Result String (Int, String, String) -> List String
+failureOf _ (Ok (0, _, _)) = []
+failureOf what (Ok (code, _, err)) =
+  ["\{what} exited \{code}: \{lastLines err}"]
+failureOf what (Err e) = ["\{what}: \{e}"]
+
+lastLines : String -> String
+lastLines text = unlines (reverse (take 12 (reverse (lines text))))
+
+findings : String -> <Exec, IO> Result String (List String)
+findings dir = do
+  writeTree dir (flatMap modules programs)
+  (code, out, err) <- boundedInTree limitSeconds (medakaBin ()) ["check", dir]
+  let refused = codesOf "\{out}\n\{err}"
+  when (code /= 1) (Err "`medaka check` exited \{code}: \{lastLines err}")
+  let (bad, accepted) = partition (p => isSome (lookup p.id refused)) programs
+  let verdicts =
+    map
+      (p => (
+        p,
+        Refused (sort (unique (map snd (filter (r => fst r == p.id) refused)))),
+      ))
+      bad
+  let (trapping, answering) = partition stops accepted
+  writeTree dir [
+    ("all_answers.mdk", allMain answering),
+    ("all_traps.mdk", trapsMain trapping),
+  ]
+  let printed = answersOf dir answering
+  let traps = trapsOf dir trapping
+  Ok (filterMap (grade "every engine") verdicts ++ printed ++ traps)
+
+-- What each of [programs] prints, on the three engines.
+answersOf : String -> List Program -> <Exec, IO> List String
+answersOf dir answering =
+  let source = "\{dir}/all_answers.mdk"
+  let traps = "\{dir}/all_traps.mdk"
+  let builds = boundedVerbsSeconds limitSeconds [
+    inTree ["run", source],
+    inTree ["build", source, "-o", "\{dir}/all_answers"],
+    inTree ["build", traps, "-o", "\{dir}/all_traps"],
+    ("env", wasmBuildArgv source "\{dir}/all_answers.wasm"),
+  ]
+  match builds
+    [vm, native, trapBuild, wasm] =>
+      failureOf "the native build" native
+        ++ failureOf "the native build of the traps" trapBuild
+        ++ failureOf "the Wasm build" wasm
+        ++ gradeRun answering "the VM" vm
+        ++ gradeRun
+          answering
+          "native"
+          (boundedVerbSeconds limitSeconds "\{dir}/all_answers" [])
+        ++ gradeRun
+          answering
+          "Wasm"
+          (boundedVerbSeconds limitSeconds "node" [
+            "\{medakaRoot ()}/test/wasm/run.js",
+            "\{dir}/all_answers.wasm",
+          ])
+    _ => ["a spawn is missing"]
+
+-- A run that stopped is a finding of its own, and what it printed is graded.
+gradeRun : List Program ->
+  String ->
+  Result String (Int, String, String) ->
+  List String
+gradeRun answering engine outcome =
+  let printed = match outcome
+    Ok (_, out, _) => sectionsOf out
+    Err _ => []
+  failureOf "the run on \{engine}" outcome
+    ++ filterMap
+      (p => match lookup p.id printed
+        Some text => grade engine (p, Prints text)
+        None => Some "\{p.id} on \{engine}: printed nothing")
+      answering
+
+trapsOf : String -> List Program -> <Exec, IO> List String
+trapsOf dir trapping =
+  let rows =
+    flatMap
+      (p => [
+        ("the VM", p, inTree ["run", "\{dir}/all_traps.mdk", p.id]),
+        ("native", p, ("\{dir}/all_traps", [p.id])),
+      ])
+      trapping
+  let ran = boundedVerbsSeconds limitSeconds (map ((_, _, row) => row) rows)
+  filterMap
+    (((engine, p, _), outcome) => match outcome
+      Ok (_, _, err) => match trapOf p err
+        Some seen => grade engine (p, seen)
+        None => Some "\{p.id} on \{engine}: names no trap: \{err}"
+      Err e => Some "\{p.id} on \{engine}: \{e}")
+    (zip rows ran)
+
+test "a binding answers alike wherever it stands" =
+  withScratchDir (dir => expectNoFindings "binding positions" (findings dir))
+
+test "every exception names a program that its row speaks for" =
+  expectEqual [] idleExceptions
