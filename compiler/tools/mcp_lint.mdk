@@ -2,14 +2,14 @@
 -- files, as `medaka lint --json` makes them.
 
 import driver.diag_json.{cjAllToJson}
-import driver.diagnostic_value.{FileDiags(..)}
 import json.{Json}
 import tools.lint.{
-  Finding, LintedSource, mergeProjectIntoTriples, splitLintNames,
-  StdlibIndexError(..), indexForRun, StdlibIndex
+  Finding, LintedSource, mergeProjectIntoTriples, splitLintNames, indexForRun,
+  StdlibIndex, PackageSplit(..), splitByPackages
 }
 import tools.lint_cmd.{
-  lintFilesToDiagQuads, lintRunOf, projectJsonFindings, dropQuadParse
+  faultEntry, lintFilesToDiagQuads, lintRunOf, projectJsonFindings,
+  dropQuadParse
 }
 import tools.lsp_message.{fieldStr}
 import tools.mcp_reply.{
@@ -70,22 +70,14 @@ lintReadable paths args =
   -- at most once per REQUEST, not per path (see lintPathsToDiagQuads) — and
   -- not at all when no index reader is active for these paths (see
   -- `indexForRun`).
-  let indexResult = indexForRun False only disable paths
-  match indexResult
+  let PackageSplit { lintable, refused } = splitByPackages paths
+  let faulty = map (faultEntry << fst) refused
+  match indexForRun False only disable lintable
     Err faults =>
-      failed
-        (DiagnosticFiles
-          (cjAllToJson
-            (map
-              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
-                path = path,
-                source = source,
-                diags = [diagnostic],
-              })
-              faults)))
+      failed (DiagnosticFiles (cjAllToJson (faulty ++ map faultEntry faults)))
     Ok idx =>
-      let quads = lintPathsToDiagQuads idx disable only deny paths
+      let quads = lintPathsToDiagQuads idx disable only deny lintable
       let perFile = map dropQuadParse quads
       let cross = projectMcpFindings idx disable only deny quads
-      let merged = mergeProjectIntoTriples cross perFile
-      succeeded (DiagnosticFiles (cjAllToJson merged))
+      let found = cjAllToJson (faulty ++ mergeProjectIntoTriples cross perFile)
+      (if isEmpty faulty then succeeded else failed) (DiagnosticFiles found)

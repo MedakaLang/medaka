@@ -15,7 +15,8 @@ import driver.diagnostic_value.{
 import driver.diag_text.{ppDiagOrBare, ppDiagCliSrc}
 import driver.diag_json.{cjAllToJson}
 import tools.lint.{
-  StdlibIndex, StdlibIndexError(..), indexForRun, allRuleNames, splitLintNames
+  StdlibIndex, StdlibIndexError, indexForRun, allRuleNames, splitLintNames,
+  PackageSplit(..), splitByPackages
 }
 import tools.lint_cache.{storeEntries}
 import tools.lint_changed.{ChangedTargets(..), changedTargets, lintChanged}
@@ -28,7 +29,7 @@ import tools.lint_cmd.{
   renderRuleRowsText, rulesPageMarkdown, rulesReferenceMarkdown, selectRuleRows,
   runLintJsonCmd, lintFilesToDiagTriples, baselineFileCodes, runProjectReport,
   resolveLintTargets, lintFilesGo, LintRun(..), BaselineSource(..), lintRunOf,
-  inactiveInternalRuleUse, settingsFault
+  inactiveInternalRuleUse, settingsFault, faultEntry, namedPaths
 }
 import support.cli_targets.{lintTargetExists}
 
@@ -264,8 +265,8 @@ runLintTargets a =
   let exemptArg = flagValue "--exempt" a
   let fileArgs = a.positionals
   assertLintTargetsExist fileArgs
-  let changed = lintChangedTargets a
-  let files = match changed
+  let asked = lintChangedTargets a
+  let named = match asked
     Some targets => targets.ctLinted
     None => resolveLintTargets fileArgs
   -- C3 (docs/ops/CLI-CONFORMANCE.md §3): `lint`'s empty-target cell was the
@@ -276,12 +277,22 @@ runLintTargets a =
   -- that its target set was empty too, and an error on stderr leaves stdout's
   -- one-JSON-document rule intact (C4).
   -- A change that touches no `.mdk` file is a clean answer, not a mistyped target.
-  if isNone changed then assertLintTargetsNonEmpty files
-  assertSettingsRead files
+  if isNone asked then assertLintTargetsNonEmpty named
+  -- A baseline stands for every file it was asked of, so one of them left out
+  -- refuses it.
+  let PackageSplit { lintable = files, refused } =
+    if isSome writeBaselineArg then
+      PackageSplit { lintable = named, refused = [] }
+    else
+      splitByPackages named
+  let changed = map (targets => { targets | ctLinted = files }) asked
+  each (reportRefused jsonMode) refused
+  let faulty = map (faultEntry << fst) refused
+  assertSettingsRead named
   assertInternalRulesReachable
     (flag "--internal" a)
     (onlyNames ++ denyNames)
-    files
+    named
   -- The declaration index the rules query: the stdlib's rows, and the
   -- project's too when a project rule is active.  Built at most ONCE per
   -- `medaka lint` invocation and threaded down — a rule's `check` is pure, and
@@ -297,20 +308,9 @@ runLintTargets a =
   match indexResult
     Err faults =>
       if jsonMode then
-        putStr
-          (cjAllToJson
-            (map
-              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
-                path = path,
-                source = source,
-                diags = [diagnostic],
-              })
-              faults))
+        putStr (cjAllToJson (faulty ++ map faultEntry faults))
       else
-        each
-          ((StdlibIndexError { path, source, diagnostic }) =>
-            ePutStrLn (lintIndexErrorText source path diagnostic))
-          faults
+        each (ePutStrLn << lintIndexErrorText) faults
       stageExit 1
     Ok stdlibIdx =>
       runLintWithIndex
@@ -320,18 +320,30 @@ runLintTargets a =
         onlyNames
         denyNames
         fixMode
-        (if jsonMode then JsonReport else TextReport)
+        (if jsonMode then JsonReport faulty else TextReport)
         baselineArg
         writeBaselineArg
         exemptArg
         changed
         files
+  if not (isEmpty refused) then stageExit 1
 
 -- A package fault found for the linted paths prints as `medaka check` prints it.
-lintIndexErrorText : String -> String -> Diag -> String
-lintIndexErrorText source path d = ppDiagOrBare (ppDiagCliSrc source path) d
+lintIndexErrorText : StdlibIndexError -> String
+lintIndexErrorText fault =
+  ppDiagOrBare (ppDiagCliSrc fault.source fault.path) fault.diagnostic
 
-data ReportFormat = TextReport | JsonReport deriving (Eq)
+-- What a project whose packages are invalid keeps from being linted, after its fault;
+-- the fault itself is in the document of a `--json` report.
+reportRefused : Bool -> (StdlibIndexError, List String) -> <IO> Unit
+reportRefused jsonMode (fault, paths) =
+  if not jsonMode then ePutStrLn (lintIndexErrorText fault)
+  ePutStrLn
+    "medaka lint: not linted, since the packages of the project are not valid (\{fault.path}): \{namedPaths paths}"
+
+-- How a run reports; a `--json` document opens with the entries it is given.
+-- lint-disable-next-line rule-clone-type
+data ReportFormat = TextReport | JsonReport (List FileDiags)
 
 runLintWithIndex : StdlibIndex ->
   Args ->
@@ -370,13 +382,12 @@ runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode format bas
       cwd
       (optionOr "" writeBaselineArg)
       files
-  else if format == JsonReport then
-    runLintJsonCmd run files
-  else match changed
-    Some targets =>
+  else match (format, changed)
+    (JsonReport faulty, _) => runLintJsonCmd run faulty files
+    (TextReport, Some targets) =>
       let cacheCtx = lintCacheCtx (flag "--cache" a) False
       if lintChanged run cacheCtx targets then stageExit 1
-    None => reportTargets run a files
+    (TextReport, None) => reportTargets run a files
 
 -- The text report of the files a run names, or `--fix` over them.
 reportTargets : LintRun -> Args -> List String -> <IO> Unit
