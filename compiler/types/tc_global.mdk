@@ -1565,7 +1565,6 @@ globalCoherenceConflict mctx reach env =
     CohScan hard soft => (hard, soft)
 
 -- The same over the graph [mctx] belongs to.
-export
 graphCoherenceConflict : ModuleCtx -> (Option CohFinding, Option CohFinding)
 graphCoherenceConflict mctx =
   let envs = mctx.mcGraph.declEnvsRef.value

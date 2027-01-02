@@ -1,3 +1,4 @@
+attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
 calleeNumObls : ModuleCtx -> Int -> Int -> List UObligation
 checkCoherence : ModuleCtx -> ImplEnv -> Int -> Unit
 checkGradedImplHead : ModuleCtx -> String -> Ty -> List Kind -> Unit

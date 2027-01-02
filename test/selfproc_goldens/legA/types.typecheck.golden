@@ -6,7 +6,6 @@ ambiguousImports : List (String, (Option String, a)) -> Map String Unit
 ambiguousImportsGo : List (String, (Option String, a)) -> Map String String -> Map String Unit -> Map String Unit
 asyncDriverFindings : ModuleCtx -> Option String -> String -> List Decl -> Scheme -> List ModDiags -> List DrainFinding
 asyncDriverUse : ModuleCtx -> PubScheme -> Mono -> Unit
-attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
 attachDrainFindings : List DrainFinding -> List ModDiags -> List ModDiags
 autoPrintEvidence : ModuleCtx -> String -> ScopeId -> IfaceRef -> Mono -> EvId
 autoPrintWanted : ModuleCtx -> Bool -> Option String -> List DrainFinding -> List ModDiags -> List Decl -> List (String, List Decl) -> (List DrainFinding, Option EvId)
