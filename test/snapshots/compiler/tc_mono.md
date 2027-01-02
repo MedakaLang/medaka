@@ -1,5 +1,5 @@
 # META
-source_lines=2548
+source_lines=2557
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1688,6 +1688,15 @@ monoHasAuthority m = match normalize m
   TFun a _ b => monoHasAuthority a || monoHasAuthority b
   TVar _ | TCon _ _ | TRigid _ | TEff _ => False
 
+-- Whether a type holds more than a shape: a qualifier, an index or a function, each of
+-- which a value of the shape can differ in.
+export
+holdsIndex : Mono -> Bool
+holdsIndex m = match normalize m
+  TQual _ _ | TAuth _ | TEff _ | TFun _ _ _ => True
+  TApp a b => holdsIndex a || holdsIndex b
+  TVar _ | TCon _ _ | TRigid _ => False
+
 -- What a goal vector's authorities owe the vector its evidence was built at
 -- (EFFECTS-SEMANTICS §6.9), position by position.  Evidence holds at its own
 -- full type, so wherever either side is qualified the other is the same
@@ -3008,6 +3017,8 @@ rowKeyNaming nameOf row =
 (DFunDef false "monoHasQualifier" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TQual" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig true "monoHasAuthority" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasAuthority" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (POr (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild)) () (EVar "False"))))
+(DTypeSig true "holdsIndex" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "holdsIndex" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (POr (PCon "TQual" PWild PWild) (PCon "TAuth" PWild) (PCon "TEff" PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "holdsIndex") (EVar "a")) (EApp (EVar "holdsIndex") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild)) () (EVar "False"))))
 (DTypeSig true "qualifierDebtsOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
 (DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EBinOp "++" (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EVar "indexDebts") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (EVar "evidence")) (EVar "goals")))))
 (DTypeSig false "indexDebts" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
@@ -3659,6 +3670,8 @@ rowKeyNaming nameOf row =
 (DFunDef false "monoHasQualifier" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TQual" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig true "monoHasAuthority" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasAuthority" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (POr (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild)) () (EVar "False"))))
+(DTypeSig true "holdsIndex" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "holdsIndex" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (POr (PCon "TQual" PWild PWild) (PCon "TAuth" PWild) (PCon "TEff" PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "holdsIndex") (EVar "a")) (EApp (EVar "holdsIndex") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild)) () (EVar "False"))))
 (DTypeSig true "qualifierDebtsOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
 (DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EBinOp "++" (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EVar "indexDebts") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (EVar "evidence")) (EVar "goals")))))
 (DTypeSig false "indexDebts" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "QualifierDebt")))))

@@ -34,7 +34,8 @@ import types.tc_diag_text.{
   implTupleHeadKindMsg, methodBodyLaunderMsg, methodBodySubject,
   missingImplMethodMsg, narrowsImplHeadMsg, pinsTyvarMsg, superContextNoImplMsg,
   superContextUndeclaredMsg, undecidedPredicateMsg, undeclaredImplPredicateMsg,
-  undeclaredImplPrerequisiteMsg, orphanImplMsg
+  undeclaredImplPrerequisiteMsg, orphanImplMsg, prependConflict, foundIn,
+  prependIncomparable
 }
 import types.tc_malformed_heads.{openedHead}
 import types.tc_signatures.{declareRigidVars}
@@ -127,7 +128,8 @@ import types.tc_decls.{
   SigScheme(..)
 }
 import types.tc_impl_match.{
-  CohSweep(..), HeadVarRoot(..), MStep(..), CohImpl(..), CohScan(..)
+  CohSweep(..), HeadVarRoot(..), MStep(..), CohFinding(..), CohImpl(..),
+  CohScan(..)
 }
 import types.tc_vars.{
   enterLevel, closeDeclared, escapedVariables, freshTvMap, poisonVars
@@ -176,7 +178,7 @@ import support.ordmap.{
   OrdMap
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..), Behind(..)}
+import types.publish.{TcDiag(..), Behind(..), ModDiags(..)}
 import support.util.{
   preludeModuleId,
   allList,
@@ -900,7 +902,12 @@ cohKeepHard sweep (e1@(CohImpl _ xs mid1 _)) (CohImpl _ ys mid2 _) (scan@(CohSca
   -- A pair the sweep does not own contributes nothing: it is not incomparable either.
   | isSome hard || not (cohHardInScope sweep mid1 mid2) = scan
   | otherwise =
-    CohScan (Some (cohHardMsg e1 xs ys mid1 mid2, cohImplLoc e1)) soft
+    CohScan (Some (cohFound e1 (cohHardMsg e1 xs ys mid1 mid2))) soft
+
+-- The finding [message] about [e], the impl it names first.
+cohFound : CohImpl -> String -> CohFinding
+cohFound (CohImpl _ _ mid at) message =
+  CohFinding { cfModule = mid, cfMessage = message, cfAt = at }
 
 -- Classify an overlapping pair that is not HARD.  A strict specialization either way is
 -- coherent (most-specific-wins ranks it) and contributes nothing.  With neither, the two
@@ -920,10 +927,10 @@ cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (
     CohScan
       (cohKeepFirst
         hard
-        (Some (
-          cohUnrelatedMsg (cohImplIfaceName e1) xs ys mid1 mid2,
-          cohImplLoc e1,
-        )))
+        (Some
+          (cohFound
+            e1
+            (cohUnrelatedMsg (cohImplIfaceName e1) xs ys mid1 mid2))))
       soft
   | ranked e1 e2 = CohScan hard soft
   | otherwise =
@@ -931,17 +938,17 @@ cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (
       hard
       (cohKeepFirst
         soft
-        (Some (
-          cohIncomparableMsg (cohImplIfaceName e1) xs ys mid1 mid2,
-          cohImplLoc e1,
-        )))
+        (Some
+          (cohFound
+            e1
+            (cohIncomparableMsg (cohImplIfaceName e1) xs ys mid1 mid2))))
 
 -- Which sweep OWNS a soft (⊑-incomparable) pair.  Two sweeps run over overlapping
 -- inputs: `checkCoherence` over ONE module's own impls and `globalCoherenceConflict`
 -- over every user module's impls (real mids).  A pair
 -- whose two impls live in the SAME module is seen by BOTH — the per-module one with a
--- real span, the global one span-less (#414) — so recording it in both makes
--- `run`/`build` print it TWICE where `check` prints it once.  The global sweep's
+-- span of its own — so recording it in both makes `run`/`build` print it twice where
+-- `check` prints it once.  The global sweep's
 -- unique contribution is the pair that SPANS two modules, which no per-module sweep
 -- can see; that is the only soft pair it should claim.
 --
@@ -1075,9 +1082,6 @@ cohImplIface (CohImpl i _ _ _) = i
 cohImplIfaceName : CohImpl -> String
 cohImplIfaceName e = (cohImplIface e).irName
 
-cohImplLoc : CohImpl -> Option Loc
-cohImplLoc (CohImpl _ _ _ l) = l
-
 -- push the SOFT (condition-(a)-only) coherence finding onto the typecheck WARNING
 -- channel.  `matchWarnings`, NOT `recordTypeError` with severity 2 — see
 -- `matchWarnings`' own note: `recordTypeError` arms `typeErrorsSticky` (aborts
@@ -1131,14 +1135,15 @@ checkCoherence mctx env cur = match (cohScan
       else
         filterList sharesIface (cohPreludeRows env)
 
-cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
+cohPushHard : ModuleCtx -> Option CohFinding -> Unit
 cohPushHard _mctx None = ()
-cohPushHard mctx (Some (msg, loc)) =
-  pushTypeErrorAt mctx TConflictingImpl loc msg
+cohPushHard mctx (Some found) =
+  pushTypeErrorAt mctx TConflictingImpl found.cfAt found.cfMessage
 
-cohPushSoft : ModuleCtx -> Option (String, Option Loc) -> Unit
+cohPushSoft : ModuleCtx -> Option CohFinding -> Unit
 cohPushSoft _mctx None = ()
-cohPushSoft mctx (Some (msg, loc)) = pushCoherenceWarning mctx loc msg
+cohPushSoft mctx (Some found) =
+  pushCoherenceWarning mctx found.cfAt found.cfMessage
 
 -- ── the superinterface rule for impl declarations (DICT-SEMANTICS §3 W-super) ──
 -- Checks each impl in [userDecls] against every direct super of its interface; see
@@ -1532,26 +1537,11 @@ phantomMethodMsg ifaceName typarams (CeMethod { cmName = mname, cmType = mty }) 
 -- prelude's rows, and the one-entry-per-definition property is `ieRows`' by
 -- construction (imports copy no rows either).
 --
--- the first cross-module coherence conflict of EACH CLASS (if any) as bare messages
--- — `(hard, soft)`, the same split `checkCoherence` reports, so the cross-module path
--- demotes the ⊑-incomparable class exactly as the per-module one does.
--- Callers that thread errs as a VALUE (`checkModulesEntryFromDiags`) prepend these
--- themselves,
--- rather than relying on the typeErrors ref (cleared per-module by `freshModuleCtx`).
---
--- #414: this deliberately DROPS the blame-span `cohScan` returns.
--- Both consumers attach the diagnostic to the ENTRY module, but the span belongs to
--- whichever module declares the offending impl — and the `--json`/human renderers
--- key a diagnostic's file by the GROUP it is filed under, NOT by the filename
--- inside its own `Loc`.  Attaching a foreign span therefore renders a caret at that
--- line/col in the WRONG file.  Measured, with the impl 40 lines into a dependency:
---     ./main.mdk:42:7: Conflicting `impl C`. Defined in amod and bmod
--- — main.mdk is 5 lines long, so the caret block cannot even render.  That is worse
--- than the file-start default: a confidently wrong location beats an obviously
--- fabricated one only at misleading the reader.  The cross-module wording already
--- names BOTH owning modules, which is the locating information that actually helps
--- here.  Attaching a real span needs the renderers to honour `Loc`'s own filename
--- (a driver/diagnostics.mdk change, well beyond an S3 caret fix).
+-- the first cross-module coherence conflict of each class (if any) — `(hard, soft)`,
+-- the same split `checkCoherence` reports, so the cross-module path demotes the
+-- ⊑-incomparable class exactly as the per-module one does.  The caller puts each on the
+-- list of its own module (`cfModule`): a renderer takes a diagnostic's file from the
+-- list it is on, not from its `Loc`.
 -- The input is the whole-graph `IE`, prelude carved out.
 --
 -- Order matters, because `cohScanInner` keeps the first pair per class over a
@@ -1565,21 +1555,38 @@ phantomMethodMsg ifaceName typarams (CeMethod { cmName = mname, cmType = mty }) 
 globalCoherenceConflict : ModuleCtx ->
   OrdMap (OrdMap Unit) ->
   ImplEnv ->
-  (Option String, Option String)
+  (Option CohFinding, Option CohFinding)
 globalCoherenceConflict mctx reach env =
   match (cohScan
     (CohSweepGlobal reach)
     (cohRanked mctx env)
     (reverse (map (cohImplOfRow mctx) (cohRowsOf env)))
     [])
-    CohScan hard soft => (map fst hard, map fst soft)
+    CohScan hard soft => (hard, soft)
 
 -- The same over the graph [mctx] belongs to.
-export
-graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
+graphCoherenceConflict : ModuleCtx -> (Option CohFinding, Option CohFinding)
 graphCoherenceConflict mctx =
   let envs = mctx.mcGraph.declEnvsRef.value
   globalCoherenceConflict mctx envs.deReach envs.deImpls
+
+-- The whole-graph coherence verdict, each half on the list of the module it is in —
+-- the tail `driveGraphK` (typecheck.mdk) ends with.  A half in no module of [perMod] would be lost, so
+-- it is a bug here: the sweep reads the impls of these modules alone.
+export
+attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
+attachCoherenceConflict mctx perMod = match graphCoherenceConflict mctx
+  (None, None) => perMod
+  (hard, soft) =>
+    let onto row = { row |
+      errors = prependConflict (foundIn row.modId hard) row.errors,
+      warnings = prependIncomparable (foundIn row.modId soft) row.warnings,
+    }
+    let isHeld f = anyList (row => row.modId == f.cfModule) perMod
+    if all isHeld hard && all isHeld soft then
+      map onto perMod
+    else
+      panic "an impl conflict is in a module with no diagnostics list"
 
 -- True for a DImpl whose head types carry NO type variable (a monomorphic receiver like
 -- `Eq Outer` / `Debug (List Int)`); False for a parametric head (`Eq (List a)`) and every

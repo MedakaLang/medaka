@@ -115,6 +115,11 @@ A failed edit says where the old text nearly is: the lines of each occurrence wh
 there are several, and when there is none the line where its first lines are and the
 first line that differs. Read that before reading the file again.
 
+After an edit under `compiler/` or `stdlib/`, each run prints one more line on standard
+error, `warning: this ./medaka was built from …`. An edit script's result does not depend
+on it, so go on, and rebuild before a run whose answer you judge. Do not send standard
+error to `/dev/null`: a failed edit says why there.
+
 Quote text taken from a file as `r#"..."#`. Everything between `r#"` and `"#` is the
 text: nothing is an escape, every space and line break is kept, and quotes of any
 number may be in it or end it. Two things to know:

@@ -5,6 +5,7 @@ annotTail : Expr -> ParserE <> Expr
 annotTy : ParserE <> Ty
 annotatedParamFail : PFail -> PFail
 annotatedParamMsg : String -> String
+atomParamFor : String -> Token -> ParserE <> EffParamTy
 authJoinTail : ParserE <> (List EffParamTy)
 authJoinTailFor : Token -> ParserE <> (List EffParamTy)
 authTermFor : Token -> Token -> ParserE <> EffParamTy
@@ -15,6 +16,8 @@ constrainedTy : List Constraint -> Ty -> Ty
 constraintTail : Int -> Ty -> ParserE <> Ty
 effAtomP : ParserE <> EffAtomTy
 effHoleRetiredMsg : String
+effJoinedElements : String -> ParserE <> EffParamTy
+effJoinedElementsMsg : String -> List String -> String
 effParamDispatch : Token -> Token -> ParserE <> EffParamTy
 effParamFor : Token -> ParserE <> EffParamTy
 effParamP : ParserE <> EffParamTy
@@ -24,6 +27,10 @@ effectBodyFor : Token -> ParserE <> (List EffAtomTy, List String)
 extractConstraints : Ty -> List Constraint
 followsNoAnnotation : Token -> Bool
 isContext : Ty -> Bool
+joinedElementFor : Token -> ParserE <> String
+joinedElementP : ParserE <> String
+joinedElementsP : ParserE <> (List String)
+joinedSeparatorP : ParserE <> Unit
 kindArrowRest : KindAnn -> Token -> ParserE <> KindAnn
 kindAtomEmit : KindAnn -> ParserE <> KindAnn
 kindAtomFor : Token -> ParserE <> KindAnn

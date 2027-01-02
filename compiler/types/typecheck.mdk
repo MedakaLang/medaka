@@ -50,7 +50,7 @@ import types.tc_solve.{
   goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
 }
 import types.tc_diag_text.{
-  prependConflict, prependIncomparable, dropAmbiguity, stickyDiagsInPushOrder
+  isIncomparable, dropAmbiguity, stickyDiagsInPushOrder
 }
 import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
 import types.tc_solve_check.{checkCallObligationsU}
@@ -63,7 +63,7 @@ import types.tc_types.{
 }
 import types.tc_class_env.{ceLookupAt, ceRowMethodNames, ceRowRequired}
 import types.tc_grants.{grantOrder}
-import types.tc_global.{graphCoherenceConflict}
+import types.tc_global.{attachCoherenceConflict}
 import types.tc_recording.{openScope, recordObl, closeScope}
 import types.tc_solve_entail.{directSuperGoals}
 import types.tc_decl_envs.{
@@ -1578,18 +1578,17 @@ dropModSchemes row = (row.modId, (row.errors, row.warnings))
 -- fold ONE typecheck rather than two.
 --
 -- The whole-graph coherence verdict is already attached by the driver
--- (`attachCoherenceConflict`): the soft half sits at the front of the terminal
--- module's warnings, exactly where `checkModulesEntryFullSplitK` prepends it.  The
--- hard half sits at the front of the terminal module's ERRORS rather than at the
--- front of the accumulated list, which differs only on a graph that has both a
--- conflict and an imported-module type error — a graph whose caller has already
--- reported errors and exited.
+-- (`attachCoherenceConflict`), each half at the front of the list of the module it is
+-- in.  Its soft half is a verdict on the graph, so the entry reports it for any module.
 checkModulesEntryFromDiags : List ModDiags -> ModDiags
 checkModulesEntryFromDiags [] = ModDiags "" [] [] []
 checkModulesEntryFromDiags [entry] = entry
 checkModulesEntryFromDiags (row :: rest) =
   let entry = checkModulesEntryFromDiags rest
-  { entry | errors = row.errors ++ entry.errors }
+  { entry |
+    errors = row.errors ++ entry.errors,
+    warnings = filter isIncomparable row.warnings ++ entry.warnings,
+  }
 
 -- The one renderer of an entry report: the entry's schemes and warnings, or the type
 -- errors of every module.
@@ -1969,12 +1968,9 @@ driveGraphK sel (DriveArgs asked valueMain executes preludeKey keyed runtimeDecl
     if isSome serve then checkGraphFinish lastCtx else drainStampQueue lastCtx
   if isSome serve then noteHighWater lastCtx.mcGraph
   let servedMods = optionOr [] (map (policy => policy.msServed) served)
-  -- D3 / WS-2 part-2: attach any cross-module coherence conflict to the ENTRY
-  -- module's diagnostics (last in dependency-first order), so LSP/analyzeProject
-  -- surfaces it too.  User modules only (prelude excluded).
-  -- #414: no span — see globalCoherenceConflict (the entry module it attaches to is
-  -- not the module the span would name, and the renderer keys the file by group).
-  -- The ⊑-incomparable half rides the WARNING list of the same module.
+  -- Any cross-module coherence conflict goes on the list of the module it is in, so
+  -- every reader of the lists reports it at its place.  User modules only (prelude
+  -- excluded).  The ⊑-incomparable half is on the warning list of its module.
   -- The whole-graph `IE` the preamble built above; `cohRowsOf` is
   -- what excludes the prelude, replacing "walk the user `modules` list".
   -- It reads `deImpls` only, which nothing between here and the tree arm's return
@@ -2109,29 +2105,6 @@ driveGraphK sel (DriveArgs asked valueMain executes preludeKey keyed runtimeDecl
           manifests
           { driveOutputsNow lastCtx outcome | doServed = servedMods },
       }
-
--- The whole-graph coherence verdict, attached to the entry module's diagnostics —
--- the tail `driveGraphK` ends with.  The narrower
--- `(errs, warns)` view is `map dropModSchemes` OVER this result: `cohOntoFull`
--- passes `schemes` through untouched and `attachEntryPayload` rewrites one entry,
--- so dropping the schemes commutes with attaching.
-attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
-attachCoherenceConflict mctx perMod = match graphCoherenceConflict mctx
-  (None, None) => perMod
-  (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
-
-cohOntoFull : Option String -> Option String -> ModDiags -> ModDiags
-cohOntoFull hard soft row = { row |
-  errors = prependConflict hard row.errors,
-  warnings = prependIncomparable soft row.warnings,
-}
-
--- rewrite the LAST module's row in a per-module diag list (the entry module is
--- last in dependency-first order).
-attachEntryPayload : (ModDiags -> ModDiags) -> List ModDiags -> List ModDiags
-attachEntryPayload _ [] = []
-attachEntryPayload f [entry] = [f entry]
-attachEntryPayload f (m :: rest) = m :: attachEntryPayload f rest
 
 -- The auto-print obligation of a value `main` (driver/main_autoprint.mdk), posed
 -- at graph end by the drive that checks the entry module.  [valueMain] is the

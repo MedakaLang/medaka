@@ -25,8 +25,8 @@ import frontend.ast.{
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import frontend.desugar.{exprSpanLoc}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
-import support.util.{contains, isNonEmptyL, joinWith}
-import list.{findMap, get, head, partition, unique}
+import support.util.{contains, isNonEmptyL, joinWith, setRefName}
+import list.{drop, findMap, get, head, partition, tail, unique}
 import string.{startsWith}
 import string as S
 
@@ -38,13 +38,13 @@ effectOriginHelps : (String -> Option Scheme) ->
   List TcDiag ->
   List TcDiag
 effectOriginHelps typeOf decls diags =
-  if any (d => isNonEmptyL (labelsReported d)) diags then
+  if any (d => isNonEmptyL (labelsReported d) || losesBound d) diags then
     let scope = Scope {
       scBodies = flatMap declBodies decls,
       scSigned = omFromNames (flatMap signedNames decls) omEmpty,
       scTypeOf = typeOf,
     }
-    map (originHelp scope) diags
+    map (originHelp scope >> literalHelp scope) diags
   else
     diags
 
@@ -100,16 +100,62 @@ originHelp scope (d@(TcDiag code sev (Some loc) msg help fix behind)) =
   match filterMap (sourceOf scope loc alone) labels
     [] => d
     found =>
-      let note = joinWith "; " (map (sentence (length labels)) (bySource found))
+      let sources = map (sentence (length labels)) (bySource found)
+      let stored = option [] (n => [n]) (cellNote scope loc labels)
+      let note = joinWith "; " (sources ++ stored)
       let both = option note (h => "\{h}; \{note}") help
-      TcDiag code sev (Some loc) msg (Some both) fix behind
+      let parts = map (s => s.soPart) found
+      let place = match parts
+        (Some part) :: rest if all (== Some part) rest => part
+        _ => loc
+      TcDiag code sev (Some place) msg (Some both) fix behind
 originHelp _ d = d
 
--- Where the labels [soLabels] come from, as it is printed, and what refuses them there,
--- where the report's own text does not say.
+-- Whether the error [d] says the whole of a label is performed where the place allows some
+-- of it.
+losesBound : TcDiag -> Bool
+losesBound (TcDiag _ _ _ _ _ _ (TcRowLeak leak)) =
+  let allowed = map (e => e.reLabel) leak.rlAllowed
+  any (e => contains e.reLabel allowed) leak.rlPerformed
+losesBound _ = False
+
+-- The refusal of a bound lost at a text written in the call of a local name: a function
+-- type inside another type, or an alias of one, does not keep which argument its row names
+-- (EFFECTS-SEMANTICS §4.1), so the text being written there does not help.
+literalHelp : Scope -> TcDiag -> TcDiag
+literalHelp scope (d@(TcDiag code sev (Some loc) msg (Some help) fix behind))
+  | losesBound d =
+    let called =
+      findMap
+        ((DeclBody _ body) => match pathTo loc body
+          at :: call :: _ if isText (stripLocE at) => localName call
+          _ => None)
+        scope.scBodies
+    match called
+      Some f =>
+        let note =
+          "the text is written in this call, but the type `\{f}` has here does not keep which argument its row names: call a function by the name its signature is written for"
+        TcDiag code sev (Some loc) msg (Some "\{help}; \{note}") fix behind
+      None => d
+literalHelp _ d = d
+
+isText : Expr -> Bool
+isText (ELit (LString _)) = True
+isText _ = False
+
+-- The name a call's function has, where a local binder gives it.
+localName : Expr -> Option String
+localName call =
+  let hd = stripLocE (fst (spine call []))
+  if isNone (globalName hd) then occurrenceName hd else None
+
+-- Where the labels [soLabels] come from, as it is printed, the part of the reported
+-- expression that is, where it is one (`partNaming`), and what refuses them there, where
+-- the report's own text does not say.
 data Source = Source {
   soLabels : List String,
   soFrom : String,
+  soPart : Option Loc,
   soRefusedBy : Option String,
 }
 
@@ -128,9 +174,51 @@ sourceOf scope loc alone label =
           Some Source {
             soLabels = [label],
             soFrom = originName scope label origin,
+            soPart = partNaming origin at,
             soRefusedBy = refusedBy scope alone owner body at calls origin,
           })
     scope.scBodies
+
+-- What to write where the function stored in a cell performs [labels] and the type of the
+-- cell's functions does not have them.
+cellNote : Scope -> Loc -> List String -> Option String
+cellNote scope loc labels = findMap ((DeclBody _ body) => findMap storedIn (drop 1 (pathTo loc body))) scope.scBodies
+  where
+    storedIn call = match spine call []
+      (hd, [cell, value]) if occurrenceName (stripLocE hd) == Some setRefName
+        && isLambda (stripLocE value) =>
+        map
+          (c =>
+            "`\{c}` holds functions whose type does not allow \{if length labels == 1 then "it" else "them"}: write `<\{joinWith ", " labels}>` in that type where `\{c}` is given it")
+          (occurrenceName (stripLocE cell))
+      _ => None
+    isLambda (ELam _ _) = True
+    isLambda _ = False
+
+-- The place of [origin] in [at], where it is an argument of that call or a part of that
+-- literal.  A report of a call read result first, or of a literal's parts once they are
+-- joined, stands at the whole, and the part that brought the label is where to look.
+partNaming : Origin -> Expr -> Option Loc
+partNaming origin at = do
+  place <- origin.orAt
+  parts <- tail (valueParts at)
+  found <- find (sameSpan place) parts
+  Some found
+  where
+    sameSpan (Loc _ l c _ _) (Loc _ l2 c2 _ _) = l == l2 && c == c2
+
+-- The places of the functions, arguments and members [e] is put together from, in source
+-- order.  What a lambda, a block or a branch holds is no part of it.
+valueParts : Expr -> List Loc
+valueParts e = match members (stripLocE e)
+  [] => option [] (at => [at]) (exprSpanLoc e)
+  parts => flatMap valueParts parts
+
+members : Expr -> List Expr
+members (EApp f x) = [f, x]
+members (EListLit es | EArrayLit es | ETuple es) = es
+members (EAnnot e _ | EHeadAnnot e _) = [e]
+members _ = []
 
 -- One source for the labels of [found] that come from one place and are refused by one.
 bySource : List Source -> List Source

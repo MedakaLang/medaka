@@ -3997,9 +3997,10 @@ test "medaka check --changed --since a commit that is not there says what to giv
         (code, out, err))
 
 -- The walk of a project stops after 100000 directory entries.  Here 101 links
--- to a directory of 1000 files sort before the sources, so no source is read.
+-- to a directory of 1000 files sort before the sources, so no source is read.  The
+-- directory holds a source, so it is read though git ignores it.
 test "medaka check --changed says so when the project has more files than it reads" = changedSays
-  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && printf 'export\nf : Int -> Int\nf x = x + 1\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > zmain.mdk && mkdir adata && (cd adata && seq 1 1000 | xargs touch) && i=100 && while [ $i -le 200 ]; do ln -s adata a$i; i=$((i+1)); done && printf 'adata\na[0-9]*\n' > .gitignore && "#
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && printf 'export\nf : Int -> Int\nf x = x + 1\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > zmain.mdk && mkdir adata && (cd adata && seq 1 1000 | xargs touch && touch held.mdk) && i=100 && while [ $i -le 200 ]; do ln -s adata a$i; i=$((i+1)); done && printf 'adata\na[0-9]*\n' > .gitignore && "#
     ++ committed
     ++ r#" && printf 'export\nf : Int -> String\nf x = "s"\n' > util.mdk"#)
   [
@@ -4306,7 +4307,7 @@ test "medaka check --changed in a project whose own manifest is gone checks its 
   ]
 
 test "medaka check --changed says so when a project that reads the changed package has more files than it reads" = changedSays
-  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && mkdir lib && printf '[package]\nname = "lib"\nversion = "0.1.0"\n' > lib/medaka.toml && printf 'export\nf : Int -> Int\nf x = x + 1\n' > lib/util.mdk && printf 'import lib.util.{f}\n\nmain = println (intToString (f 1))\n' > zmain.mdk && mkdir adata && (cd adata && seq 1 1000 | xargs touch) && i=100 && while [ $i -le 200 ]; do ln -s adata a$i; i=$((i+1)); done && printf 'adata\na[0-9]*\n' > .gitignore && "#
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && mkdir lib && printf '[package]\nname = "lib"\nversion = "0.1.0"\n' > lib/medaka.toml && printf 'export\nf : Int -> Int\nf x = x + 1\n' > lib/util.mdk && printf 'import lib.util.{f}\n\nmain = println (intToString (f 1))\n' > zmain.mdk && mkdir adata && (cd adata && seq 1 1000 | xargs touch && touch held.mdk) && i=100 && while [ $i -le 200 ]; do ln -s adata a$i; i=$((i+1)); done && printf 'adata\na[0-9]*\n' > .gitignore && "#
     ++ committed
     ++ r#" && printf 'export\nf : Int -> String\nf x = "s"\n' > lib/util.mdk"#)
   [

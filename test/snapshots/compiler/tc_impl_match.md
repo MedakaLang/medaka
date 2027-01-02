@@ -1,5 +1,5 @@
 # META
-source_lines=101
+source_lines=104
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_impl_match: the state of matching one impl head against another: the impl as the
@@ -74,13 +74,16 @@ public export data MStep k g s = MVar k | MKids (List (g, s)) | MOk | MFail
 -- The scan keeps one of each, so that a soft pair found first does not hide a hard one,
 -- and stops when it has both (`cohScanDone`).
 --
--- Each payload is the message and the span to blame: the later-declared impl of the pair,
--- which the message names first.  The two cross-module pushes drop the span (see
--- `globalCoherenceConflict`) — a span is only useful to a consumer that files the
--- diagnostic against the span's OWN file, which today only the single-file
--- `checkCoherence` path does.
-public export data CohScan =
-  CohScan (Option (String, Option Loc)) (Option (String, Option Loc))
+public export data CohScan = CohScan (Option CohFinding) (Option CohFinding)
+
+-- What the scan says of a pair, and where: the later-declared impl of the two, which
+-- the message names first.  [cfAt] is a place in the file of the module [cfModule], so
+-- a report files the message under that module.
+public export data CohFinding = CohFinding {
+  cfModule : String,
+  cfMessage : String,
+  cfAt : Option Loc,
+}
 
 -- Which sweep is running, threaded as a value instead of inferred from
 -- the module ids, which say nothing about it (`cohSoftInScope`).
@@ -110,7 +113,8 @@ public export data HeadVarRoot = TypeVarRoot Int | RowVarRoot Int deriving (Eq)
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
 (DData Public "CohImpl" () ((variant "CohImpl" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())
-(DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))) ())
+(DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyCon "CohFinding")) (TyApp (TyCon "Option") (TyCon "CohFinding"))))) ())
+(DData Public "CohFinding" () ((variant "CohFinding" (ConNamed (field "cfModule" (TyCon "String")) (field "cfMessage" (TyCon "String")) (field "cfAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -121,7 +125,8 @@ public export data HeadVarRoot = TypeVarRoot Int | RowVarRoot Int deriving (Eq)
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
 (DData Public "CohImpl" () ((variant "CohImpl" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())
-(DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))) ())
+(DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyCon "CohFinding")) (TyApp (TyCon "Option") (TyCon "CohFinding"))))) ())
+(DData Public "CohFinding" () ((variant "CohFinding" (ConNamed (field "cfModule" (TyCon "String")) (field "cfMessage" (TyCon "String")) (field "cfAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))

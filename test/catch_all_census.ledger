@@ -68,6 +68,7 @@ isDirectInterfaceDecl	Decl	1/14
 isDisplayHead	Expr	6/43
 isDoLoweredAndThenCallee	Expr	1/43
 isDoLoweredAndThenCalleeExpr	Expr	2/43
+isElementWrite	Expr	2/43
 isEmptyStringLit	Expr	2/43
 isEvaluated	Expr	2/43
 isFallthrough	Expr	1/43

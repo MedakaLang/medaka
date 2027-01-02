@@ -22,6 +22,7 @@ import tools.mcp_changed.{
   changedSince, checkWithDependents, elsewhereLines, importersAmong,
   manifestsByPlace, nothingChanged, reachedLines, sourcesIn, unlookedLines
 }
+import test_process.{medakaBin}
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
 import tools.refindex_order.{enumerateWithin}
@@ -2559,7 +2560,9 @@ test "impls that come to overlap in one of several programs are an error of the 
         (
           "the program that reads both impls is refused",
           expectTextContainsAll
-            ["main.mdk", "T-CONFLICTING-IMPL", "overlapping impls of Conv"]
+            [
+              "bmod.mdk:5:12-5:13 error T-CONFLICTING-IMPL: overlapping impls of Conv",
+            ]
             (unlines found.cdLines),
         ),
         ("and the error counts", expectEqual 1 found.cdErrors),
@@ -3767,3 +3770,270 @@ test "an import that finds no module is counted once, in the project its file is
     nothing
     (dir => unlinked dir "lib/util.mdk")
     (_ found => expectEqual 1 found.cdErrors)
+
+-- Two modules whose impls of `Conv` overlap where neither ranks the other, and no
+-- program that reads both: each program is right, and a load of all of them is not.
+apartFiles : List (String, String)
+apartFiles =
+  let program (name, from) =
+    ("\{name}.mdk", "import \{from}.{said}\n\nmain = println said\n")
+  let side name ty head = (
+    "\{name}.mdk",
+    "import iface.{Conv}\n\npublic export data \{ty} = \{ty}\n\nimpl Conv \{head} where\n  conv _ _ = \"\{name}\"\n\nexport\nsaid : String\nsaid = \"\{name}\"\n",
+  )
+  [
+      ("medaka.toml", package "apart"),
+      (
+        "iface.mdk",
+        """
+        export interface Conv a b where
+          conv : a -> b -> String
+        """,
+      ),
+      side "amod" "A" "A b",
+      side "bmod" "B" "a B",
+    ]
+    ++ map program [
+      ("a1", "amod"),
+      ("a2", "amod"),
+      ("a3", "amod"),
+      ("a4", "amod"),
+      ("b1", "bmod"),
+    ]
+
+test "a conflict of a load of several programs costs a check for those that read its file" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) apartFiles) then
+      let found = checked [
+        ("file", JString "\{dir}/iface.mdk"),
+        ("dependents", JBool True),
+      ]
+      [
+        (
+          "no program is refused",
+          expectTextContainsAll
+            ["Checked 1 file and the 7 files that depend on it", "no errors"]
+            (textOf found),
+        ),
+        (
+          "one load of the four, and one check of the other",
+          expectEqual
+            (JInt 2, JInt 4)
+            (
+              projectMember "checksMade" found,
+              projectMember "checkedTogether" found,
+            ),
+        ),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+test "a conflict is at its impl when another file does not resolve" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files =
+      overlapFiles
+        ++ [
+          (
+            "bmod.mdk",
+            """
+            import iface.{Conv}
+
+            public export data B = B
+
+            impl Conv a B where
+              conv _ _ = "b"
+            """,
+          ),
+          ("stray.mdk", """
+            import iface.{Conv}
+
+            main = println nope
+            """),
+        ]
+    if all isOk (map (writeIn dir) files) then
+      let text =
+        textOf
+          (checked [
+            ("file", JString "\{dir}/iface.mdk"),
+            ("dependents", JBool True),
+          ])
+      [
+        (
+          "the place",
+          expectTextContainsAll
+            ["bmod.mdk:5:12-5:13 error T-CONFLICTING-IMPL"]
+            text,
+        ),
+        ("no other", expectFalse (contains "(no position)" text)),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+test "a warning about two impls is given when several programs read them" =
+  let files = [
+    ("medaka.toml", package "both"),
+    (
+      "iface.mdk",
+      """
+      export interface Conv a b where
+        conv : a -> b -> String
+      """,
+    ),
+    (
+      "amod.mdk",
+      """
+      import iface.{Conv}
+
+      public export data A = A
+
+      impl Conv A b where
+        conv _ _ = "a"
+      """,
+    ),
+    (
+      "bmod.mdk",
+      """
+      import iface.{Conv}
+      import amod.{A(..)}
+
+      public export data B = B
+
+      impl Conv a B where
+        conv _ _ = "b"
+      """,
+    ),
+    ("one.mdk", """
+      import bmod
+
+      main = println 1
+      """),
+    ("two.mdk", """
+      import bmod
+
+      main = println 2
+      """),
+  ]
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) files) then
+      textOf
+        (checked [
+          (
+            "paths",
+            jArray (map (p => JString "\{dir}/\{p}.mdk") ["bmod", "one", "two"]),
+          ),
+        ])
+    else
+      "cannot write the project")
+  expectTextContainsAll
+    ["no errors, 1 warning", "bmod.mdk:6:12-6:13 warning W-INCOMPARABLE-IMPLS"]
+    (resultOrElse (_ => "cannot make the project's directory") result)
+
+test "a check says where a target profile judged nothing" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all
+      isOk
+      (map
+        (writeIn dir)
+        (filter ((name, _) => name /= "main.mdk") edgeFiles)) then
+      textOf (checked [("file", JString "\{dir}/lib.mdk")])
+    else
+      "cannot write the project")
+  expectTextContainsAll
+    [
+      "under the profile wasmgc/edge: no errors.",
+      "The profile wasmgc/edge judges what a `main` performs, and no program that was checked declares one",
+    ]
+    (resultOrElse (_ => "cannot make the project's directory") result)
+
+test "files under a refused manifest are left untyped because of the manifest" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all
+      isOk
+      (map (writeIn dir) [
+        (
+          "medaka.toml",
+          "[package]\nname = \"edge\"\n\n[target]\nprofile = \"wasmgc/Edge\"\n",
+        ),
+        ("lib.mdk", """
+          export two : Int
+          two = 2
+          """),
+      ]) then
+      textOf (checked [("file", JString "\{dir}/lib.mdk")])
+    else
+      "cannot write the project")
+  let text = resultOrElse (_ => "cannot make the project's directory") result
+  expectAll [
+    expectTextContainsAll
+      [
+        "R-PACKAGE-MANIFEST",
+        "The types of these files were not checked, because the medaka.toml they are read under is refused: ",
+      ]
+      text,
+    expectFalse (contains "does not resolve" text),
+  ]
+
+-- `deps` holds more files than one walk reads and sorts before the program.
+test "a directory that git ignores and that holds no source does not stop a check" =
+  let fill = "mkdir -p deps/a && cd deps/a && seq 1 100001 | xargs touch"
+  afterEdit
+    [
+      ("medaka.toml", package "app"),
+      (".gitignore", "deps/\n"),
+      ("lib.mdk", """
+        export two : Int
+        two = 2
+        """),
+      ("main.mdk", """
+        import lib.{two}
+
+        main = println (two + 1)
+        """),
+    ]
+    (dir => isOk (runCommand "sh" ["-c", "cd '\{dir}' && \{fill}"]))
+    (dir =>
+      isOk (writeIn dir ("lib.mdk", """
+        export two : String
+        two = "2"
+        """)))
+    (dir found => expectAll [
+      expectEqual 1 found.cdErrors,
+      expectTextContainsAll
+        [
+          "\{dir}/main.mdk",
+          "These directories were not read, because git ignores them and lists no source in them: ",
+        ]
+        (unlines found.cdLines),
+      expectFalse (contains "INCOMPLETE" (unlines found.cdLines)),
+    ])
+
+test "a check of source text says that the project's target profile was not applied" =
+  let request =
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = println 1\"}}}"
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) edgeFiles) then
+      runCommand "sh" [
+        "-c",
+        "cd \"$1\" && printf '%s\\n' \"$2\" | \"$3\" mcp",
+        "sh",
+        dir,
+        request,
+        medakaBin (),
+      ]
+    else
+      Err "cannot write the project")
+  match result
+    Ok (Ok (_, out, _)) =>
+      expectTextContainsAll
+        [
+          "\\\"diagnostics\\\":[]",
+          "\\\"profileNotApplied\\\":\\\"wasmgc/edge\\\"",
+        ]
+        out
+    _ => fail "cannot run the server"

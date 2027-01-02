@@ -1,5 +1,5 @@
 # META
-source_lines=940
+source_lines=988
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parse_types.mdk - the grammar of types: written types and
@@ -18,7 +18,7 @@ import frontend.ast.{
   kindAuthorityUnstamped, constraintUnresolved
 }
 import frontend.lexer.{Token(..)}
-import support.util.{reverseL}
+import support.util.{escStr, joinWith, reverseL}
 import frontend.parse_names.{
   identNameP, optTrailingCommaTuple, skipNewlines, aliasAdvice, maxNestDepth,
   nestTooDeepMsg, upperNameP, stringLitP, lowerNameP, lowerNameFor,
@@ -241,9 +241,14 @@ effAtomP = defer
   ctx <- contextP
   s <- getPos
   l <- upperNameP
-  p <- effParamP
+  t <- peekP
+  p <- atomParamFor l t
   q <- getPos
   deferPure (effAtomAt l p (locOfSpan ctx s q))
+
+atomParamFor : String -> Token -> Parser EffParamTy
+atomParamFor label TLParen = effJoinedElements label
+atomParamFor _ _ = effParamP
 
 effParamP : Parser EffParamTy
 effParamP = defer
@@ -342,6 +347,49 @@ effSetLiteralP = defer
   elems <- sepBy1 stringLitP (expectTok TComma)
   expectTok TRBrace
   deferPure (EPSet elems)
+
+-- `FileWrite ("a" | "b")`: a row has no join of elements under one label, as a
+-- qualifier has.  Parentheses that hold anything else are left to the row's own end.
+effJoinedElements : String -> Parser EffParamTy
+effJoinedElements label = defer
+  pos <- getPos
+  elements <- parseOrElse joinedElementsP (deferPure [])
+  match elements
+    [] => deferPure EPTop
+    _ => fatalAtP (effJoinedElementsMsg label elements) pos
+
+-- The elements between the parentheses, each as the source writes it.
+joinedElementsP : Parser (List String)
+joinedElementsP = defer
+  expectTok TLParen
+  elements <- sepBy1 joinedElementP joinedSeparatorP
+  expectTok TRParen
+  deferPure elements
+
+joinedElementP : Parser String
+joinedElementP = defer
+  t <- peekP
+  joinedElementFor t
+
+joinedElementFor : Token -> Parser String
+joinedElementFor (TString s) = defer
+  advance
+  deferPure (escStr s)
+joinedElementFor (TIdent n) = defer
+  advance
+  deferPure n
+joinedElementFor _ = failP "expected an element of an effect row's label"
+
+joinedSeparatorP : Parser Unit
+joinedSeparatorP = parseOrElse (expectTok TPipe) (expectTok TComma)
+
+effJoinedElementsMsg : String -> List String -> String
+effJoinedElementsMsg label elements =
+  let atoms = joinWith ", " (map (element => "\{label} \{element}") elements)
+  let remedy = match elements
+    [_] => "write the element without parentheses"
+    _ => "write one element each"
+  "unexpected `(`; \{remedy}: `<\{atoms}>`"
 
 effHoleRetiredMsg : String
 effHoleRetiredMsg =
@@ -948,7 +996,7 @@ kindAtomEmit k = defer
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "withDepth" false) (mem "unexpectedTokenMsg" false) (mem "reportedFailure" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "effAtomAt" false) (mem "KindAnn" true) (mem "Constraint" true) (mem "Expr" true) (mem "Loc" true) (mem "tyConUnresolved" false) (mem "tyConBuiltin" false) (mem "kindAuthorityUnstamped" false) (mem "constraintUnresolved" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "joinWith" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperNameP" false) (mem "stringLitP" false) (mem "lowerNameP" false) (mem "lowerNameFor" false) (mem "upperQualTail" false))))
 (DTypeSig true "annotTail" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "annotTail" ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "annotTy")) (ELam ((PVar "t")) (EApp (EVar "deferPure") (EApp (EApp (EVar "EAnnot") (EVar "e")) (EVar "t"))))))))
@@ -1019,7 +1067,10 @@ kindAtomEmit k = defer
 (DFunDef false "rowVariablesEnd" ((PCon "TComma")) (EApp (EVar "failP") (ELit (LString "unexpected `,`; the variables of an effect row are joined with `|`, as in `<a | b>`"))))
 (DFunDef false "rowVariablesEnd" (PWild) (EApp (EVar "deferPure") (ELit LUnit)))
 (DTypeSig false "effAtomP" (TyApp (TyCon "Parser") (TyCon "EffAtomTy")))
-(DFunDef false "effAtomP" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "upperNameP")) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.deferThen") (EVar "effParamP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "effAtomAt") (EVar "l")) (EVar "p")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q")))))))))))))))
+(DFunDef false "effAtomP" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "upperNameP")) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "atomParamFor") (EVar "l")) (EVar "t"))) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "effAtomAt") (EVar "l")) (EVar "p")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q")))))))))))))))))
+(DTypeSig false "atomParamFor" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
+(DFunDef false "atomParamFor" ((PVar "label") (PCon "TLParen")) (EApp (EVar "effJoinedElements") (EVar "label")))
+(DFunDef false "atomParamFor" (PWild PWild) (EVar "effParamP"))
 (DTypeSig false "effParamP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
 (DFunDef false "effParamP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EApp (EVar "effParamDispatch") (EVar "t")) (EVar "t2")))))))
 (DTypeSig false "effParamDispatch" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
@@ -1053,6 +1104,20 @@ kindAtomEmit k = defer
 (DFunDef false "effParamFor" (PWild) (EApp (EVar "deferPure") (EVar "EPTop")))
 (DTypeSig false "effSetLiteralP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
 (DFunDef false "effSetLiteralP" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLBrace"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "stringLitP")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "elems")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "EPSet") (EVar "elems"))))))))))
+(DTypeSig false "effJoinedElements" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "EffParamTy"))))
+(DFunDef false "effJoinedElements" ((PVar "label")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "parseOrElse") (EVar "joinedElementsP")) (EApp (EVar "deferPure") (EListLit)))) (ELam ((PVar "elements")) (EMatch (EVar "elements") (arm (PList) () (EApp (EVar "deferPure") (EVar "EPTop"))) (arm PWild () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EVar "effJoinedElementsMsg") (EVar "label")) (EVar "elements"))) (EVar "pos")))))))))
+(DTypeSig false "joinedElementsP" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "joinedElementsP" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLParen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "joinedElementP")) (EVar "joinedSeparatorP"))) (ELam ((PVar "elements")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EVar "deferPure") (EVar "elements")))))))))
+(DTypeSig false "joinedElementP" (TyApp (TyCon "Parser") (TyCon "String")))
+(DFunDef false "joinedElementP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "joinedElementFor") (EVar "t")))))
+(DTypeSig false "joinedElementFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "String"))))
+(DFunDef false "joinedElementFor" ((PCon "TString" (PVar "s"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "escStr") (EVar "s"))))))
+(DFunDef false "joinedElementFor" ((PCon "TIdent" (PVar "n"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EVar "deferPure") (EVar "n")))))
+(DFunDef false "joinedElementFor" (PWild) (EApp (EVar "failP") (ELit (LString "expected an element of an effect row's label"))))
+(DTypeSig false "joinedSeparatorP" (TyApp (TyCon "Parser") (TyCon "Unit")))
+(DFunDef false "joinedSeparatorP" () (EApp (EApp (EVar "parseOrElse") (EApp (EVar "expectTok") (EVar "TPipe"))) (EApp (EVar "expectTok") (EVar "TComma"))))
+(DTypeSig false "effJoinedElementsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "effJoinedElementsMsg" ((PVar "label") (PVar "elements")) (EBlock (DoLet false false (PVar "atoms") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "element")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString ""))))) (EVar "elements")))) (DoLet false false (PVar "remedy") (EMatch (EVar "elements") (arm (PList PWild) () (ELit (LString "write the element without parentheses"))) (arm PWild () (ELit (LString "write one element each"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected `(`; ")) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ": `<"))) (EApp (EVar "$core.display") (EVar "atoms"))) (ELit (LString ">`"))))))
 (DTypeSig false "effHoleRetiredMsg" (TyCon "String"))
 (DFunDef false "effHoleRetiredMsg" () (ELit (LString "the `_` effect parameter is not accepted; write the bare label `<FileRead>` for any authority, or name the argument that determines it, `<FileRead path>`")))
 (DTypeSig false "pipeTail" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1223,7 +1288,7 @@ kindAtomEmit k = defer
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "withDepth" false) (mem "unexpectedTokenMsg" false) (mem "reportedFailure" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "effAtomAt" false) (mem "KindAnn" true) (mem "Constraint" true) (mem "Expr" true) (mem "Loc" true) (mem "tyConUnresolved" false) (mem "tyConBuiltin" false) (mem "kindAuthorityUnstamped" false) (mem "constraintUnresolved" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "joinWith" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperNameP" false) (mem "stringLitP" false) (mem "lowerNameP" false) (mem "lowerNameFor" false) (mem "upperQualTail" false))))
 (DTypeSig true "annotTail" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "annotTail" ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "annotTy")) (ELam ((PVar "t")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "EAnnot") (EVar "e")) (EVar "t"))))))))
@@ -1294,7 +1359,10 @@ kindAtomEmit k = defer
 (DFunDef false "rowVariablesEnd" ((PCon "TComma")) (EApp (EVar "failP") (ELit (LString "unexpected `,`; the variables of an effect row are joined with `|`, as in `<a | b>`"))))
 (DFunDef false "rowVariablesEnd" (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit)))
 (DTypeSig false "effAtomP" (TyApp (TyCon "Parser") (TyCon "EffAtomTy")))
-(DFunDef false "effAtomP" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "upperNameP")) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.deferThen") (EVar "effParamP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "effAtomAt") (EVar "l")) (EVar "p")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q")))))))))))))))
+(DFunDef false "effAtomP" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "upperNameP")) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "atomParamFor") (EVar "l")) (EVar "t"))) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "effAtomAt") (EVar "l")) (EVar "p")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q")))))))))))))))))
+(DTypeSig false "atomParamFor" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
+(DFunDef false "atomParamFor" ((PVar "label") (PCon "TLParen")) (EApp (EVar "effJoinedElements") (EVar "label")))
+(DFunDef false "atomParamFor" (PWild PWild) (EVar "effParamP"))
 (DTypeSig false "effParamP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
 (DFunDef false "effParamP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EApp (EVar "effParamDispatch") (EVar "t")) (EVar "t2")))))))
 (DTypeSig false "effParamDispatch" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
@@ -1328,6 +1396,20 @@ kindAtomEmit k = defer
 (DFunDef false "effParamFor" (PWild) (EApp (EMethodRef "deferPure") (EVar "EPTop")))
 (DTypeSig false "effSetLiteralP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
 (DFunDef false "effSetLiteralP" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLBrace"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "stringLitP")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "elems")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "EPSet") (EVar "elems"))))))))))
+(DTypeSig false "effJoinedElements" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "EffParamTy"))))
+(DFunDef false "effJoinedElements" ((PVar "label")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "parseOrElse") (EVar "joinedElementsP")) (EApp (EMethodRef "deferPure") (EListLit)))) (ELam ((PVar "elements")) (EMatch (EVar "elements") (arm (PList) () (EApp (EMethodRef "deferPure") (EVar "EPTop"))) (arm PWild () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EVar "effJoinedElementsMsg") (EVar "label")) (EVar "elements"))) (EVar "pos")))))))))
+(DTypeSig false "joinedElementsP" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "joinedElementsP" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLParen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "joinedElementP")) (EVar "joinedSeparatorP"))) (ELam ((PVar "elements")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "elements")))))))))
+(DTypeSig false "joinedElementP" (TyApp (TyCon "Parser") (TyCon "String")))
+(DFunDef false "joinedElementP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "joinedElementFor") (EVar "t")))))
+(DTypeSig false "joinedElementFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "String"))))
+(DFunDef false "joinedElementFor" ((PCon "TString" (PVar "s"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "escStr") (EVar "s"))))))
+(DFunDef false "joinedElementFor" ((PCon "TIdent" (PVar "n"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "n")))))
+(DFunDef false "joinedElementFor" (PWild) (EApp (EVar "failP") (ELit (LString "expected an element of an effect row's label"))))
+(DTypeSig false "joinedSeparatorP" (TyApp (TyCon "Parser") (TyCon "Unit")))
+(DFunDef false "joinedSeparatorP" () (EApp (EApp (EVar "parseOrElse") (EApp (EVar "expectTok") (EVar "TPipe"))) (EApp (EVar "expectTok") (EVar "TComma"))))
+(DTypeSig false "effJoinedElementsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "effJoinedElementsMsg" ((PVar "label") (PVar "elements")) (EBlock (DoLet false false (PVar "atoms") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "element")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString ""))))) (EVar "elements")))) (DoLet false false (PVar "remedy") (EMatch (EVar "elements") (arm (PList PWild) () (ELit (LString "write the element without parentheses"))) (arm PWild () (ELit (LString "write one element each"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected `(`; ")) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ": `<"))) (EApp (EVar "$core.display") (EVar "atoms"))) (ELit (LString ">`"))))))
 (DTypeSig false "effHoleRetiredMsg" (TyCon "String"))
 (DFunDef false "effHoleRetiredMsg" () (ELit (LString "the `_` effect parameter is not accepted; write the bare label `<FileRead>` for any authority, or name the argument that determines it, `<FileRead path>`")))
 (DTypeSig false "pipeTail" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "String"))))

@@ -21,7 +21,7 @@ import types.tc_term_env.{
   extendLocalLet, extendLocalVar, extendLocalVars, lookupHeadRecord, lookupVar,
   seedAlphaLets
 }
-import types.tc_solve.{determineKeeping, isLocalAbsName}
+import types.tc_solve.{determineKeeping, isLocalAbsName, uOblArgs}
 import types.tc_diag_text.{bindOutsideDoMsg, lambdaWhereValueMsg}
 import types.tc_infer_names.{
   inferGrantedAt, recordOccurrenceFileBound, inferVar, inferRef
@@ -46,7 +46,7 @@ import types.tc_infer_records.{
   variantUpdateBase
 }
 import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..)}
-import types.tc_discard.{checkStmtNotDiscarded}
+import types.tc_discard.{checkStmtNotDiscarded, isSetIndexMethod}
 import types.tc_grants.{recordClauseFileBound, recordValueFileBound}
 import types.tc_shadow.{methodCellOf}
 import types.tc_recording.{performEffect, recordFileValueFlow, closeScope}
@@ -67,9 +67,10 @@ import types.tc_state.{
 }
 import types.tc_goal_preds.{liveCallObls}
 import types.tc_mono.{
-  oncePerVars, monoUnboundIds, expectedParamTypes, headTyconNameMono,
-  joinCellOf, litType, monoHasArrowInSlot, monoScheme, peelArrows,
-  resultAfterArrows, atSlots, schemeMono, tconBuiltin, tupleMono, tyVarNames
+  holdsIndex, oncePerVars, monoUnboundIds, tyvarId, expectedParamTypes,
+  headTyconNameMono, joinCellOf, litType, monoHasArrowInSlot, monoScheme,
+  peelArrows, resultAfterArrows, atSlots, schemeMono, tconBuiltin, tupleMono,
+  tyVarNames
 }
 import types.tc_application.{
   doChainIsDeferred, plainParameters, callMeantHelp, argumentEnv, inferCall,
@@ -136,7 +137,7 @@ import support.ordmap.{
   omLookup,
 }
 import types.evidence.{ScopeId(..)}
-import list.{indexed}
+import list.{indexed, last}
 import map.{Map}
 import support.util.{
   isEmptyL,
@@ -910,25 +911,28 @@ inferArgumentAt env callee x domain
 -- whichever argument would have fixed `a` first.
 inferBuiltAt : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferBuiltAt env hd args expected =
+  let posed = goalsPosed env
   let ft = infer env hd
   let built = match resultAfterArrows (listLen args) ft
     Some res if meetsBuilt res expected => Some res
     _ => None
-  builtArguments env built expected hd ft args
+  builtArguments env posed built expected hd ft args
 
 -- The type of the application once it has [args] as well, each read by
 -- `builtArgument`.
 builtArguments : TcEnv ->
+  (Int, Int) ->
   Option Mono ->
   Mono ->
   Expr ->
   Mono ->
   List Expr ->
   Mono
-builtArguments env built expected hd headTy args = go hd headTy args
+builtArguments env posed built expected hd headTy args = go hd headTy args
   where
     go _ ft [] = ft
     go appSoFar ft (x :: later) =
+      settleElementSlot env posed appSoFar ft
       go
         (EApp appSoFar x)
         (builtArgument env built expected later appSoFar ft x)
@@ -1074,21 +1078,62 @@ inferLamWhereValue env pats body want =
 -- at `(Int -> <Stdout> Int, Ref Int)`) meets a covariant slot as a subtype.
 inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferAppResultFirst env hd args expected =
+  let posed = goalsPosed env
   let ft = infer env hd
   match resultAfterArrows (listLen args) ft
     Some res => unifyIntoOrd env.teDyn SlotFirst True expected res
     None => ()
-  let res = inferAppArgsAgainst env hd ft args
+  let res = inferAppArgsAgainst env posed hd ft args
   settleFieldReads env.teDyn.dcModule False
   res
 
-inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
-inferAppArgsAgainst _env _ ft [] = ft
-inferAppArgsAgainst env appSoFar ft (x :: rest) =
-  let dom = funDomain env.teDyn.dcModule (normalize ft)
-  let xt = argumentAgainst (argumentEnv env appSoFar x) x dom
-  let res = inferCall env rest appSoFar x ft xt
-  inferAppArgsAgainst env (EApp appSoFar x) res rest
+inferAppArgsAgainst : TcEnv -> (Int, Int) -> Expr -> Mono -> List Expr -> Mono
+inferAppArgsAgainst env posed hd headTy args = go hd headTy args
+  where
+    go _ ft [] = ft
+    go appSoFar ft (x :: rest) =
+      settleElementSlot env posed appSoFar ft
+      let dom = funDomain env.teDyn.dcModule (normalize ft)
+      let xt = argumentAgainst (argumentEnv env appSoFar x) x dom
+      let res = inferCall env rest appSoFar x ft xt
+      go (EApp appSoFar x) res rest
+
+-- How many goals have been posed.
+goalsPosed : TcEnv -> (Int, Int)
+goalsPosed env =
+  let cells = env.teDyn.dcModule.mcCells
+  (wMark cells.implObls, wMark cells.obls)
+
+-- `c[k] := v` is `setIndex c k v`, and [written] is that application before `v` is read,
+-- of type [ft].  An element is stored at the type the container's `IndexMut` instance
+-- gives it, so where the container's type holds more than a shape (a bound, an index, a
+-- function), that instance is taken first and `v` meets its slot, as an entry of a
+-- container literal does (`inferPinnedAt`).  The goal is among those posed since [posed].
+settleElementSlot : TcEnv -> (Int, Int) -> Expr -> Mono -> Unit
+settleElementSlot env (implsPosed, callsPosed) written ft
+  | isElementWrite written = match normalize ft
+    TFun element _ container if holdsIndex container =>
+      let mctx = env.teDyn.dcModule
+      let isOpenAt goal = match (
+        normalize element,
+        last (uOblArgs mctx.mcGraph goal),
+      )
+        (TVar slot, Some arg) => monoUnboundIds arg == [tyvarId slot]
+        _ => False
+      determineKeeping
+        mctx
+        (omFromNames (map intToString (monoUnboundIds container)) omEmpty)
+        (filter
+          isOpenAt
+          (wWindow mctx.mcCells.implObls implsPosed
+            ++ callUOblsWindow mctx callsPosed))
+    _ => ()
+  | otherwise = ()
+
+isElementWrite : Expr -> Bool
+isElementWrite (ELoc _ e) = isElementWrite e
+isElementWrite (EApp (EApp hd _) _) = isSetIndexMethod hd
+isElementWrite _ = False
 
 -- An argument read against its parameter's type [dom].
 argumentAgainst : TcEnv -> Expr -> Mono -> Mono
@@ -1101,7 +1146,7 @@ argumentAgainst env x dom = match lamUnderLoc x
 inferAppExpr : TcEnv -> List Expr -> Expr -> Expr -> Mono
 inferAppExpr env later f x = match lamUnderLoc x
   Some (loc, pats, body) =>
-    let ft = inferHead env (x :: later) f
+    let ft = inferWrittenHead env (x :: later) f
     -- ft is `(lamType) -> result`; its FIRST domain is the lambda's expected
     -- type.  Peel that, then peel the lambda type itself for its per-param types.
     let lamExpected = funDomain env.teDyn.dcModule (normalize ft)
@@ -1110,13 +1155,21 @@ inferAppExpr env later f x = match lamUnderLoc x
     settleFieldReads env.teDyn.dcModule False
     res
   None =>
-    let ft = inferHead env (x :: later) f
+    let ft = inferWrittenHead env (x :: later) f
     let xt = inferArgument (argumentEnv env f x) f x ft
     let res = inferCall env later f x ft xt
     -- An argument fixes what an earlier one left open: the receiver of a field
     -- read inside a lambda takes its type from the list the lambda is mapped over.
     settleFieldReads env.teDyn.dcModule False
     res
+
+-- `inferHead`, with the slot of an element about to be written settled.
+inferWrittenHead : TcEnv -> List Expr -> Expr -> Mono
+inferWrittenHead env later f =
+  let posed = goalsPosed env
+  let ft = inferHead env later f
+  settleElementSlot env posed f ft
+  ft
 
 -- What is applied to the arguments [later].
 inferHead : TcEnv -> List Expr -> Expr -> Mono

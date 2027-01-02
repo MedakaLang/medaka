@@ -91,13 +91,24 @@ explainReply prelude args = match (
     let index = indexSource src
     let tokens = tokensOf src
     match columnsAt index tokens line at
-      [] => Ok (missing file line at (tokensOnLine index tokens line))
+      -- A name the line does not have is often one that does not resolve where the
+      -- caller looked, so the answer has what the program's errors are as well.
+      [] =>
+        let (text, fields) =
+          missing file line at (tokensOnLine index tokens line)
+        let checked = check prelude file
+        let (errorLines, errorFields) = errorNote checked
+        let (refusedLines, refusedFields) = refusalNote checked
+        Ok (
+          join "\n" (text :: errorLines ++ refusedLines),
+          jObject (fields ++ errorFields ++ refusedFields),
+        )
       columns =>
         let checked = check prelude file
         let answers = map (answerAt checked index tokens file line) columns
         Ok (match (answers, at)
           ([answer], _) => answer
-          (_, ByColumn _) => missing file line at []
+          (_, ByColumn _) => noneThere file line at
           (_, BySymbol token | Nearest token _) =>
             several token columns answers)
   _ =>
@@ -252,7 +263,17 @@ sitesOf record id = match filter (m => m.mdModule == id) record
 
 -- ── answers ──────────────────────────────────────────────────────────────────
 
-missing : String -> Int -> At -> List (Int, String) -> (String, Json)
+-- `missing` as an answer, where the line's tokens are not known.
+noneThere : String -> Int -> At -> (String, Json)
+noneThere file line at =
+  let (text, fields) = missing file line at []
+  (text, jObject fields)
+
+missing : String ->
+  Int ->
+  At ->
+  List (Int, String) ->
+  (String, List (String, Json))
 missing file line at tokens =
   let what = match at
     ByColumn col => "position \{line + 1}:\{col}"
@@ -262,7 +283,7 @@ missing file line at tokens =
     joinedOr "none" ", " (map ((col, text) => "`\{text}` (col \{col})") tokens)
   (
     "\{reason}. Tokens on the line: \{onLine}.",
-    jObject [
+    [
       ("answer", JString "no_such_position"),
       ("reason", JString reason),
       (
@@ -305,7 +326,7 @@ answerAt : Checked ->
   <IO> (String, Json)
 answerAt checked index tokens file line col =
   match placeAt index tokens line col
-    None => missing file line (ByColumn col) []
+    None => noneThere file line (ByColumn col)
     Some place => match explainAt checked.ckObserved place
       Dispatches here named =>
         let sources = sourcesFor checked (here ++ named)

@@ -82,6 +82,7 @@ headTyconTy : Ty -> Option HeadKey
 headVarRootOf : Mono -> Option HeadVarRoot
 headsClash : Mono -> Mono -> Bool
 headsUnifier : GraphCtx -> Map String Unit -> List Mono -> List Mono -> Option (Ref (List (Int, Mono)))
+holdsIndex : Mono -> Bool
 idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
 idsInEveryMember : List Mono -> List Int -> List Int
 indexDebts : Mono -> Mono -> List QualifierDebt

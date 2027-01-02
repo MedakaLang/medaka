@@ -1,6 +1,7 @@
 -- Takes one unit of a run from its declarations to its files: lowered, keyed, written
 -- to the store or beside the manifest, and handed on to the units after it.
 
+import support.path.{parentDir}
 import support.replace_file.{writeAllAtomically}
 import frontend.ast.{Decl(..)}
 import ir.unit_rows.{
@@ -170,6 +171,7 @@ written run mid number key weak texts = match (run.runStore, key, weak, texts)
     let earlier = match readFile (candidatesPath store w)
       Ok listed => filter (/= k) (fileLines listed)
       Err _ => []
+    makeStoreDir store.storeDir
     let kept = writeAllAtomically [
       (ll, text),
       (irDigestPath store k, sha256Hex text ++ "\n"),
@@ -191,6 +193,14 @@ written run mid number key weak texts = match (run.runStore, key, weak, texts)
         besideManifest run n text
   (_, _, _, text :: _) => besideManifest run (optionOr 0 number) text
   _ => Err "not written: no text"
+
+-- The store's directory and those above it.  One that cannot be made shows as the
+-- failed write of the unit.
+makeStoreDir : String -> <IO> Unit
+makeStoreDir dir =
+  if not (pathEntryExists dir) then
+    makeStoreDir (parentDir dir)
+    bestEffort "another process may have made it" (makeDir dir)
 
 besideManifest : UnitRun ->
   Int ->

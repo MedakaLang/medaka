@@ -1,0 +1,35 @@
+-- A value in a text bound is held to it as a path too, whatever label the bound names.
+effect Store Prefix
+
+store : String @Store "cfg/*" -> String
+store x = x
+
+argument : Unit -> String
+argument _ = store "cfg/../etc/pw"
+
+result : Unit -> String @Store "cfg/*"
+result _ = "cfg/../etc/pw"
+
+residual : (p : String @Store "cfg/*") -> String @p
+residual p = p
+
+kept : Unit -> String
+kept _ = residual "cfg/../etc/pw"
+
+unlabelled : String @"cfg/*" -> String
+unlabelled x = x
+
+plain : Unit -> String
+plain _ = unlabelled "cfg/../etc/pw"
+
+url : String @Net "https://a.com/*" -> String
+url x = x
+
+net : Unit -> String
+net _ = url "https://a.com/../b"
+
+path : String @FileRead "cfg/*" -> String
+path x = x
+
+file : Unit -> String
+file _ = path "cfg/../etc/pw"

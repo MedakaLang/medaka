@@ -86,6 +86,7 @@ isOrdinaryBinder : SigVars -> String -> Bool
 isRowSlotArg : SigVars -> List (String, Mono) -> Ty -> Bool
 isStringTy : Ty -> Bool
 joinDomainProblems : (String -> Option Param) -> Ty -> List (Option Loc, String)
+joinedIndex : List String -> String
 joinsAuthority : String -> (List EffParamTy, Option Loc) -> Bool
 kauthArgVarNames : GraphCtx -> List Kind -> List Ty -> List (String, Param)
 kindAnnHasEffect : KindAnn -> Bool
@@ -108,7 +109,7 @@ payloadTypesE : ModuleCtx -> SigVars -> List (String, Mono) -> ConPayload -> Lis
 populateEffectDomainsGraph : GraphCtx -> List Decl -> List (String, List Decl) -> Unit
 populateGo : GraphCtx -> List Decl -> Unit
 populateUnitsGo : GraphCtx -> List (String, List Decl) -> Unit
-pushEffectParamError : ModuleCtx -> Option Loc -> EffLabel -> String -> Unit
+pushEffectParamError : ModuleCtx -> Option Loc -> EffLabel -> String -> String -> Unit
 qualifiedArgumentKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List (List Kind) -> List Ty -> List (String, List Kind)
 qualifiedConstraintKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List Constraint -> List (String, List Kind)
 qualifiedKindScope : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Kind)

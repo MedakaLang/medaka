@@ -313,8 +313,8 @@ elabFactsOf outputs binders = ElabFacts {
 -- `erCore` is the elaborated CORE decls (prelude, post dict-pass).
 -- `erModules` is the elaborated user MODULES, in load order, trees refs filled.
 -- `erPerModule` is the PER-MODULE diagnostics, one `(mid, (errs, warns))` per user
--- module in load order, with the whole-graph coherence verdict attached to the
--- entry module: the same list `driveGraphK GOutDiags` returns, produced by the same
+-- module in load order, with each half of the whole-graph coherence verdict on the
+-- module it is in: the same list `driveGraphK GOutDiags` returns, produced by the same
 -- `checkModuleFullDiags` worker.  It is NOT a partition with the residual below:
 -- `recordTypeError` writes both channels, so every per-module error is in the
 -- residual too; the residual additionally holds what the graph-end drain raised

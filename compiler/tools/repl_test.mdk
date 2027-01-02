@@ -908,3 +908,34 @@ test "a stdlib name the prompt has not imported is answered with the import, and
           "  help: add `import list.{groupBy}` or `import non_empty.{groupBy}`",
         ]
         (filter (/= "") (split "\n" err))
+
+edgeManifest : String
+edgeManifest =
+  """
+  [package]
+  name = "app"
+
+  [target]
+  profile = "wasmgc/edge"
+  """
+
+test "a session in a project with a target profile says that it is not applied" =
+  withScratchDir
+    (sessionRow (Some edgeManifest) "1 + 1\n" ((code, out, err) =>
+      expectEqual
+        (
+          0,
+          "The project's target profile `wasmgc/edge` is not applied here: an input may use what the target does not serve.\n\{banner}> 2 : Int\n> ",
+          "",
+        )
+        (code, out, err)))
+
+test "the tree evaluator's prompt names an extern it does not run" =
+  match promptOnTreeEvaluator "readFile \"x\"\n"
+    Err e => fail e
+    Ok (code, _, err) => expectAll [
+      expectEqual 1 code,
+      expectTextContainsAll
+        ["the prompt of `--engine eval` does not run the extern `readFile`"]
+        err,
+    ]

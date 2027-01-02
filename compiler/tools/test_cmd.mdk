@@ -21,6 +21,7 @@ import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
+import types.target_profile.{profileName, selectedProfile}
 import eval.abort.{currentEvalFile}
 import tools.doctest.{
   RunResult, Engine, engineName, DoctestBatch, hasUseDecls, exampleExpected,
@@ -129,6 +130,13 @@ besideRuntime runtimeP coreP =
   baseOf coreP == "core.mdk"
     && canonicalOrSelf (dirOf coreP) == canonicalOrSelf (dirOf runtimeP)
 
+-- What a run says of a project with the target profile [profile]: it is the `main` of
+-- a program that the profile judges, and a run has nothing to say of a test's row.
+export
+unheldNote : String -> String
+unheldNote profile =
+  "note: the project's target profile `\{profile}` judges what `main` performs; no test is held to it, so a test that passes may use what the target does not serve"
+
 -- `runTest` once the target's project profile is the selected one.
 runTestUnderProfile : TestOptions ->
   Report ->
@@ -137,6 +145,9 @@ runTestUnderProfile : TestOptions ->
   List String ->
   <IO> Bool
 runTestUnderProfile options report runtimeP path roots =
+  -- A run of several files says it once for all of them.
+  if report == EveryRow && envOr walkAckEnv "" == "" then
+    each (ePutStrLn << unheldNote << profileName) (toList !selectedProfile)
   match readPreludeSources (dirOf runtimeP)
     Err e =>
       printRefusal path "no prelude" e

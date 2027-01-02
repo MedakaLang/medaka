@@ -301,3 +301,40 @@ test "the same function at the top level, and a local one that calls itself at t
         ])
       [],
   ]
+
+test "a report at a whole application or literal stands at the part that brings the label" =
+  let given = [
+    "loud : Int -> <Stdout> Int",
+    "loud x =",
+    "  println \"loud\"",
+    "  x",
+    "",
+    "quiet : Int -> Int",
+    "quiet x = x",
+    "",
+    "same : (Int -> <e> Int) -> Int -> <e> Int",
+    "same f = f",
+    "",
+    "cell : Int -> (Int -> <e> Int) -> (Int -> <e> Int) -> (Int -> <e> Int, Ref Int)",
+    "cell _ f _ = (f, Ref 0)",
+    "",
+  ]
+  let source = Some "`Stdout` comes from `loud`"
+  helps
+    (given
+      ++ [
+        "one : Int -> Int",
+        "one = same loud",
+        "",
+        "two : (Int -> Int, Ref Int)",
+        "two = cell 1 quiet loud",
+        "",
+        "three : List (Int -> Int)",
+        "three = [quiet, same loud]",
+        "",
+        "four : Int -> Int",
+        "four n =",
+        "  let f : Int -> Int = same loud",
+        "  f n",
+      ])
+    [(16, 11, source), (19, 19, source), (22, 21, source), (26, 28, source)]

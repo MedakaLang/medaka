@@ -79,7 +79,7 @@ mcpTestCaveat engines
 export
 mcpTestDescription : String
 mcpTestDescription =
-  "Run one file's doctests, property tests and `test` blocks, as `medaka test <file>` does; `filter` runs those whose name contains it. Each call is a native build unless `engine` is \"eval\"."
+  "Run one file's doctests, property tests and `test` blocks, as `medaka test <file>` does; `filter` runs those whose name contains it. Each call is a native build unless `engine` is \"eval\". The tests are held to no policy and may read, write and start what this server may (installed on Linux, it has no network); `medaka manifest --tests <file>` prints what they perform."
 
 -- inputSchema: `file` (path), required.
 export

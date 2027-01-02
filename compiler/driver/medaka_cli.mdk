@@ -45,6 +45,7 @@ import driver.module_trust.{EntryTrust}
 import tools.test_options.{testHelpText, Report(..)}
 import tools.probe_transcript.{PolicySource(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
+import types.target_profile.{profileName, selectedProfile}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
@@ -231,7 +232,13 @@ replUsageLine = stringConcat [
   "  medaka repl     Start an interactive session that reads expressions\n",
   "                 from stdin, evaluates them, and prints results until\n",
   "                 stdin closes (EOF) or you enter :quit.\n", "\n",
-  "Options:\n", "  --engine eval|vm   evaluation engine (default: vm)\n"
+  "Options:\n",
+  "  --engine eval|vm   evaluation engine (default: vm). `eval` walks the\n",
+  "                     tree and calls nothing that reaches a file, the\n",
+  "                     environment or a process: a call of one ends the\n",
+  "                     session\n", "\n",
+  "Inputs run on this machine. A `[target] profile` of the project's medaka.toml\n",
+  "is not applied to them, and the session says so when it starts.\n"
 ]
 
 -- The working directory's project, judged before the prompt: a fault stops
@@ -264,6 +271,11 @@ startRepl : Bool -> <IO> Unit
 startRepl session =
   let root = installedRoot ()
   let trusted = judgeReplCwd (root ++ "/stdlib")
+  each
+    (profile =>
+      putStrLn
+        "The project's target profile `\{profileName profile}` is not applied here: an input may use what the target does not serve.")
+    (toList !selectedProfile)
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
     let runtimeDecls = desugaredPrelude prelude.pnRuntimeSrc

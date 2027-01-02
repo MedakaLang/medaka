@@ -1,5 +1,5 @@
 # META
-source_lines=364
+source_lines=376
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/medaka_cli.mdk — the `medaka` command, the entry `make medaka`
@@ -49,6 +49,7 @@ import driver.module_trust.{EntryTrust}
 import tools.test_options.{testHelpText, Report(..)}
 import tools.probe_transcript.{PolicySource(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
+import types.target_profile.{profileName, selectedProfile}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
@@ -235,7 +236,13 @@ replUsageLine = stringConcat [
   "  medaka repl     Start an interactive session that reads expressions\n",
   "                 from stdin, evaluates them, and prints results until\n",
   "                 stdin closes (EOF) or you enter :quit.\n", "\n",
-  "Options:\n", "  --engine eval|vm   evaluation engine (default: vm)\n"
+  "Options:\n",
+  "  --engine eval|vm   evaluation engine (default: vm). `eval` walks the\n",
+  "                     tree and calls nothing that reaches a file, the\n",
+  "                     environment or a process: a call of one ends the\n",
+  "                     session\n", "\n",
+  "Inputs run on this machine. A `[target] profile` of the project's medaka.toml\n",
+  "is not applied to them, and the session says so when it starts.\n"
 ]
 
 -- The working directory's project, judged before the prompt: a fault stops
@@ -268,6 +275,11 @@ startRepl : Bool -> <IO> Unit
 startRepl session =
   let root = installedRoot ()
   let trusted = judgeReplCwd (root ++ "/stdlib")
+  each
+    (profile =>
+      putStrLn
+        "The project's target profile `\{profileName profile}` is not applied here: an input may use what the target does not serve.")
+    (toList !selectedProfile)
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
     let runtimeDecls = desugaredPrelude prelude.pnRuntimeSrc
@@ -403,6 +415,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "Report" true))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "PolicySource" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
@@ -437,7 +450,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "replArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit (EApp (EApp (EApp (EVar "oneOf") (EListLit (ELit (LString "--engine")))) (EListLit (ELit (LString "eval")) (ELit (LString "vm")))) (ELit (LString "evaluation engine (default: vm)"))))))
 (DTypeSig false "replUsageLine" (TyCon "String"))
-(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")) (ELit (LString "\n")) (ELit (LString "Options:\n")) (ELit (LString "  --engine eval|vm   evaluation engine (default: vm)\n")))))
+(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")) (ELit (LString "\n")) (ELit (LString "Options:\n")) (ELit (LString "  --engine eval|vm   evaluation engine (default: vm). `eval` walks the\n")) (ELit (LString "                     tree and calls nothing that reaches a file, the\n")) (ELit (LString "                     environment or a process: a call of one ends the\n")) (ELit (LString "                     session\n")) (ELit (LString "\n")) (ELit (LString "Inputs run on this machine. A `[target] profile` of the project's medaka.toml\n")) (ELit (LString "is not applied to them, and the session says so when it starts.\n")))))
 (DTypeSig false "judgeReplCwd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))
 (DFunDef false "judgeReplCwd" ((PVar "stdlibDir")) (EApp (EVar "orExit") (EApp (EVar "judgeReplProject") (EVar "stdlibDir"))))
 (DTypeSig false "runReplCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -445,7 +458,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "replArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "startRepl") (EBinOp "/=" (EApp (EApp (EVar "lastValue") (ELit (LString "--engine"))) (EVar "a")) (EApp (EVar "Some") (ELit (LString "eval")))))) (arm (PCons (PVar "stray") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "stray")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))))))
 (DTypeSig false "startRepl" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "startRepl" ((PVar "session")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EApp (EVar "initSession") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EIf (EVar "session") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openHost") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "prelude")) (EVar "trusted"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "newSession") (EVar "host"))) (ELam ((PVar "opened")) (EApp (EVar "Ok") (EApp (EApp (EVar "sessionLoop") (EVar "host")) (EVar "opened"))))))) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "startRepl" ((PVar "session")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "profile")) (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "The project's target profile `")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` is not applied here: an input may use what the target does not serve.")))))) (EApp (EVar "toList") (EUnOp "!" (EVar "selectedProfile"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EApp (EVar "initSession") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EIf (EVar "session") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openHost") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "prelude")) (EVar "trusted"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "newSession") (EVar "host"))) (ELam ((PVar "opened")) (EApp (EVar "Ok") (EApp (EApp (EVar "sessionLoop") (EVar "host")) (EVar "opened"))))))) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DTypeSig false "lspArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "lspArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "lsp"))) (EListLit)))
 (DTypeSig false "lspUsageLine" (TyCon "String"))
@@ -505,6 +518,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "Report" true))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "PolicySource" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
@@ -539,7 +553,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "replArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit (EApp (EApp (EApp (EVar "oneOf") (EListLit (ELit (LString "--engine")))) (EListLit (ELit (LString "eval")) (ELit (LString "vm")))) (ELit (LString "evaluation engine (default: vm)"))))))
 (DTypeSig false "replUsageLine" (TyCon "String"))
-(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")) (ELit (LString "\n")) (ELit (LString "Options:\n")) (ELit (LString "  --engine eval|vm   evaluation engine (default: vm)\n")))))
+(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")) (ELit (LString "\n")) (ELit (LString "Options:\n")) (ELit (LString "  --engine eval|vm   evaluation engine (default: vm). `eval` walks the\n")) (ELit (LString "                     tree and calls nothing that reaches a file, the\n")) (ELit (LString "                     environment or a process: a call of one ends the\n")) (ELit (LString "                     session\n")) (ELit (LString "\n")) (ELit (LString "Inputs run on this machine. A `[target] profile` of the project's medaka.toml\n")) (ELit (LString "is not applied to them, and the session says so when it starts.\n")))))
 (DTypeSig false "judgeReplCwd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))
 (DFunDef false "judgeReplCwd" ((PVar "stdlibDir")) (EApp (EVar "orExit") (EApp (EVar "judgeReplProject") (EVar "stdlibDir"))))
 (DTypeSig false "runReplCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -547,7 +561,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "replArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "startRepl") (EBinOp "/=" (EApp (EApp (EVar "lastValue") (ELit (LString "--engine"))) (EVar "a")) (EApp (EVar "Some") (ELit (LString "eval")))))) (arm (PCons (PVar "stray") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "stray")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))))))
 (DTypeSig false "startRepl" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "startRepl" ((PVar "session")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EApp (EVar "initSession") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EIf (EVar "session") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openHost") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "prelude")) (EVar "trusted"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "newSession") (EVar "host"))) (ELam ((PVar "opened")) (EApp (EVar "Ok") (EApp (EApp (EVar "sessionLoop") (EVar "host")) (EVar "opened"))))))) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "startRepl" ((PVar "session")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "profile")) (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "The project's target profile `")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` is not applied here: an input may use what the target does not serve.")))))) (EApp (EMethodRef "toList") (EUnOp "!" (EVar "selectedProfile"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EApp (EVar "initSession") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EIf (EVar "session") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openHost") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "prelude")) (EVar "trusted"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "newSession") (EVar "host"))) (ELam ((PVar "opened")) (EApp (EVar "Ok") (EApp (EApp (EVar "sessionLoop") (EVar "host")) (EVar "opened"))))))) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DTypeSig false "lspArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "lspArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "lsp"))) (EListLit)))
 (DTypeSig false "lspUsageLine" (TyCon "String"))

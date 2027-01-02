@@ -4294,3 +4294,15 @@ test "regions writes a placement beside the entry or where -o says, and none whe
                 (said ["\{w}/prog.mdk", "--budget", "0"]),
             ),
           ])
+
+test "unit build: a store directory that does not exist is made" = withScratchDir
+  (work =>
+    let store = "\{work}/absent/store"
+    let src = "\{work}/main.mdk"
+    let built = do
+      _ <- writeTree work [("main.mdk", "main = println 1\n")]
+      _ <- buildWith (unitSets store) src "\{work}/out"
+      storedUnits store
+    match built
+      Err e => fail e
+      Ok units => expectSatisfies "holds units" (> 0) units)

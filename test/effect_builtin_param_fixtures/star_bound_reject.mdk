@@ -1,0 +1,23 @@
+-- The pattern `*` is not the whole domain: a plain text may be empty.
+effect Store Prefix
+
+put : (k : String) -> <Store k> Unit
+put _ = ()
+
+store : String -> String @Store "*"
+store s = s
+
+net : String -> String @Net "*"
+net s = s
+
+path : String -> String @FileRead "*"
+path s = s
+
+program : String -> String @Exec "*"
+program s = s
+
+row : String -> <Store "*"> Unit
+row s = put s
+
+empty : Unit -> String @Net "*"
+empty _ = ""

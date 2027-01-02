@@ -665,7 +665,7 @@ testJobTool = jObject [
   (
     "description",
     JString
-      "Run `medaka test` in the background: doctests, `prop`s and `test` blocks. \"start\" with `paths` names a job; \"status\" and \"cancel\" take that `job`. Give `wait` instead of asking again and again.",
+      "Run `medaka test` in the background: doctests, `prop`s and `test` blocks. \"start\" with `paths` names a job; \"status\" and \"cancel\" take that `job`. Give `wait` instead of asking again and again. The tests are held to no policy and may read, write and start what this server may (on Linux it has no network); `medaka manifest --tests <file>` prints what they perform.",
   ),
   (
     "inputSchema",

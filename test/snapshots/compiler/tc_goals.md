@@ -1,5 +1,5 @@
 # META
-source_lines=320
+source_lines=322
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_goals: what an occurrence asks of the solver: the obligation it records with its
@@ -21,13 +21,15 @@ import types.solver_contract.{ClassPredicate(..), SolverOutcome(..), Wanted(..)}
 
 -- Where an obligation the scoped solver holds was recorded, for its report:
 -- the location, the body it judges when it is about what a whole body performs
--- (`ModuleCtx.mcJudged`), the binding, and whether an authority obligation is an
--- index row's coverage of an atom rather than one half of an index equality.
+-- (`ModuleCtx.mcJudged`), the binding, whether an authority obligation is an
+-- index row's coverage of an atom rather than one half of an index equality, and whether
+-- it is that of a part of a type with no bound, equated with one that has a bound.
 public export data ObligationSite = ObligationSite {
   osLoc : Option Loc,
   osBody : Option Loc,
   osFn : String,
   osCovering : Bool,
+  osPlainPart : Bool,
 }
 
 -- What recorded a dispatch site, with the fields only that shape has (`PendingEntry`).
@@ -332,7 +334,7 @@ public export data SiteCell =
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true) (mem "SolverOutcome" true) (mem "Wanted" true))))
-(DData Public "ObligationSite" () ((variant "ObligationSite" (ConNamed (field "osLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osBody" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osFn" (TyCon "String")) (field "osCovering" (TyCon "Bool"))))) ())
+(DData Public "ObligationSite" () ((variant "ObligationSite" (ConNamed (field "osLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osBody" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osFn" (TyCon "String")) (field "osCovering" (TyCon "Bool")) (field "osPlainPart" (TyCon "Bool"))))) ())
 (DData Public "SiteKind" () ((variant "SKReturn" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "Mono"))) (variant "SKAdmittedReturn" (ConPos (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "Mono"))) (variant "SKExactReturn" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "MethodReturnRequest"))) (variant "SKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono"))) (variant "SKArg" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "SKOp" (ConPos)) (variant "SKPredicateOp" (ConPos (TyCon "ClassPredicate")))) ())
 (DData Public "PendingEntry" () ((variant "PendingEntry" (ConNamed (field "peName" (TyCon "String")) (field "peRoute" (TyApp (TyCon "Ref") (TyCon "Route"))) (field "peMono" (TyCon "Mono")) (field "peKind" (TyCon "SiteKind")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peScope" (TyCon "ScopeId")) (field "peEv" (TyCon "EvId"))))) ())
 (DData Public "GoalKind" () ((variant "GKReturnSite" (ConPos)) (variant "GKArgStamp" (ConPos)) (variant "GKBinopSite" (ConPos)) (variant "GKUnopSite" (ConPos)) (variant "GKArithSite" (ConPos)) (variant "GKDictApp" (ConPos)) (variant "GKMethodDict" (ConPos)) (variant "GKRecDictApp" (ConPos))) ())
@@ -362,7 +364,7 @@ public export data SiteCell =
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true) (mem "SolverOutcome" true) (mem "Wanted" true))))
-(DData Public "ObligationSite" () ((variant "ObligationSite" (ConNamed (field "osLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osBody" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osFn" (TyCon "String")) (field "osCovering" (TyCon "Bool"))))) ())
+(DData Public "ObligationSite" () ((variant "ObligationSite" (ConNamed (field "osLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osBody" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "osFn" (TyCon "String")) (field "osCovering" (TyCon "Bool")) (field "osPlainPart" (TyCon "Bool"))))) ())
 (DData Public "SiteKind" () ((variant "SKReturn" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "Mono"))) (variant "SKAdmittedReturn" (ConPos (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "Mono"))) (variant "SKExactReturn" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "MethodReturnRequest"))) (variant "SKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono"))) (variant "SKArg" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "SKOp" (ConPos)) (variant "SKPredicateOp" (ConPos (TyCon "ClassPredicate")))) ())
 (DData Public "PendingEntry" () ((variant "PendingEntry" (ConNamed (field "peName" (TyCon "String")) (field "peRoute" (TyApp (TyCon "Ref") (TyCon "Route"))) (field "peMono" (TyCon "Mono")) (field "peKind" (TyCon "SiteKind")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peScope" (TyCon "ScopeId")) (field "peEv" (TyCon "EvId"))))) ())
 (DData Public "GoalKind" () ((variant "GKReturnSite" (ConPos)) (variant "GKArgStamp" (ConPos)) (variant "GKBinopSite" (ConPos)) (variant "GKUnopSite" (ConPos)) (variant "GKArithSite" (ConPos)) (variant "GKDictApp" (ConPos)) (variant "GKMethodDict" (ConPos)) (variant "GKRecDictApp" (ConPos))) ())

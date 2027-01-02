@@ -1,5 +1,5 @@
 # META
-source_lines=877
+source_lines=879
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -26,7 +26,7 @@ stages=DESUGAR,MARK
 -- compiler/frontend/lexer.mdk (`collectComments`), the run drivers (single/multi) from
 -- compiler/tools/test_cmd.mdk.
 
-import list.{zipWith}
+import list.{findMap, zipWith}
 import frontend.lexer.{Comment, commentLine, commentText}
 import frontend.ast.{
   Decl(..), Expr(..), UsePath(..), preludeAlias, preludeQualified
@@ -670,8 +670,8 @@ exampleLines ex =
   let first = exampleLine ex
   [first..=first + listLen (splitNl (exampleInput ex)) - 1]
 
--- An example whose doctest line carries a message in [lineErrors] fails with
--- that message instead of running: its binding is dropped from the decls every
+-- An example with a message in [lineErrors] for one of its lines fails with the
+-- first instead of running: its binding is dropped from the decls every
 -- engine elaborates, and it is reported from its synth result.  An example
 -- that already failed to parse keeps its parse error.
 export
@@ -683,9 +683,11 @@ withLineErrors _ [] _ = []
 withLineErrors _ _ [] = []
 withLineErrors lineErrors (ex :: rest) (sr :: srRest) =
   let here = match sr
-    Ok _ => match omLookup (intToString (exampleLine ex)) lineErrors
-      Some msg => Err msg
-      None => sr
+    Ok _ =>
+      let messageAt line = omLookup (intToString line) lineErrors
+      match findMap messageAt (exampleLines ex)
+        Some msg => Err msg
+        None => sr
     Err _ => sr
   here :: withLineErrors lineErrors rest srRest
 
@@ -881,7 +883,7 @@ isUse (DUse _ _ _) = True
 isUse _ = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseErrorMessage" false))))
@@ -1059,7 +1061,7 @@ isUse _ = False
 (DTypeSig true "withLineErrors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "withLineErrors" (PWild (PList) PWild) (EListLit))
 (DFunDef false "withLineErrors" (PWild PWild (PList)) (EListLit))
-(DFunDef false "withLineErrors" ((PVar "lineErrors") (PCons (PVar "ex") (PVar "rest")) (PCons (PVar "sr") (PVar "srRest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "sr") (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex")))) (EVar "lineErrors")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "None") () (EVar "sr")))) (arm (PCon "Err" PWild) () (EVar "sr")))) (DoExpr (EBinOp "::" (EVar "here") (EApp (EApp (EApp (EVar "withLineErrors") (EVar "lineErrors")) (EVar "rest")) (EVar "srRest"))))))
+(DFunDef false "withLineErrors" ((PVar "lineErrors") (PCons (PVar "ex") (PVar "rest")) (PCons (PVar "sr") (PVar "srRest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "sr") (arm (PCon "Ok" PWild) () (EBlock (DoLet false true (PVar "messageAt") (ELam ((PVar "line")) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "line"))) (EVar "lineErrors")))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EVar "messageAt")) (EApp (EVar "exampleLines") (EVar "ex"))) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "None") () (EVar "sr")))))) (arm (PCon "Err" PWild) () (EVar "sr")))) (DoExpr (EBinOp "::" (EVar "here") (EApp (EApp (EApp (EVar "withLineErrors") (EVar "lineErrors")) (EVar "rest")) (EVar "srRest"))))))
 (DTypeSig true "buildSynthDecls" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "buildSynthDecls" ((PVar "synthResults")) (EBlock (DoLet false false (PTuple (PVar "imports") (PVar "bindings")) (EApp (EApp (EVar "partition") (ELam ((PVar "d")) (EApp (EVar "isSome") (EApp (EVar "importedAs") (EVar "d"))))) (EApp (EVar "concatOkDecls") (EVar "synthResults")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "importedAs") (EVar "a")) (EApp (EVar "importedAs") (EVar "b"))))) (EVar "imports")) (EVar "bindings")))))
 (DTypeSig false "importedAs" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -1129,7 +1131,7 @@ isUse _ = False
 (DFunDef false "isUse" (PWild) (EVar "False"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseErrorMessage" false))))
@@ -1307,7 +1309,7 @@ isUse _ = False
 (DTypeSig true "withLineErrors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "withLineErrors" (PWild (PList) PWild) (EListLit))
 (DFunDef false "withLineErrors" (PWild PWild (PList)) (EListLit))
-(DFunDef false "withLineErrors" ((PVar "lineErrors") (PCons (PVar "ex") (PVar "rest")) (PCons (PVar "sr") (PVar "srRest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "sr") (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex")))) (EVar "lineErrors")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "None") () (EVar "sr")))) (arm (PCon "Err" PWild) () (EVar "sr")))) (DoExpr (EBinOp "::" (EVar "here") (EApp (EApp (EApp (EVar "withLineErrors") (EVar "lineErrors")) (EVar "rest")) (EVar "srRest"))))))
+(DFunDef false "withLineErrors" ((PVar "lineErrors") (PCons (PVar "ex") (PVar "rest")) (PCons (PVar "sr") (PVar "srRest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "sr") (arm (PCon "Ok" PWild) () (EBlock (DoLet false true (PVar "messageAt") (ELam ((PVar "line")) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "line"))) (EVar "lineErrors")))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EVar "messageAt")) (EApp (EVar "exampleLines") (EVar "ex"))) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "None") () (EVar "sr")))))) (arm (PCon "Err" PWild) () (EVar "sr")))) (DoExpr (EBinOp "::" (EVar "here") (EApp (EApp (EApp (EVar "withLineErrors") (EVar "lineErrors")) (EVar "rest")) (EVar "srRest"))))))
 (DTypeSig true "buildSynthDecls" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "buildSynthDecls" ((PVar "synthResults")) (EBlock (DoLet false false (PTuple (PVar "imports") (PVar "bindings")) (EApp (EApp (EVar "partition") (ELam ((PVar "d")) (EApp (EVar "isSome") (EApp (EVar "importedAs") (EVar "d"))))) (EApp (EVar "concatOkDecls") (EVar "synthResults")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "importedAs") (EVar "a")) (EApp (EVar "importedAs") (EVar "b"))))) (EVar "imports")) (EVar "bindings")))))
 (DTypeSig false "importedAs" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))

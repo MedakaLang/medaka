@@ -951,7 +951,7 @@ test "an overlap is not reported once an impl in scope ranks the two" =
     (
       "an overlap across two modules",
       headlines (twoModules "") [
-        "warning: <unknown location>: overlapping impls of C (defined in `ma` and `mb`): neither Pair a TB nor Pair TA b is more specific than the other, so a goal matching both has no impl to pick",
+        "warning: mb.mdk:6:8: overlapping impls of C (defined in `ma` and `mb`): neither Pair a TB nor Pair TA b is more specific than the other, so a goal matching both has no impl to pick",
       ],
     ),
     (
@@ -5350,4 +5350,165 @@ test "`check --types` prints a text read under a label as a signature may write 
       typed ("effect FileRead Prefix\n" ++ signed "String @FileWrite \"a/*\""),
     ),
     ("text", typed (signed "String @\"a/*\"")),
+  ]
+
+test "check --json of a directory says what it takes and what checks a directory" = withScratchDir
+  (dir => match medakaSays ["check", "--json", dir]
+    Err e => fail e
+    Ok (code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTextContainsAll
+        [
+          "it is a directory, and `--json` takes one .mdk file; `medaka check \{dir}` checks every file in it",
+        ]
+        out,
+    ])
+
+test "several elements under one label of a row are written one each, with the reader's own" = expectEach
+  [
+    advice
+      """
+      save : Unit -> <FileWrite ("a" | "b")> Unit
+      save _ = ()
+
+      main = save ()
+      """
+      "1:26: unexpected `(`; write one element each: `<FileWrite \"a\", FileWrite \"b\">`"
+      []
+      """
+      save : Unit -> <FileWrite "a", FileWrite "b"> Unit
+      save _ = ()
+
+      main = save ()
+      """,
+    advice
+      """
+      load : (p : String) -> <Stdout, FileRead ("cfg/*" | p)> Unit
+      load _ = ()
+
+      main = load "a"
+      """
+      "1:41: unexpected `(`; write one element each: `<FileRead \"cfg/*\", FileRead p>`"
+      []
+      """
+      load : (p : String) -> <Stdout, FileRead "cfg/*", FileRead p> Unit
+      load _ = ()
+
+      main = load "a"
+      """,
+    advice
+      """
+      start : Unit -> <Exec {"git", "ls"}> Unit
+      start _ = ()
+
+      main = start ()
+      """
+      "1:17: invalid effect parameter on <Exec>: label `Exec` takes a prefix pattern, not a set"
+      ["write one element each: `<Exec \"git\", Exec \"ls\">`"]
+      """
+      start : Unit -> <Exec "git", Exec "ls"> Unit
+      start _ = ()
+
+      main = start ()
+      """,
+    advice
+      """
+      data Db (p : Authority Exec) = Db
+
+      open : Unit -> Db {"git", "ls"}
+      open _ = Db
+
+      main = match open ()
+        Db => ()
+      """
+      "3:18: invalid effect parameter on <Exec>: label `Exec` takes a prefix pattern, not a set"
+      ["write one element each: `(\"git\" | \"ls\")`"]
+      """
+      data Db (p : Authority Exec) = Db
+
+      open : Unit -> Db ("git" | "ls")
+      open _ = Db
+
+      main = match open ()
+        Db => ()
+      """,
+  ]
+
+test "a text put beyond a text root is answered with what may be appended" = expectEach
+  [
+    advice
+      """
+      effect Store Prefix
+
+      put : (k : String) -> <Store k> Unit
+      put _ = ()
+
+      save : (base : String @Store*) -> <Store base> Unit
+      save base = put (base ++ "/../private")
+
+      main = save "a"
+      """
+      "7:16: `save` reaches the whole domain where only base is admitted, a pattern-ranging authority the caller chooses"
+      [
+        "build the value by appending to the named argument a text that holds no `..`, `root ++ suffix`, since a path may be made of it; or widen the declared row to the label bare",
+      ]
+      """
+      effect Store Prefix
+
+      put : (k : String) -> <Store k> Unit
+      put _ = ()
+
+      save : (base : String @Store*) -> <Store base> Unit
+      save base = put (base ++ "/private")
+
+      main = save "a"
+      """,
+  ]
+
+test "a part read with no bound, and a function no cell's type allows, are answered with where to write it" = expectEach
+  [
+    advice
+      """
+      import array.{setInPlace}
+
+      type Cfg = String @FileRead "cfg/*"
+
+      store : Array Cfg -> Unit
+      store a = setInPlace 0 "cfg/b" a
+
+      main = store [|"cfg/a"|]
+      """
+      "6:31: `store` has a part read as a plain `String` where the type here bounds it by \"cfg/*\"; what is stored in place has one type, so write the bounded type on the value given for the part, as in `(value : T)` for a part of type `T`"
+      []
+      """
+      import array.{setInPlace}
+
+      type Cfg = String @FileRead "cfg/*"
+
+      store : Array Cfg -> Unit
+      store a = setInPlace 0 ("cfg/b" : Cfg) a
+
+      main = store [|"cfg/a"|]
+      """,
+    advice
+      """
+      go : Unit -> <Stdout> Unit
+      go _ =
+        let c = Ref (s => s ++ "")
+        c := (s => let _ = println s in s)
+
+      main = go ()
+      """
+      "4:29: performs <Stdout> where only <> is allowed"
+      [
+        "`Stdout` comes from `println`; `c` holds functions whose type does not allow it: write `<Stdout>` in that type where `c` is given it",
+      ]
+      """
+      go : Unit -> <Stdout> Unit
+      go _ =
+        let c = Ref ((s => s ++ "") : String -> <Stdout> String)
+        c := (s => let _ = println s in s)
+
+      main = go ()
+      """,
   ]

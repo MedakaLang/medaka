@@ -1371,7 +1371,14 @@ qualifier names none, the literal's shape gives the domain: a string is a
 Prefix pattern and a set is a Set element. Such a string pattern is text. It may
 be read at a label whose authorities are paths as well as at one whose are text,
 so a value lies within it only when it does in both orders:
-`"/usr/bin/../sbin/x"` is not within `"/usr/bin/*"`. The same holds of every
+`"/usr/bin/../sbin/x"` is not within `"/usr/bin/*"`. Writing a label whose
+authorities are text changes nothing here: `String @Store "cfg/*"` and
+`String @"cfg/*"` are one type, whose value a function that reads a file at
+`"cfg/*"` may take, so `"cfg/../x"` is refused in it, though the row
+`<Store "cfg/*">`, which is compared as text alone, holds
+`<Store "cfg/../x">`. The refusal says that the value may be used where a path
+is taken, and says nothing of a directory or a link, since the program has
+named no path. The same holds of every
 value in a text bound, whoever wrote the bound: an inferred one (a join keeps
 `"a/../x"` beside the `"a/*"` that begins it and does not hold it as a path),
 one a variable was solved to, one that holds a variable beside its text
@@ -1379,7 +1386,12 @@ one a variable was solved to, one that holds a variable beside its text
 a text label's type (`Db "a/*"` for
 `data Db (p : Authority Store) = Db (String @p)` does not hold `Db "a/../x"`,
 and is not the index `Db ("a/*" | "a/../x")`, for the checker and for the
-match of an instance head or a given alike). A pattern-ranging variable
+match of an instance head or a given alike). The
+pattern `"*"` is the largest of its domain and not the whole domain: it holds
+every text but the empty one, in each order (§2.3), so a plain `String`, which
+may be empty, is refused at `String @Store "*"` and a call of it at
+`<Store "*">`. The type for a value of any authority is `String`, the row is
+the label bare, and the index is `*` with no quotes. A pattern-ranging variable
 (`d : String @Store*`) is solved to the least pattern that holds its values in
 both orders, which for `"k/x/.."` is the whole label (`"k/../x"` has one,
 `"k/../x*"`, written with the same `..`). The row then prints the

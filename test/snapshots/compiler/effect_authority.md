@@ -1,5 +1,5 @@
 # META
-source_lines=1068
+source_lines=1076
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -200,6 +200,14 @@ linkAuthvar cell a =
     _ => authInOrder top a
   let target = if authvarIsPattern cell then patternAbove top own else own
   cell := ALink (authvarId cell) top target (closedNorm target)
+
+-- Links [cell] to a term it was equated with and cannot be: the equation is reported, and
+-- the variable stands for what the program wrote, so that no solution of its own range
+-- is reported after it.
+export
+linkRefusedAuthvar : Ref Authvar -> Authority -> Unit
+linkRefusedAuthvar cell a =
+  cell := ALink (authvarId cell) (authvarDomain cell) a (closedNorm a)
 
 -- The least pattern above [own] in every order a value of it is read in.  A
 -- text with a `..` lies within the pattern it begins as text and not as a
@@ -1121,6 +1129,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "markAuthvarPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") (PVar "top") PWild (PVar "name")) () (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "level")) (EVar "top")) (EVar "True")) (EVar "name")))) (arm (PCon "ALink" PWild PWild PWild PWild) () (ELit LUnit))))
 (DTypeSig true "linkAuthvar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit"))))
 (DFunDef false "linkAuthvar" ((PVar "cell") (PVar "a")) (EBlock (DoLet false false (PVar "top") (EApp (EVar "authvarDomain") (EVar "cell"))) (DoLet false false (PVar "own") (EMatch (EVar "top") (arm (PCon "PUnit") () (EVar "a")) (arm PWild () (EApp (EApp (EVar "authInOrder") (EVar "top")) (EVar "a"))))) (DoLet false false (PVar "target") (EIf (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EApp (EVar "patternAbove") (EVar "top")) (EVar "own")) (EVar "own"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "top")) (EVar "target")) (EApp (EVar "closedNorm") (EVar "target")))))))
+(DTypeSig true "linkRefusedAuthvar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit"))))
+(DFunDef false "linkRefusedAuthvar" ((PVar "cell") (PVar "a")) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "a")) (EApp (EVar "closedNorm") (EVar "a")))))
 (DTypeSig false "patternAbove" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "patternAbove" ((PVar "top") (PVar "own")) (EBlock (DoLet false false (PVar "closed") (EApp (EVar "authPatternClose") (EVar "own"))) (DoExpr (EMatch (EApp (EApp (EVar "pathReadingUnmet") (EApp (EVar "authNorm") (EVar "own"))) (EApp (EVar "authNorm") (EVar "closed"))) (arm (PCon "Some" PWild) () (EApp (EVar "authTop") (EVar "top"))) (arm (PCon "None") () (EVar "closed"))))))
 (DTypeSig false "hasOrder" (TyFun (TyCon "Param") (TyCon "Bool")))
@@ -1411,6 +1421,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "markAuthvarPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") (PVar "top") PWild (PVar "name")) () (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "level")) (EVar "top")) (EVar "True")) (EVar "name")))) (arm (PCon "ALink" PWild PWild PWild PWild) () (ELit LUnit))))
 (DTypeSig true "linkAuthvar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit"))))
 (DFunDef false "linkAuthvar" ((PVar "cell") (PVar "a")) (EBlock (DoLet false false (PVar "top") (EApp (EVar "authvarDomain") (EVar "cell"))) (DoLet false false (PVar "own") (EMatch (EVar "top") (arm (PCon "PUnit") () (EVar "a")) (arm PWild () (EApp (EApp (EVar "authInOrder") (EVar "top")) (EVar "a"))))) (DoLet false false (PVar "target") (EIf (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EApp (EVar "patternAbove") (EVar "top")) (EVar "own")) (EVar "own"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "top")) (EVar "target")) (EApp (EVar "closedNorm") (EVar "target")))))))
+(DTypeSig true "linkRefusedAuthvar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit"))))
+(DFunDef false "linkRefusedAuthvar" ((PVar "cell") (PVar "a")) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "a")) (EApp (EVar "closedNorm") (EVar "a")))))
 (DTypeSig false "patternAbove" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "patternAbove" ((PVar "top") (PVar "own")) (EBlock (DoLet false false (PVar "closed") (EApp (EVar "authPatternClose") (EVar "own"))) (DoExpr (EMatch (EApp (EApp (EVar "pathReadingUnmet") (EApp (EVar "authNorm") (EVar "own"))) (EApp (EVar "authNorm") (EVar "closed"))) (arm (PCon "Some" PWild) () (EApp (EVar "authTop") (EVar "top"))) (arm (PCon "None") () (EVar "closed"))))))
 (DTypeSig false "hasOrder" (TyFun (TyCon "Param") (TyCon "Bool")))

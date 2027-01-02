@@ -434,6 +434,40 @@ test "check over a directory checks every file under it and ends with one total"
       Ok (code, out, err) =>
         fail "expected exit 1, got \{intToString code}: \{out}\{err}")
 
+-- `bad.mdk` is wrong, `one.mdk` and `two.mdk` import it, and `two.mdk` has a mistake
+-- of its own.
+test "check over a directory prints the error of an imported module once" = withScratchDir
+  (dir =>
+    let written = do
+      writeFile "\{dir}/bad.mdk" """
+        export
+        x : Int
+        x = "s"
+        """
+      writeFile "\{dir}/one.mdk" """
+        import bad.{x}
+
+        main = println x
+        """
+      writeFile "\{dir}/two.mdk" """
+        import bad.{x}
+
+        main = println (x + yy)
+        """
+    match written
+      Err e => fail (display e)
+      Ok () => match boundedVerb (medakaBin ()) ["check", dir]
+        Err e => fail e
+        Ok (code, out, err) => expectAll [
+          expectEqual 1 code,
+          expectEqual 1 (S.countOccurrences "type mismatch: Int vs String" err),
+          expectEqual 1 (S.countOccurrences "unbound variable `yy`" err),
+          expectTextContainsAll
+            ["-- \{dir}/one.mdk: nothing beyond the errors above"]
+            err,
+          expectTextContainsAll ["-- checked 3 file(s): 3 with errors"] out,
+        ])
+
 test "check with no target checks the project around the working directory" = withScratchDir
   (dir => match writeCheckProject dir
     Err e => fail e
