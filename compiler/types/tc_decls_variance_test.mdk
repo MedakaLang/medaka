@@ -107,6 +107,72 @@ test "an argument of an argument is covariant again, and a phantom parameter pub
     expectEqual (Some ["co"]) (polsOf "export data Ph a = Ph Int" "Ph"),
   ]
 
+test "an interface has the polarities of the record of its methods and superinterfaces" =
+  let ifaces =
+    """
+    data Cell a = Cell (Ref a)
+    interface Under a requires Shows a where
+      under : a -> Int
+    interface Shows a where
+      shows : a -> String
+    interface Picks a where
+      picks : a -> a
+    interface Makes a where
+      makes : Unit -> a
+    interface Over a requires Picks a where
+      over : a -> Int
+    interface Dflt a where
+      dflt : a -> a
+      dflt x = x
+    interface Calls a where
+      calls : (a -> Int) -> Int
+    interface Cells a where
+      cells : Cell a -> Int
+    interface Given a where
+      given : Shows a => a -> Int
+    interface Two a b requires Shows a where
+      two : a -> b
+    interface Swap a b requires Two b a where
+      swap : Int
+    interface Cons f where
+      cons : f Int -> Int
+    interface Mark a where
+      mark : Int
+    """
+  expectAll
+    [
+      -- Declared before the superinterface it is read from.
+      expectEqual (Some ["contra"]) (polsOf ifaces "Under"),
+      expectEqual (Some ["contra"]) (polsOf ifaces "Shows"),
+      expectEqual (Some ["inv"]) (polsOf ifaces "Picks"),
+      expectEqual (Some ["co"]) (polsOf ifaces "Makes"),
+      expectEqual (Some ["inv"]) (polsOf ifaces "Over"),
+      expectEqual (Some ["inv"]) (polsOf ifaces "Dflt"),
+      expectEqual (Some ["co"]) (polsOf ifaces "Calls"),
+      expectEqual (Some ["inv"]) (polsOf ifaces "Cells"),
+      -- A context is an argument: taking in what takes `a` in gives `a` out.
+      expectEqual (Some ["inv"]) (polsOf ifaces "Given"),
+      expectEqual (Some ["contra", "co"]) (polsOf ifaces "Two"),
+      expectEqual (Some ["co", "contra"]) (polsOf ifaces "Swap"),
+      expectEqual (Some ["inv"]) (polsOf ifaces "Cons"),
+      expectEqual (Some ["co"]) (polsOf ifaces "Mark"),
+    ]
+
+test "a type and an interface of one name have a row each" =
+  let src =
+    """
+    export data Both a = Both a
+    interface Both a where
+      both : a -> Int
+    export data Uses a = Uses (Both a)
+    interface Under a requires Both a where
+      under : a -> Int
+    """
+  expectAll [
+    expectEqual (Some ["co"]) (polsOf src "Uses"),
+    expectEqual (Some ["contra"]) (polsOf src "Under"),
+  ]
+
 test "a head variable and its argument are both invariant, and each parameter gets its own row" = expectAll
   [
     expectEqual

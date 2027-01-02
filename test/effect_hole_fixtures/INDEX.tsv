@@ -38,3 +38,4 @@
 5944	wrong-rule	awaits:externs	-	-	an extern's binding ran on a host its row did not name
 6027	wrong-rule	yes	h6027	T-EFFECT-LEAK	an append took a declared bound's spelling for the value's
 6170	wrong-rule	awaits:net-paths	-	-	a Net pattern ending in ..* admitted dot segments
+6326	guard	yes	h6326	T-AUTHORITY	an instance whose interface gives its parameter back, at a goal at a narrower text (never accepted: the limit of the rule that lets an instance serve such a goal)

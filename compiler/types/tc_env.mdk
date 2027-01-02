@@ -172,10 +172,10 @@ tyTabKey o n = tabKeyOf NsType o n
 -- ── the INTERFACE-namespace table key ────────────────────────
 -- `tyTabKey`'s peer for the `NsIface` namespace, and the ONE place a key in that
 -- namespace is minted — on both the write side and the read side.
--- No other per-interface table uses this key: the only
--- consumer is stage K's `CE` — `ceRowKey`/`ceLookupAt`, and through
+-- Its consumers are stage K's `CE` — `ceRowKey`/`ceLookupAt`, and through
 -- it `ceRequiredAt` (impl completeness), `ceSlotKindsAt` (graded impl heads) and
--- `ifaceDfsCycleOneSuper`'s superinterface edge.
+-- `ifaceDfsCycleOneSuper`'s superinterface edge — and the variance table, where an
+-- interface has a row beside the data types' (`tc_decls_variance`).
 --
 -- ── The two sides, and WHY they meet ──────────────────────────────────────
 -- The WRITE side always passes a `DInterface`'s `ifaceOrigin`: the DECLARATION

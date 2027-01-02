@@ -263,7 +263,49 @@ test "A method selected by its result judges its super instances' contexts" = ex
     (
       "a super instance that needs an instance at an authority",
       expectCheckReject (fixture "return_method_super_qualifier_reject.mdk") [
-        "return_method_super_qualifier_reject.mdk:25:13: `impl Rank Int String` is the instance for `Rank Int (String @FileRead \"a/*\")`, and an instance holds only at the type its head writes, which carries no authority",
+        "return_method_super_qualifier_reject.mdk:25:13: `impl Rank Int String` is the instance for `Rank Int (String @FileRead \"a/*\")`, and an instance of `Rank` holds only at the type its head writes, which carries no authority",
+      ],
+    ),
+  ]
+
+test "An instance serves a narrower authority where its interface only takes the parameter in" = expectEach
+  [
+    (
+      "a cell keeps its bound, superinterfaces, a data type, requires, each parameter by itself",
+      expectCheckTypes "interface_consumes_accept.mdk" [
+        "cell : Ref (List (String @FileRead \"cfg/*\"))",
+        "store : String @FileRead \"cfg/*\" -> Unit",
+      ],
+    ),
+    (
+      "a private interface of another module",
+      expectCheckAccept (fixture "interface_variance_modules/main_accept.mdk"),
+    ),
+  ]
+
+test "An instance is held to its head where its interface can give the parameter back" = expectEach
+  [
+    (
+      "a result, a superinterface, a default, a cell, a callback, a context, a head, a second parameter, a constructor",
+      expectCheckReject (fixture "interface_gives_back_reject.mdk") [
+        "interface_gives_back_reject.mdk:22:13: `impl Pick String` is the instance for `Pick (String @FileRead \"cfg/*\")`, and an instance of `Pick` holds only at the type its head writes, which carries no authority: through `Pick` it can hand on a value bounded by nothing",
+        "interface_gives_back_reject.mdk:35:12: `impl Takes String`",
+        "interface_gives_back_reject.mdk:49:14: `impl Dflt String`",
+        "interface_gives_back_reject.mdk:62:11: `impl Fill String`",
+        "interface_gives_back_reject.mdk:74:11: `impl Fill2 String`",
+        "interface_gives_back_reject.mdk:87:15: `impl Feed String`",
+        "interface_gives_back_reject.mdk:100:14: `impl Via String`",
+        "interface_gives_back_reject.mdk:120:15: `impl Eat (String -> Unit)`",
+        "interface_gives_back_reject.mdk:123:17: `impl Eat (Ref String)`",
+        "interface_gives_back_reject.mdk:136:13: `impl Conv String String`",
+        "interface_gives_back_reject.mdk:152:18: `impl Holds (Pair String)`",
+      ],
+    ),
+    (
+      "private interfaces and data types of another module",
+      expectCheckReject (fixture "interface_variance_modules/main_reject.mdk") [
+        "main_reject.mdk:9:13: `impl HiddenGive String`",
+        "main_reject.mdk:15:11: `impl BySlot String`",
       ],
     ),
   ]
@@ -287,7 +329,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "a head that writes no authority",
       expectCheckReject (fixture "open_goal_head_qualifier_reject.mdk") [
-        "open_goal_head_qualifier_reject.mdk:10:10: `impl Rank a (List String)` is the instance for `Rank b (List (String @FileRead \"a/*\"))`, and an instance holds only at the type its head writes, which carries no authority",
+        "open_goal_head_qualifier_reject.mdk:10:10: `impl Rank a (List String)` is the instance for `Rank b (List (String @FileRead \"a/*\"))`, and an instance of `Rank` holds only at the type its head writes, which carries no authority",
       ],
     ),
     (

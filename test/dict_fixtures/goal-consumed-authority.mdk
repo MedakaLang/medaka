@@ -1,0 +1,40 @@
+-- EFFECTS §6.9: `Shown` and its superinterface only take their parameter in, so the instance
+-- at `String` is the evidence for a goal at a narrower text, and it is the instance that runs.
+-- The one over lists is reached through its `requires`, and a more specific one still wins.
+interface Tag a where
+  tag : a -> String
+
+interface Shown a requires Tag a where
+  shown : a -> String
+  shown x = "default " ++ tag x
+
+impl Tag String where
+  tag s = "text " ++ s
+
+impl Tag (List a) requires Tag a where
+  tag xs = fold (acc x => acc ++ tag x ++ ";") "list " xs
+
+impl Shown String
+
+impl Shown (List a) requires Shown a where
+  shown xs = fold (acc x => acc ++ shown x ++ ";") "any " xs
+
+impl Shown (List String) where
+  shown xs = "texts \{length xs}"
+
+name : Ref (String @Env "A")
+name = Ref "A"
+
+names : Ref (List (String @Env "A"))
+names = Ref ["A", "A"]
+
+nested : Ref (List (List (String @Env "A")))
+nested = Ref [["A"]]
+
+use : Shown a => Ref a -> String
+use r = shown !r ++ " / " ++ tag !r
+
+main =
+  println (use name)
+  println (use names)
+  println (use nested)

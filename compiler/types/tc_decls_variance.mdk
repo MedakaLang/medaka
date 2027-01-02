@@ -1,11 +1,11 @@
--- tc_decls_variance: polarity and variance of declared types: occurrence polarity, polarity joins
--- and the `DeclEnvs` polarity fixpoint, with its dependency order, key index (`tabKeyIndex*`) and
--- public-entry filter, and the recording of a declaration's parameter polarities; it also holds the
+-- tc_decls_variance: polarity and variance of declared types and interfaces: occurrence polarity,
+-- polarity joins and the `DeclEnvs` polarity fixpoint, with its dependency order, key index
+-- (`tabKeyIndex*`) and public-entry filter, and the recording of a declaration's parameter polarities; it also holds the
 -- AST payload accessors it is the lowest caller of (`variantPayload`, `payloadAstTypes`,
 -- `fieldTyOf`).
 --
 -- Spec: EFFECTS section 6.4 (inferred variance, invariant indices), section 6.8 (covariant joins),
--- section 5 (the covariant-position check); HM-CORE section 3 (owed, #2555: unification
+-- section 5 (the covariant-position check), section 6.9 (the goals an instance serves); HM-CORE section 3 (owed, #2555: unification
 -- parameterized on the declaration environment's variance).
 --
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
@@ -19,18 +19,21 @@ import types.tc_goals.{Predicate(..)}
 import types.tc_types.{ModuleCtx}
 import types.tc_param_kinds.{padAnns}
 import types.tc_decl_envs.{Polarity(..), DeclEnvModule, PolarityTable}
-import types.tc_slot_variance.{builtinPolarities, polarityAt}
+import types.tc_slot_variance.{builtinPolarities, polarityAt, polMul}
 import types.tc_mono.{tyAppSpine}
-import types.tc_env.{declEnvVisibleTo, tyTabKey}
+import types.tc_env.{declEnvVisibleTo, ifaceTabKey, tyTabKey}
 import types.tc_held.{Windowed(..)}
 import frontend.visibility.{declExportsIn, nsTypes}
 import frontend.ast.{
   ConPayload(..),
+  Constraint(..),
   DataVis(..),
   Decl(..),
   EffAtomTy(..),
   Field(..),
+  IfaceMethod(..),
   KindAnn(..),
+  Super(..),
   TabKey(..),
   Ty(..),
   TyConOrigin(..),
@@ -126,12 +129,15 @@ polarityEntriesPublicOnly decls entries =
   let index = tabKeyIndex keys
   filterList (e => tabKeyIndexHas index (fst e)) entries
 
--- The keys of [decls] that leave the module: `declExportsIn nsTypes`, `DAttrib` unwrapped.
+-- The keys of [decls] that leave the module: `declExportsIn nsTypes`, `DAttrib` unwrapped,
+-- and every interface's.  An importer that cannot name an interface still poses goals on it,
+-- through the context of a function it imports.
 polarityPublicKeys : List Decl -> List TabKey
 polarityPublicKeys decls = flatMap publicPolarityKeys decls
 
 publicPolarityKeys : Decl -> List TabKey
 publicPolarityKeys (DAttrib _ d) = publicPolarityKeys d
+publicPolarityKeys (d@(DInterface { name = _, ... })) = declPolarityKeys [d]
 publicPolarityKeys d
   | declExportsIn nsTypes d = declPolarityKeys [d]
   | otherwise = []
@@ -210,25 +216,23 @@ polarityDependencyOrder : List Decl -> List (Int, Decl)
 polarityDependencyOrder ds =
   let named =
     filterList (ide => isSome (polarityDeclInfo (snd ide))) (indexed ds)
-  let names = map (ide => fst (polarityDeclHeadAndTys (snd ide))) named
+  let names = map (ide => fst (polarityDeclNames (snd ide))) named
   let known = omFromNames names omEmpty
   let adj =
     fold
       (acc ide =>
-        let ht = polarityDeclHeadAndTys (snd ide)
+        let (head, used) = polarityDeclNames (snd ide)
         omInsert
-          (fst ht)
-          (filterList
-              (n => omHasKey n known)
-              (fold (a t => polarityTyConNames t a) [] (snd ht))
-            ++ optionOr [] (omLookup (fst ht) acc))
+          head
+          (filterList (n => omHasKey n known) used
+            ++ optionOr [] (omLookup head acc))
           acc)
       omEmpty
       named
   let buckets =
     fold
       (acc ide =>
-        let n = fst (polarityDeclHeadAndTys (snd ide))
+        let n = fst (polarityDeclNames (snd ide))
         omInsert n (ide :: optionOr [] (omLookup n acc)) acc)
       omEmpty
       (reverseL named)
@@ -236,21 +240,36 @@ polarityDependencyOrder ds =
     (n => optionOr [] (omLookup n buckets))
     (flatMap (scc => scc) (tarjanSCCs names adj))
 
-polarityDeclInfo : Decl -> Option (String, List Ty)
+-- The name a declaration's polarity row is for, and the names of the types and
+-- interfaces the row is read from.
+polarityDeclInfo : Decl -> Option (String, List String)
 polarityDeclInfo (DAttrib _ d) = polarityDeclInfo d
-polarityDeclInfo (DData { dataName = n, dataCtors = vs }) =
-  Some (n, flatMap (v => payloadAstTypes (variantPayload v)) vs)
+polarityDeclInfo (DData { dataName = n, dataCtors = vs }) = Some (
+  n,
+  polarityTysNames (flatMap (v => payloadAstTypes (variantPayload v)) vs),
+)
 polarityDeclInfo (DNewtype { newtypeName = n, newtypeFieldTy = fty }) =
-  Some (n, [fty])
+  Some (n, polarityTysNames [fty])
 polarityDeclInfo (DTypeAlias { tyAliasName = n, tyAliasRhs = rhs }) =
-  Some (n, [rhs])
+  Some (n, polarityTysNames [rhs])
+polarityDeclInfo (DInterface { name = n, supers, methods, ... }) = Some (
+  n,
+  map (s => s.superHead) supers ++ polarityTysNames (map methodType methods),
+)
 polarityDeclInfo _ = None
 
-polarityDeclHeadAndTys : Decl -> (String, List Ty)
-polarityDeclHeadAndTys d = optionOr ("", []) (polarityDeclInfo d)
+polarityDeclNames : Decl -> (String, List String)
+polarityDeclNames d = optionOr ("", []) (polarityDeclInfo d)
 
--- Every type constructor name written in [t], prepended onto [acc].  Only the
--- ORDER of the fixpoint reads this, so a row's contents are skipped.
+methodType : IfaceMethod -> Ty
+methodType (IfaceMethod _ ty _ _) = ty
+
+polarityTysNames : List Ty -> List String
+polarityTysNames tys = fold (acc t => polarityTyConNames t acc) [] tys
+
+-- Every type constructor and interface name written in [t], prepended onto
+-- [acc].  Only the ORDER of the fixpoint reads this, so a row's contents are
+-- skipped.
 polarityTyConNames : Ty -> List String -> List String
 polarityTyConNames (TyCon { tyConName = n }) acc = n :: acc
 polarityTyConNames (TyApp a b) acc =
@@ -260,7 +279,12 @@ polarityTyConNames (TyFun a b) acc =
 polarityTyConNames (TyTuple ts) acc =
   fold (a t => polarityTyConNames t a) acc ts
 polarityTyConNames (TyEffect _ _ t) acc = polarityTyConNames t acc
-polarityTyConNames (TyConstrained _ t) acc = polarityTyConNames t acc
+polarityTyConNames (TyConstrained cs t) acc =
+  map (c => c.constraintHead) cs
+    ++ fold
+      (a c => fold (b arg => polarityTyConNames arg b) a c.constraintArgs)
+      (polarityTyConNames t acc)
+      cs
 polarityTyConNames (TyNamed _ t _) acc = polarityTyConNames t acc
 polarityTyConNames (TyQual t _ _) acc = polarityTyConNames t acc
 polarityTyConNames (TyVar _ | TyRow _ _ _ | TyAuth _ _) acc = acc
@@ -350,6 +374,29 @@ declEnvPolarityEntries tab ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, t
   let entry =
     (tyTabKey o n, inferParamPolarities tab ps ks [Variant n (ConPos [rhs])])
   entry :: declEnvPolarityEntries (entry :: tab) rest
+-- An interface is the record of its methods and of its superinterfaces'
+-- records, which is what an instance's dictionary holds.  Its parameter's
+-- polarity says at which types a dictionary may be used beside the one it was
+-- built at (EFFECTS-SEMANTICS §6.9, `goalsAsServed`).  A default body adds
+-- nothing: it is held to its method's type.
+declEnvPolarityEntries tab ((DInterface { name = n, typarams = ps, typaramKinds = ks, supers, methods, ifaceOrigin = o, ... }) :: rest) =
+  let superOccurrences =
+    flatMap
+      (s =>
+        ifaceOccurrences
+          tab
+          PCo
+          s.superOrigin
+          s.superHead
+          (map TyVar s.superParams))
+      supers
+  let methodOccurrences =
+    flatMap (m => typeOccurrences tab PCo (methodType m)) methods
+  let entry = (
+    ifaceTabKey o n,
+    paramPolaritiesFrom ps ks (superOccurrences ++ methodOccurrences),
+  )
+  entry :: declEnvPolarityEntries (entry :: tab) rest
 declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 
 -- Per-parameter variance, inferred from constructor field occurrences.  Mirrors
@@ -382,7 +429,17 @@ inferParamPolarities : List (TabKey, List Polarity) ->
 inferParamPolarities tab params anns variants =
   let fieldTys = flatMap (v => payloadAstTypes (variantPayload v)) variants
   let occurrences =
-    if isEmptyL params then omEmpty else occurrencePolarities tab fieldTys
+    if isEmptyL params then [] else flatMap (typeOccurrences tab PCo) fieldTys
+  paramPolaritiesFrom params anns occurrences
+
+-- The polarity of each of [params], given every occurrence of a variable in
+-- what its declaration holds.
+paramPolaritiesFrom : List String ->
+  List (Option KindAnn) ->
+  List (String, (Polarity, List EffAtomTy)) ->
+  List Polarity
+paramPolaritiesFrom params anns found =
+  let occurrences = occurrencePolarities found
   map
     (pk => match snd pk
       -- An authority index is invariant by kind (§6.4), whatever its
@@ -413,15 +470,14 @@ export
 variantPayload : Variant -> ConPayload
 variantPayload (Variant _ payload) = payload
 
--- The polarities of the occurrences of each variable in [tys], in the order they occur.
-occurrencePolarities : List (TabKey, List Polarity) ->
-  List Ty ->
+-- The polarities of the occurrences of each variable, in the order they occur.
+occurrencePolarities : List (String, (Polarity, List EffAtomTy)) ->
   OrdMap (List Polarity)
-occurrencePolarities tab tys =
+occurrencePolarities found =
   fold
     (acc (n, (pol, _)) => omInsert n (pol :: optionOr [] (omLookup n acc)) acc)
     omEmpty
-    (reverseL (flatMap (typeOccurrences tab PCo) tys))
+    (reverseL found)
 
 -- The occurrences of [p] among `typeOccurrences`.
 export
@@ -438,8 +494,8 @@ paramOccurrences tab p pol t =
 -- Every occurrence of a type or row variable inside [t] with its name, each reported at
 -- the polarity [pol] the surrounding context gives it, with the atoms written beside it:
 -- those of the row whose tail it is, none for an occurrence that is no tail.  `TyFun`'s
--- domain flips (mirroring `argPerformableOccs`' flip convention); `TyEffect`,
--- `TyConstrained` and `TyTuple` pass the context through.  An `Effect` parameter occurs
+-- domain flips (mirroring `argPerformableOccs`' flip convention), and so does a context, whose
+-- dictionaries the value takes as arguments; `TyEffect` and `TyTuple` pass the context through.  An `Effect` parameter occurs
 -- where it is a row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs
 -- it.
 typeOccurrences : List (TabKey, List Polarity) ->
@@ -453,7 +509,17 @@ typeOccurrences tab pol0 x0 = go pol0 x0
     go pol (TyFun a b) = go (polMul pol PContra) a ++ go pol b
     go pol (TyTuple ts) = flatMap (typeOccurrences tab pol) ts
     go pol (TyEffect labels tails t) = tailOccs pol labels tails ++ go pol t
-    go pol (TyConstrained _ t) = go pol t
+    go pol (TyConstrained cs t) =
+      flatMap
+          (c =>
+            ifaceOccurrences
+              tab
+              (polMul pol PContra)
+              c.constraintOrigin
+              c.constraintHead
+              c.constraintArgs)
+          cs
+        ++ go pol t
     go pol (TyRow labels tails _) = tailOccs pol labels tails
     go _ (TyAuth _ _) = []
     go pol (TyNamed _ t _) = go pol t
@@ -504,6 +570,21 @@ typeOccurrences tab pol0 x0 = go pol0 x0
           (go pol a ++ go pol b)
     tailOccs pol labels tails = map (n => (n, (pol, labels))) tails
 
+-- The occurrences in the arguments of an interface, whose dictionary stands at [pol].
+ifaceOccurrences : List (TabKey, List Polarity) ->
+  Polarity ->
+  TyConOrigin ->
+  String ->
+  List Ty ->
+  List (String, (Polarity, List EffAtomTy))
+ifaceOccurrences tab pol origin iface args =
+  typeOccurrencesArgs
+    tab
+    pol
+    (paramPolaritiesIn tab (ifaceTabKey origin iface))
+    0
+    args
+
 typeOccurrencesArgs : List (TabKey, List Polarity) ->
   Polarity ->
   Option (List Polarity) ->
@@ -516,18 +597,6 @@ typeOccurrencesArgs tab pol headPols i0 xs0 = go i0 xs0
     go i (t :: rest) =
       typeOccurrences tab (polMul pol (polarityAtOr headPols i)) t
         ++ go (i + 1) rest
-
--- Sign composition over {+1, -1, 0} ≅ {PCo, PContra, PInv}: commutative, `PCo`
--- is the unit and `PInv` absorbs; `PPhantom`, no occurrence at all, absorbs
--- even `PInv` (an occurrence through a slot nothing fills is no occurrence).
-polMul : Polarity -> Polarity -> Polarity
-polMul PPhantom _ = PPhantom
-polMul _ PPhantom = PPhantom
-polMul PInv _ = PInv
-polMul _ PInv = PInv
-polMul PCo q = q
-polMul PContra PCo = PContra
-polMul PContra PContra = PCo
 
 -- No occurrence at all is `PPhantom`, the join's unit; a published entry
 -- reads it as `PCo` (`publishedPolarity`) — nothing about a phantom parameter
@@ -606,4 +675,6 @@ declPolarityKeys ((DNewtype { newtypeName = n, newtypeOrigin = o }) :: rest) =
   tyTabKey o n :: declPolarityKeys rest
 declPolarityKeys ((DTypeAlias { tyAliasName = n, tyAliasOrigin = o }) :: rest) =
   tyTabKey o n :: declPolarityKeys rest
+declPolarityKeys ((DInterface { name = n, ifaceOrigin = o, ... }) :: rest) =
+  ifaceTabKey o n :: declPolarityKeys rest
 declPolarityKeys (_ :: rest) = declPolarityKeys rest

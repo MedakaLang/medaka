@@ -7,24 +7,27 @@ declEnvRowPolarityEntries : Int -> DeclEnvModule -> List (TabKey, List Polarity)
 declHasPolarityEntry : Map String (List (TabKey, List Polarity)) -> Decl -> Bool
 declPolarityKeys : List Decl -> List TabKey
 fieldTyOf : Field -> Ty
+ifaceOccurrences : List (TabKey, List Polarity) -> Polarity -> TyConOrigin -> String -> List Ty -> List (String, (Polarity, List EffAtomTy))
 inferParamPolarities : List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List Polarity
 joinPolarities : List Polarity -> Polarity
 joinPolaritiesGo : Polarity -> List Polarity -> Polarity
-occurrencePolarities : List (TabKey, List Polarity) -> List Ty -> Map String (List Polarity)
+methodType : IfaceMethod -> Ty
+occurrencePolarities : List (String, (Polarity, List EffAtomTy)) -> Map String (List Polarity)
 paramOccurrences : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List (Polarity, List EffAtomTy)
+paramPolaritiesFrom : List String -> List (Option KindAnn) -> List (String, (Polarity, List EffAtomTy)) -> List Polarity
 payloadAstTypes : ConPayload -> List Ty
 polJoin : Polarity -> Polarity -> Polarity
-polMul : Polarity -> Polarity -> Polarity
 polaritiesEq : List Polarity -> List Polarity -> Bool
 polarityAtOr : Option (List Polarity) -> Int -> Polarity
-polarityDeclHeadAndTys : Decl -> (String, List Ty)
-polarityDeclInfo : Decl -> Option (String, List Ty)
+polarityDeclInfo : Decl -> Option (String, List String)
+polarityDeclNames : Decl -> (String, List String)
 polarityDependencyOrder : List Decl -> List (Int, Decl)
 polarityEntriesEq : List (TabKey, List Polarity) -> List (TabKey, List Polarity) -> Bool
 polarityEntriesPublicOnly : List Decl -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
 polarityEq : Polarity -> Polarity -> Bool
 polarityPublicKeys : List Decl -> List TabKey
 polarityTyConNames : Ty -> List String -> List String
+polarityTysNames : List Ty -> List String
 publicPolarityKeys : Decl -> List TabKey
 publishedPolarity : Polarity -> Polarity
 seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit

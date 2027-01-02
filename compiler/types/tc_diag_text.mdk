@@ -695,7 +695,7 @@ instanceQualifiersDifferMsg iface heads goals =
       let bare = joinWith " " (ppEach ctx cnt 0 [one])
       "annotate the value at `\{bare}` to forget its authority, as in `(e : \{bare})`, or the container holding it at its type, as in `(xs : List \{head})`"
     _ => "use it at `\{head}`, where an annotation forgets its authority"
-  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so \{remedy}, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance of `\{iface}` holds only at the type its head writes, which carries no authority: through `\{iface}` it can hand on a value bounded by nothing, so \{remedy}, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
 
 -- The help of a goal with no instance where a constraint in scope, [stated], written
 -- or reached through a superinterface, has the types of [goals], the goal or one it
