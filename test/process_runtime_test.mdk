@@ -455,7 +455,7 @@ test "parked read rechecks the owner after its fd is reused" = withScratchDir
       expectSpawnOkLine "env" args "adapter reuse passed",
     ])
 
-test "launch cleanup errors retain the ticket for retry" = withScratchDir
+test "a cut start whose abort meets a wait error still collects the child" = withScratchDir
   (dir =>
     let source =
       underRoot "test/process_runtime_fixtures/adapter_cleanup_error.mdk"

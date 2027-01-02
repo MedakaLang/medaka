@@ -15,7 +15,7 @@ four such things and they share nothing.
 | `net` | `recv : Connection h -> Int -> Result String Bytes` | `sendAll : Connection h -> Bytes -> Result String Unit` | empty `Bytes` | `String` | `<Net h>` |
 | `net_async` | `recv : Connection h -> Int -> Async … (Result String Bytes)` | `sendAll`, the same in `Async` | empty `Bytes` | `String` | `<Clock, Net h \| e>` |
 | `process` | `tryRead : Process p -> OutputStream -> Int -> Result ProcessError (Option Bytes)` | `tryWrite`, with an offset and a count | `Option` | `ProcessError` | `<Exec p>` |
-| `process_async`, `stdio_async` | `readUntil`, with a deadline and a cancel token | `writeUntil`, the same | `ReadResult.EndOfStream` | `ProcessError`, `StdioError` | `<Clock, Exec p \| e>`, `<Clock, Stdin \| e>` |
+| `process_async`, `stdio_async` | `read` | `write` for one piece, `writeAll` | empty `Bytes` | `ProcessError`, `StdioError` | `<Clock, Exec p \| e>`, `<Clock, Stdin \| e>` |
 | standard input (blocking) | `readExactly`, `readAll`, `readLine` externs | `putStr`, `writeStdoutBytes` | varies by extern | none | `<Stdin>`, `<Stdout>` |
 
 Three consequences are visible in the tree today.

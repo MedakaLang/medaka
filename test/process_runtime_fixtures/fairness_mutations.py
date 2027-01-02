@@ -141,9 +141,9 @@ replace(async_source, "stepTask (Next k) = k ()",
 rejects("a yield that does not yield", "continuous writable progress yields to cancellation")
 async_source.write_text(original_async)
 replace(process_source,
-        "Ok (Some n) => writeFrom (offset + n) p bytes deadline token",
-        "Ok (Some n) => writeFrom offset p bytes deadline token")
-rejects("a write that forgets its offset", "backpressured write returns its committed prefix")
+        "Ok n => writeFrom (offset + n) p bytes",
+        "Ok n => writeFrom offset p bytes")
+rejects("a write that forgets its offset", "writes and reads child pipes with exact bytes")
 
 native = scratch / "medaka_process.c"
 shutil.copy(root / "runtime/medaka_process.c", native)

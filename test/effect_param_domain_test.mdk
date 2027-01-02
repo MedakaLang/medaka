@@ -296,6 +296,16 @@ test "An instance serves a narrower authority where its interface only takes the
         "unsigned_helper_keeps_bound_reject.mdk:16:30: `main` reaches the whole domain where its declared bound admits only \"cfg/*\"",
       ],
     ),
+    (
+      "a helper over the module's table, and a bound stored by a later group",
+      expectCheckAccept (fixture "module_cell_late_bound_accept.mdk"),
+    ),
+    (
+      "the same table read at the bound",
+      expectCheckReject (fixture "module_cell_late_bound_reject.mdk") [
+        "module_cell_late_bound_reject.mdk:21:13: `main` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+      ],
+    ),
   ]
 
 test "An instance is held to its head where its interface can give the parameter back" = expectEach

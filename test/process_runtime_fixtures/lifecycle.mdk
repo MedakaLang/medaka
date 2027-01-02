@@ -1,5 +1,4 @@
-import async.{run}
-import async.cancel_token
+import async.{run, until}
 import async.deadline
 import bytes.{encodeUtf8, decodeUtf8Lossy}
 import process.{
@@ -7,8 +6,7 @@ import process.{
   OutputStream(..), dispose, closeStdin
 }
 import process_async.{
-  startUntil, waitUntil, readUntil, writeUntil, terminateUntil, StartResult(..),
-  StopResult(..), ReadResult(..), WriteResult(..), WaitResult(..)
+  start, wait, read, writeAll, terminateUntil, StopResult(..)
 }
 import time.duration.{millis}
 import string.{contains, trim, split, words}
@@ -30,8 +28,8 @@ spawnSh script argv group =
     group = group,
   }
   let deadline = run (Deadline.after (millis 5000))
-  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
-    Ok (Started p) => Some p
+  match run (until (Deadline.wait deadline) (start "/bin/sh" opts))
+    Some (Ok p) => Some p
     _ => None
 
 stop p graceMs =
@@ -106,19 +104,19 @@ caseGrace dir =
 
 echoes p =
   let deadline = run (Deadline.after (millis 5000))
-  let token = CancelToken.never
-  match run (writeUntil p (encodeUtf8 "ping\n") deadline token)
-    Ok (Written _) => match run (readUntil p ChildStdout 64 deadline token)
-      Ok (Read b) => contains "ping" (decodeUtf8Lossy b)
+  let cut = Deadline.wait deadline
+  match run (until cut (writeAll p (encodeUtf8 "ping\n")))
+    Some (Ok _) => match run (until cut (read p ChildStdout 64))
+      Some (Ok b) => contains "ping" (decodeUtf8Lossy b)
       _ => False
     _ => False
 
 finish p =
   let deadline = run (Deadline.after (millis 5000))
   let closed = closeStdin p
-  let waited = run (waitUntil p deadline CancelToken.never)
+  let waited = run (until (Deadline.wait deadline) (wait p))
   match (closed, waited, dispose p)
-    (Ok _, Ok (ChildExited _), Ok _) => True
+    (Ok _, Some (Ok _), Ok _) => True
     _ => False
 
 -- 3. A same-group sibling and a second owned group outlive another group's stop.

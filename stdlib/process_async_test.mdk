@@ -1,6 +1,6 @@
 import async.{
   Async, run, sleep, liftIO, yield, concurrent, await, until, timeout,
-  waitEvent, newEvent, setEventInPlace, awaitAny, finally
+  waitEvent, newEvent, setEventInPlace, awaitAny, finally, bracket, race
 }
 import async as Async
 import int as Int
@@ -15,16 +15,15 @@ import async.cancel_token.{CancelToken}
 import async.scope.{Scope, scope}
 import async.deadline.{Deadline}
 import process_async.{
-  startUntil, waitUntil, WaitResult(..), readUntil, ReadResult(..), writeUntil,
-  WriteResult(..), StartResult(..), LaunchStop(..), terminateUntil,
-  StopResult(..), exitWaits, drainUntil, DrainResult(..)
+  start, wait, read, write, writeAll, drain, terminateUntil, StopResult(..),
+  exitWaits, abandonLaunch, DrainResult(..)
 }
-import bytes.{encodeUtf8, decodeUtf8}
+import bytes.{Bytes, encodeUtf8, decodeUtf8}
 import bytes as B
 import string.{repeat, startsWith, trim}
-import fs.{withTempDir}
+import fs.{listDir, withTempDir}
 import time.instant.{Instant}
-import time.duration.{millis, toMillis}
+import time.duration.{micros, millis, toMillis}
 import async.testkit_test.{idle, cancelledBefore}
 import test.{expectEqual, expectTrue, fail, labelFail}
 
@@ -43,27 +42,34 @@ pipedOptions : List String -> SpawnOptions
 pipedOptions args =
   { options | arguments = args, stdin = Piped, stdout = Piped }
 
-test "how a read, a write, a wait and a stop ended can be compared and printed" =
+-- The bound, in milliseconds, that every start and every cleanup wait ends at.
+boundMs : Int
+boundMs = 5000
+
+-- `operation` run for at most `boundMs`: `None` when it had not finished.
+bounded : Async <Clock | e> a -> <Clock | e> Option a
+bounded operation = run (timeout (millis boundMs) operation)
+
+-- `program` started within the bound, or why it did not start.
+launch : (program : String) ->
+  SpawnOptions ->
+  <Clock, Exec program> Result String (Process program)
+launch program opts = match bounded (start program opts)
+  Some (Ok p) => Ok p
+  Some (Err e) => Err (display e)
+  None => Err "the start passed its bound"
+
+test "how a drain and a stop ended can be compared and printed" =
   expectEqual
+    (True, ["Stopped (Exited 3)", "Killed (Signalled 9 False)", "KillTimedOut"])
     (
-      True,
-      [
-        "ReadTimedOut",
-        "WriteTimedOut 2",
-        "ChildExited (Exited 3)",
-        "Killed (Signalled 9 False)",
-      ],
-    )
-    (
-      ChildExited (Exited 0) == ChildExited (Exited 0)
-        && Written 4 /= WriteTimedOut 4
-        && ReadCancelled /= EndOfStream
+      Drained (encodeUtf8 "a") == Drained (encodeUtf8 "a")
+        && Drained (encodeUtf8 "a") /= DrainLimited (encodeUtf8 "a")
         && Stopped (Exited 0) /= KillTimedOut,
       [
-        debug ReadTimedOut,
-        debug (WriteTimedOut 2),
-        debug (ChildExited (Exited 3)),
+        debug (Stopped (Exited 3)),
         debug (Killed (Signalled 9 False)),
+        debug KillTimedOut,
       ],
     )
 
@@ -73,51 +79,74 @@ test "cancel tokens retain cancellation" =
   run (CancelToken.cancel token)
   expectEqual (False, True) (before, CancelToken.isCancelledNow token)
 
-test "cancel takes priority over an expired deadline" =
-  let deadline = run (Deadline.after (millis -1))
-  let token = run (CancelToken.new ())
-  run (CancelToken.cancel token)
-  let result = run (startUntil "/bin/true" options deadline token)
-  expectTrue (match result
-    Ok (StartCancelled LaunchStopped) => True
-    _ => False)
-
-test "expired deadline stops before submission" =
-  let deadline = run (Deadline.after (millis -1))
-  let result = run (startUntil "/bin/true" options deadline CancelToken.never)
-  expectTrue (match result
-    Ok (StartTimedOut LaunchStopped) => True
-    _ => False)
-
 test "deadline wait remains absolute after delayed scheduling" =
   let deadline = run (Deadline.after (millis 5))
   run (sleep (millis 20))
   expectTrue (Deadline.expiredNow deadline)
 
+-- A shell that writes `marker` after 300 ms, for as long as it is let run.
+markerOptions : String -> SpawnOptions
+markerOptions marker =
+  { options | arguments = ["-c", "sleep 0.3; : > \"$1\"", "sh", marker] }
+
+-- Starts that shell under `bound`; whether the start was cut, and whether the
+-- child ran on to write its marker.
+startUnder : (Async <Clock, Exec "/bin/sh" | e> (Result (StartError (LaunchTicket "/bin/sh")) (Process "/bin/sh")) -> Async <Clock, Exec "/bin/sh" | e> Bool) ->
+  String ->
+  <Clock, Exec "/bin/sh", FileRead | e> (Bool, Bool)
+startUnder bound marker =
+  let cut = run (bound (start "/bin/sh" (markerOptions marker)))
+  run (sleep (millis 700))
+  (cut, fileExists marker)
+
+test "a start cut by an expired time limit leaves no child running" =
+  expectEqual
+    (Ok (True, False))
+    (withTempDir "medaka-process-async-expired" (dir =>
+      startUnder (op => deferMap isNone (timeout (millis 0) op)) "\{dir}/ran"))
+
+test "a start under a cancelled token and a passed deadline answers for the outer limit and leaves no child" =
+  let deadline = run (Deadline.after (millis -1))
+  let token = run (CancelToken.new ())
+  run (CancelToken.cancel token)
+  expectEqual
+    (Ok (True, False))
+    (withTempDir "medaka-process-async-both" (dir =>
+      startUnder
+        (op =>
+          deferMap
+            isNone
+            (until
+              (CancelToken.wait token)
+              (until (Deadline.wait deadline) op)))
+        "\{dir}/ran"))
+
 test "launch transfers an owner and observes direct child exit" =
-  let deadline = run (Deadline.after (millis 5000))
-  let outcome = run (startUntil "/bin/true" options deadline CancelToken.never)
-  let result = match outcome
-    Ok (Started p) =>
-      let exited = run (waitUntil p deadline CancelToken.never)
+  let result = match launch "/bin/true" options
+    Ok p =>
+      let exited = bounded (wait p)
       let disposed = dispose p
       match (exited, disposed)
-        (Ok (ChildExited (Exited 0)), Ok _) => True
+        (Some (Ok (Exited 0)), Ok _) => True
         _ => False
     _ => False
   expectTrue result
 
 -- Starts `/bin/true` and waits for it: whether it ran and exited with 0.
 startAndWait : Deadline -> Async <Clock, Exec "/bin/true" | e> Bool
-startAndWait deadline = deferThen
-  (startUntil "/bin/true" options deadline CancelToken.never)
-  (outcome => match outcome
-    Ok (Started p) => deferThen
-      (waitUntil p deadline CancelToken.never)
-      (exited => liftIO (_ => match (exited, dispose p)
-        (Ok (ChildExited (Exited 0)), Ok _) => True
-        _ => False))
-    _ => deferPure False)
+startAndWait deadline =
+  deferMap
+    (== Some True)
+    (until
+      (Deadline.wait deadline)
+      (deferThen (start "/bin/true" options) (outcome => match outcome
+        Ok p => deferThen (wait p) (exited => liftIO (_ => match (
+          exited,
+          dispose p,
+        )
+          (Ok (Exited 0), Ok _) => True
+          _ => False))
+        _ => deferPure False)))
 
 test "more tasks than the launch queue holds all start their program" =
   let deadline = run (Deadline.after (millis 20000))
@@ -125,99 +154,177 @@ test "more tasks than the launch queue holds all start their program" =
   expectEqual 24 (count identity ran)
 
 test "a wait watches the child's exit while it runs, and nothing of a collected child" =
-  let deadline = run (Deadline.after (millis 5000))
-  let outcome =
-    run
-      (startUntil
-        "/bin/sh"
-        (pipedOptions ["-c", "read line"])
-        deadline
-        CancelToken.never)
-  let result = match outcome
-    Ok (Started p) =>
+  let result = match launch "/bin/sh" (pipedOptions ["-c", "read line"])
+    Ok p =>
       let running = length (exitWaits p)
       let closed = closeStdin p
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let exited = bounded (wait p)
       let collected = length (exitWaits p)
       let disposed = dispose p
       match (running, closed, exited, collected, disposed)
-        (1, Ok _, Ok (ChildExited (Exited _)), 0, Ok _) => True
+        (1, Ok _, Some (Ok (Exited _)), 0, Ok _) => True
         _ => False
     _ => False
   expectTrue result
+
+test "a cut wait leaves the child running" = match launch "/bin/sleep" sleeper
+  Ok p =>
+    let cut = run (timeout (millis 50) (wait p))
+    let watched = length (exitWaits p)
+    match stopAndDispose p 0 (deadlineIn boundMs)
+      (stopped, _, disposed) =>
+        expectEqual
+          (None, 1, "Ok (Killed (Signalled 9 False))", "Ok ()")
+          (map debug cut, watched, debug stopped, debug disposed)
+  Err why => fail why
 
 test "writes and reads child pipes with exact bytes" =
-  let opts = pipedOptions []
-  let deadline = run (Deadline.after (millis 5000))
-  let started = run (startUntil "/bin/cat" opts deadline CancelToken.never)
-  let result = match started
-    Ok (Started p) =>
-      let empty = run (writeUntil p (encodeUtf8 "") deadline CancelToken.never)
-      let written =
-        run (writeUntil p (encodeUtf8 "hello") deadline CancelToken.never)
+  let result = match launch "/bin/cat" (pipedOptions [])
+    Ok p =>
+      let empty = bounded (writeAll p (encodeUtf8 ""))
+      let written = bounded (writeAll p (encodeUtf8 "hello"))
       let closed = closeStdin p
-      let read = run (readUntil p ChildStdout 100 deadline CancelToken.never)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let got = bounded (read p ChildStdout 100)
+      let ended = bounded (read p ChildStdout 100)
+      let exited = bounded (wait p)
       let disposed = dispose p
-      match (empty, written, closed, read, exited, disposed)
-        (Ok (Written 0), Ok (Written 5), Ok _, Ok (Read bytes), Ok (ChildExited (Exited 0)), Ok _) =>
-          decodeUtf8 bytes == Some "hello"
+      match (empty, written, closed, got, ended, exited, disposed)
+        (Some (Ok _), Some (Ok _), Ok _, Some (Ok bytes), Some (Ok end), Some (Ok (Exited 0)), Ok _) =>
+          decodeUtf8 bytes == Some "hello" && B.length end == 0
         _ => False
     _ => False
   expectTrue result
 
+test "one write answers the count of the one chunk it wrote" =
+  match launch "/bin/sh" (pipedOptions ["-c", "sleep 0.3; wc -c"])
+    Ok p =>
+      let small = bounded (write p (encodeUtf8 "hello"))
+      let large = bounded (write p (encodeUtf8 (repeat 1000000 "x")))
+      let closed = closeStdin p
+      let counted = bounded (drain p ChildStdout None)
+      let exited = bounded (wait p)
+      let disposed = dispose p
+      match (small, large, closed, counted, exited, disposed)
+        (Some (Ok 5), Some (Ok n), Ok _, Some (Ok (Drained b)), Some (Ok (Exited 0)), Ok _) =>
+          expectEqual
+            (True, Some (intToString (5 + n)))
+            (n > 0 && n < 1000000, map trim (decodeUtf8 b))
+        _ => fail "the writes did not answer their counts"
+    Err why => fail why
+
+-- Writes `bytes` a chunk at a time, each chunk under `region`, until one does
+-- not go; `sent` counts what has gone out.
+-- A local loop cannot carry a signature, and without one its effect row does
+-- not unify with the open row declared here.
+-- lint-disable-next-line rule-threaded-invariant
+writeCounting : Process p ->
+  (Async <Clock, Exec p | e> (Result ProcessError Int) -> Async <Clock, Exec p | e> (Option (Result ProcessError Int))) ->
+  Ref Int ->
+  Bytes ->
+  Async <Clock, Exec p | e> Unit
+writeCounting p region sent bytes =
+  if !sent >= B.length bytes then
+    deferPure ()
+  else
+    deferThen
+      (region (write p (B.take 65536 (B.drop !sent bytes))))
+      (wrote => match wrote
+        Some (Ok n) => deferThen (liftIO (_ => sent := !sent + n)) (_ =>
+          writeCounting p region sent bytes)
+        _ => deferPure ())
+
+test "writeAll cut by a time limit answers nothing, and the child holds part of the message" =
+  match launch "/bin/sh" (pipedOptions ["-c", "sleep 0.3; wc -c"])
+    Ok p =>
+      let bytes = encodeUtf8 (repeat 1000000 "x")
+      let written = run (timeout (millis 100) (writeAll p bytes))
+      let closed = closeStdin p
+      let observed = bounded (read p ChildStdout 100)
+      let exited = bounded (wait p)
+      let disposed = dispose p
+      match (closed, observed, exited, disposed)
+        (Ok _, Some (Ok count), Some (Ok (Exited 0)), Ok _) =>
+          let arrived =
+            optionOr -1 (andThen (decodeUtf8 count) (s => Int.parse (trim s)))
+          expectEqual
+            (None, True)
+            (map debug written, arrived > 0 && arrived < 1000000)
+        _ => fail "the child was not heard from"
+    Err why => fail why
+
+test "a write loop with a time limit per chunk keeps the count of what the child got" =
+  match launch "/bin/sh" (pipedOptions ["-c", "sleep 0.3; wc -c"])
+    Ok p =>
+      let sent = Ref 0
+      let bytes = encodeUtf8 (repeat 1000000 "x")
+      run (writeCounting p (timeout (millis 100)) sent bytes)
+      let closed = closeStdin p
+      let observed = bounded (read p ChildStdout 100)
+      let exited = bounded (wait p)
+      let disposed = dispose p
+      match (closed, observed, exited, disposed)
+        (Ok _, Some (Ok count), Some (Ok (Exited 0)), Ok _) =>
+          expectEqual
+            (True, Some (intToString !sent))
+            (!sent > 0 && !sent < 1000000, map trim (decodeUtf8 count))
+        _ => fail "the child was not heard from"
+    Err why => fail why
+
 test "cancellation wakes a parked read" =
-  let opts = pipedOptions []
-  let deadline = run (Deadline.after (millis 5000))
-  let started = run (startUntil "/bin/cat" opts deadline CancelToken.never)
-  let result = match started
-    Ok (Started p) =>
+  let result = match launch "/bin/cat" (pipedOptions [])
+    Ok p =>
       let token = run (CancelToken.new ())
       let reading = scope
         (owner => deferThen
           (Scope.spawn
             owner
             (deferThen (sleep (millis 20)) (_ => CancelToken.cancel token)))
-          (_ => readUntil p ChildStdout 100 deadline token))
-      let read = run reading
+          (_ => until (CancelToken.wait token) (read p ChildStdout 100)))
+      let got = bounded reading
       let closed = closeStdin p
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let exited = bounded (wait p)
       let disposed = dispose p
-      match (read, closed, exited, disposed)
-        (Ok ReadCancelled, Ok _, Ok (ChildExited (Exited 0)), Ok _) => True
+      match (got, closed, exited, disposed)
+        (Some None, Ok _, Some (Ok (Exited 0)), Ok _) => True
         _ => False
     _ => False
   expectTrue result
 
-test "backpressured write returns its committed prefix on timeout" =
-  let opts = pipedOptions ["-c", "sleep 0.3; wc -c"]
-  let launchDeadline = run (Deadline.after (millis 5000))
-  let started = run (startUntil "/bin/sh" opts launchDeadline CancelToken.never)
-  let result = match started
-    Ok (Started p) =>
-      let bytes = encodeUtf8 (repeat 1000000 "x")
-      let deadline = run (Deadline.after (millis 100))
-      let written = run (writeUntil p bytes deadline CancelToken.never)
-      let closed = closeStdin p
-      let observed =
-        run (readUntil p ChildStdout 100 launchDeadline CancelToken.never)
-      let exited = run (waitUntil p launchDeadline CancelToken.never)
-      let disposed = dispose p
-      match (written, closed, observed, exited, disposed)
-        (Ok (WriteTimedOut n), Ok _, Ok (Read count), Ok (ChildExited (Exited 0)), Ok _) =>
-          n > 0
-            && n < 1000000
-            && map trim (decodeUtf8 count) == Some (intToString n)
-        _ => False
-    _ => False
-  expectTrue result
+test "a read cut while it waits has consumed nothing" =
+  match launch "/bin/sh" (pipedOptions ["-c", "sleep 0.3; printf late"])
+    Ok p =>
+      let cut = run (timeout (millis 50) (read p ChildStdout 100))
+      let kept = bounded (read p ChildStdout 100)
+      let exited = bounded (wait p)
+      bestEffort "the child is already collected" (dispose p)
+      expectEqual
+        (None, Some "Ok late", "Some (Ok (Exited 0))")
+        (map debug cut, map readText kept, debug exited)
+    Err why => fail why
 
-test "backpressured cancellation retains its committed prefix" =
-  let opts = pipedOptions ["-c", "sleep 0.3; wc -c"]
-  let deadline = run (Deadline.after (millis 5000))
-  let started = run (startUntil "/bin/sh" opts deadline CancelToken.never)
-  let result = match started
-    Ok (Started p) =>
+test "a read under a reached limit still answers the bytes that are there" =
+  match launch "/bin/sh" (pipedOptions ["-c", "printf waiting"])
+    Ok p =>
+      -- once the child has exited, what it wrote is in the pipe
+      let exited = bounded (wait p)
+      let token = run (CancelToken.new ())
+      run (CancelToken.cancel token)
+      let timed = run (timeout (millis 0) (read p ChildStdout 4))
+      let cancelled =
+        run (until (CancelToken.wait token) (read p ChildStdout 100))
+      bestEffort "the child is already collected" (dispose p)
+      expectEqual
+        ("Some (Ok (Exited 0))", Some "Ok wait", Some "Ok ing")
+        (debug exited, map readText timed, map readText cancelled)
+    Err why => fail why
+
+readText : Result ProcessError Bytes -> String
+readText (Ok b) = "Ok \{option "?" identity (decodeUtf8 b)}"
+readText (Err e) = "Err \{debug e}"
+
+test "writeAll cut by a token answers nothing, and the child holds part of the message" =
+  match launch "/bin/sh" (pipedOptions ["-c", "sleep 0.3; wc -c"])
+    Ok p =>
       let token = run (CancelToken.new ())
       let bytes = encodeUtf8 (repeat 1000000 "x")
       let writing = scope
@@ -225,26 +332,31 @@ test "backpressured cancellation retains its committed prefix" =
           (Scope.spawn
             owner
             (deferThen (sleep (millis 100)) (_ => CancelToken.cancel token)))
-          (_ => writeUntil p bytes deadline token))
+          (_ => until (CancelToken.wait token) (writeAll p bytes)))
       let written = run writing
       let closed = closeStdin p
-      let observed =
-        run (readUntil p ChildStdout 100 deadline CancelToken.never)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let observed = bounded (read p ChildStdout 100)
+      let exited = bounded (wait p)
       let disposed = dispose p
-      match (written, closed, observed, exited, disposed)
-        (Ok (WriteCancelled n), Ok _, Ok (Read count), Ok (ChildExited (Exited 0)), Ok _) =>
-          n > 0
-            && n < 1000000
-            && map trim (decodeUtf8 count) == Some (intToString n)
-        _ => False
-    _ => False
-  expectTrue result
+      match (closed, observed, exited, disposed)
+        (Ok _, Some (Ok count), Some (Ok (Exited 0)), Ok _) =>
+          let arrived =
+            optionOr -1 (andThen (decodeUtf8 count) (s => Int.parse (trim s)))
+          expectEqual
+            (None, True)
+            (map debug written, arrived > 0 && arrived < 1000000)
+        _ => fail "the child was not heard from"
+    Err why => fail why
 
 yieldSteps : Int -> Async e Unit
 yieldSteps n =
   if n <= 0 then deferPure () else deferThen yield (_ => yieldSteps (n - 1))
 
+-- The child reads as fast as it is written to, so the write seldom parks:
+-- the turns between its chunks are what let the task that cancels the token
+-- run.  That task cancels only when the write had begun by the end of its
+-- own turns, so a scheduler that runs it to its end first, giving the writer
+-- no turn between, leaves the token alone and the write goes out whole.
 test "continuous writable progress yields to cancellation" =
   let opts = SpawnOptions {
     arguments = ["-c", "cat >/dev/null"],
@@ -255,26 +367,26 @@ test "continuous writable progress yields to cancellation" =
     stderr = Null,
     group = SameGroup,
   }
-  let deadline = run (Deadline.after (millis 5000))
-  let started = run (startUntil "/bin/sh" opts deadline CancelToken.never)
-  let result = match started
-    Ok (Started p) =>
+  match launch "/bin/sh" opts
+    Ok p =>
       let token = run (CancelToken.new ())
       let bytes = encodeUtf8 (repeat 10000000 "x")
-      let cancelTask = deferThen (yieldSteps 30) (_ => CancelToken.cancel token)
+      let begun = Ref False
+      let cancelTask = deferThen (yieldSteps 30) (_ =>
+        if !begun then CancelToken.cancel token else deferPure ())
       let writing = scope
         (owner => deferThen (Scope.spawn owner cancelTask) (_ =>
-          writeUntil p bytes deadline token))
+          until
+            (CancelToken.wait token)
+            (deferThen (liftIO (_ => begun := True)) (_ => writeAll p bytes))))
       let written = run writing
       let closed = closeStdin p
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let exited = bounded (wait p)
       let disposed = dispose p
-      match (written, closed, exited, disposed)
-        (Ok (WriteCancelled n), Ok _, Ok (ChildExited (Exited 0)), Ok _) =>
-          n > 0 && n < 10000000
-        _ => False
-    _ => False
-  expectTrue result
+      expectEqual
+        (None, "Ok ()", "Some (Ok (Exited 0))", "Ok ()")
+        (map debug written, debug closed, debug exited, debug disposed)
+    Err why => fail why
 
 drainLaunch : LaunchTicket p -> Int -> <Clock, Exec p> Bool
 drainLaunch _ 0 = False
@@ -289,70 +401,54 @@ drainLaunch ticket n = match abortStart ticket
     drainLaunch ticket (n - 1)
   _ => False
 
-cleanupStart : Result (StartError (LaunchTicket p)) (StartResult (Process p) (LaunchTicket p)) ->
-  Deadline ->
+cleanupStart : Result (StartError (LaunchTicket p)) (Process p) ->
   <Clock, Exec p | e> Bool
-cleanupStart (Ok (Started p)) deadline =
+cleanupStart (Ok p) =
   let closed = closeStdin p
-  let exited = run (waitUntil p deadline CancelToken.never)
+  let exited = bounded (wait p)
   let disposed = dispose p
   match (closed, exited, disposed)
-    (Ok _, Ok (ChildExited _), Ok _) => True
+    (Ok _, Some (Ok _), Ok _) => True
     _ => False
-cleanupStart (Ok (StartTimedOut (LaunchCleanupPending ticket _))) _ =
-  drainLaunch ticket 400
-cleanupStart (Ok (StartCancelled (LaunchCleanupPending ticket _))) _ =
-  drainLaunch ticket 400
-cleanupStart (Err (StartCleanupPending _ ticket)) _ = drainLaunch ticket 400
-cleanupStart (Ok (StartTimedOut LaunchStopped)) _ = True
-cleanupStart (Ok (StartCancelled LaunchStopped)) _ = True
-cleanupStart (Err (StartRejected _)) _ = True
-cleanupStart _ _ = False
+cleanupStart (Err (StartCleanupPending _ ticket)) = drainLaunch ticket 400
+cleanupStart (Err (StartRejected _)) = True
 
 test "partial launch outcomes release their owners" =
-  let deadline = run (Deadline.after (millis 5000))
-  let started = run (startUntil "/bin/true" options deadline CancelToken.never)
-  let cleanedStarted = cleanupStart started deadline
-  let timed = match submit "/bin/true" options
-    Ok ticket =>
-      cleanupStart
-        (Ok (StartTimedOut (LaunchCleanupPending ticket None)))
-        deadline
-    Err _ => False
-  let cancelled = match submit "/bin/true" options
-    Ok ticket =>
-      cleanupStart
-        (Ok (StartCancelled (LaunchCleanupPending ticket None)))
-        deadline
-    Err _ => False
+  let cleanedStarted = match bounded (start "/bin/true" options)
+    Some outcome => cleanupStart outcome
+    None => False
   let rejected = match submit "/bin/true" options
-    Ok ticket =>
-      cleanupStart (Err (StartCleanupPending ProcessBusy ticket)) deadline
+    Ok ticket => cleanupStart (Err (StartCleanupPending ProcessBusy ticket))
     Err _ => False
-  let stopped = cleanupStart (Ok (StartTimedOut LaunchStopped)) deadline
-  let refused = cleanupStart (Err (StartRejected ProcessBusy)) deadline
+  let refused = cleanupStart (Err (StartRejected ProcessBusy))
+  -- what a cut `start` runs on the launch it had asked for
+  let abandoned = match submit "/bin/true" options
+    Ok ticket =>
+      let ended = bounded (abandonLaunch 0 ticket)
+      (map debug ended, debug (abortStart ticket))
+    Err e => (None, debug e)
   expectEqual
-    [True, True, True, True, True, True]
-    [cleanedStarted, timed, cancelled, rejected, stopped, refused]
+    ([True, True, True], (Some "()", "Ok LaunchAborted"))
+    ([cleanedStarted, rejected, refused], abandoned)
 
 test "a backpressured worker does not prevent another worker or status progress" =
   let stalled = pipedOptions ["-c", "sleep 0.3; wc -c"]
   let echo = pipedOptions []
-  let deadline = run (Deadline.after (millis 5000))
-  let first = run (startUntil "/bin/sh" stalled deadline CancelToken.never)
-  let second = run (startUntil "/bin/cat" echo deadline CancelToken.never)
+  let first = launch "/bin/sh" stalled
+  let second = launch "/bin/cat" echo
   let result = match (first, second)
-    (Ok (Started a), Ok (Started b)) =>
+    (Ok a, Ok b) =>
       let token = run (CancelToken.new ())
       let progress = Ref False
       let status = Ref False
       let offset = Ref 0
-      let writing = deferThen
-        (writeUntil a (encodeUtf8 (repeat 1000000 "x")) deadline token)
-        (outcome => liftIO (_ => match outcome
-          Ok (WriteCancelled n) => offset := n
-          _ => ()))
-      let concurrent = scope
+      let writing =
+        writeCounting
+          a
+          (until (CancelToken.wait token))
+          offset
+          (encodeUtf8 (repeat 1000000 "x"))
+      let both = scope
         (owner => deferThen
           (Scope.spawn owner writing)
           (_ => deferThen
@@ -361,9 +457,9 @@ test "a backpressured worker does not prevent another worker or status progress"
               (deferThen (sleep (millis 20)) (_ => liftIO (_ =>
                 status := True))))
             (_ => deferThen
-              (writeUntil b (encodeUtf8 "ready") deadline CancelToken.never)
+              (writeAll b (encodeUtf8 "ready"))
               (sent => deferThen
-                (readUntil b ChildStdout 100 deadline CancelToken.never)
+                (read b ChildStdout 100)
                 (received => deferThen
                   (sleep (millis 100))
                   (_ => deferThen
@@ -371,21 +467,28 @@ test "a backpressured worker does not prevent another worker or status progress"
                       progress :=
                         !status
                           && (match (sent, received)
-                            (Ok (Written 5), Ok (Read bytes)) =>
-                              decodeUtf8 bytes == Some "ready"
+                            (Ok _, Ok bytes) => decodeUtf8 bytes == Some "ready"
                             _ => False)))
                     (_ => CancelToken.cancel token)))))))
-      run concurrent
+      let finished = bounded both
       let closedA = closeStdin a
       let closedB = closeStdin b
-      let observed =
-        run (readUntil a ChildStdout 100 deadline CancelToken.never)
-      let exitedA = run (waitUntil a deadline CancelToken.never)
-      let exitedB = run (waitUntil b deadline CancelToken.never)
+      let observed = bounded (read a ChildStdout 100)
+      let exitedA = bounded (wait a)
+      let exitedB = bounded (wait b)
       let disposedA = dispose a
       let disposedB = dispose b
-      match (observed, exitedA, exitedB, disposedA, disposedB, closedA, closedB)
-        (Ok (Read count), Ok (ChildExited (Exited 0)), Ok (ChildExited (Exited 0)), Ok _, Ok _, Ok _, Ok _) =>
+      match (
+        finished,
+        observed,
+        exitedA,
+        exitedB,
+        disposedA,
+        disposedB,
+        closedA,
+        closedB,
+      )
+        (Some _, Some (Ok count), Some (Ok (Exited 0)), Some (Ok (Exited 0)), Ok _, Ok _, Ok _, Ok _) =>
           !progress
             && !status
             && !offset > 0
@@ -393,18 +496,13 @@ test "a backpressured worker does not prevent another worker or status progress"
             && map trim (decodeUtf8 count) == Some (intToString !offset)
         _ => False
     _ =>
-      let cleanupDeadline = run (Deadline.after (millis 5000))
-      let _ = cleanupStart first cleanupDeadline
-      let _ = cleanupStart second cleanupDeadline
+      let _ = map (p => cleanupStart (Ok p)) first
+      let _ = map (p => cleanupStart (Ok p)) second
       False
   expectTrue result
 
 sleeper : SpawnOptions
 sleeper = { options | arguments = ["30"] }
-
--- The bound, in milliseconds, that every start and every cleanup wait ends at.
-boundMs : Int
-boundMs = 5000
 
 deadlineIn : Int -> <Clock | e> Deadline
 deadlineIn ms = run (Deadline.after (millis ms))
@@ -421,7 +519,7 @@ reapAfterStop p _ =
   bestEffort "the child may already be gone" (signal p Kill)
   bestEffort
     "the wait only reaps; dispose reports whether the child ended"
-    (run (waitUntil p (deadlineIn boundMs) CancelToken.never))
+    (optionOr (Err ProcessBusy) (bounded (wait p)))
 
 -- The stop's answer, the milliseconds the stop took, and the dispose's answer,
 -- each reported apart. Only the stop is timed.
@@ -437,25 +535,22 @@ stopAndDispose p graceMs deadline =
   (stopped, ms, dispose p)
 
 stopSleeper : Int -> <Clock, Exec "/bin/sleep"> Option StopResult
-stopSleeper graceMs =
-  let deadline = deadlineIn boundMs
-  match run (startUntil "/bin/sleep" sleeper deadline CancelToken.never)
-    Ok (Started p) => match stopAndDispose p graceMs deadline
-      (Ok result, _, Ok _) => Some result
-      _ => None
+stopSleeper graceMs = match launch "/bin/sleep" sleeper
+  Ok p => match stopAndDispose p graceMs (deadlineIn boundMs)
+    (Ok result, _, Ok _) => Some result
     _ => None
+  _ => None
 
 test "terminate on a disposed handle is ProcessClosed" =
-  let deadline = run (Deadline.after (millis 5000))
-  match run (startUntil "/bin/true" options deadline CancelToken.never)
-    Ok (Started p) =>
-      let exited = run (waitUntil p deadline CancelToken.never)
+  match launch "/bin/true" options
+    Ok p =>
+      let exited = bounded (wait p)
       let disposed = dispose p
-      let stopped = run (terminateUntil p (millis 100) deadline)
+      let stopped = run (terminateUntil p (millis 100) (deadlineIn boundMs))
       expectTrue (match (exited, disposed, stopped)
-        (Ok (ChildExited _), Ok _, Err ProcessClosed) => True
+        (Some (Ok _), Ok _, Err ProcessClosed) => True
         _ => False)
-    _ => expectTrue False
+    Err why => fail why
 
 test "a child that honours Terminate within grace is Stopped" = expectTrue
   (match stopSleeper 2000
@@ -473,30 +568,33 @@ stubborn = { options |
   group = OwnGroup,
 }
 
+-- Reads the line `stubborn` writes once its TERM trap is installed: whether it
+-- arrived within the bound.
+heardReady : Process p -> <Clock, Exec p> Bool
+heardReady p = match bounded (read p ChildStdout 100)
+  Some (Ok bytes) => B.length bytes > 0
+  _ => False
+
 -- The child reports readiness once its TERM trap is installed, so a Terminate
 -- sent after the read cannot land before the trap. A child that never reports
--- ends the start at its `boundMs` deadline, is killed, and gives an `Err`.
--- A stop that ends in `KillTimedOut` is still an `Ok`, so the row can name it.
+-- within `boundMs` is killed, and gives an `Err`. A stop that ends in
+-- `KillTimedOut` is still an `Ok`, so the row can name it.
 stopStubborn : (Int, Int) ->
   <Clock, Exec "/bin/sh"> Result String (StopResult, Int)
-stopStubborn (deadlineMs, graceMs) =
-  let start = deadlineIn boundMs
-  match run (startUntil "/bin/sh" stubborn start CancelToken.never)
-    Ok (Started p) =>
-      match run (readUntil p ChildStdout 100 start CancelToken.never)
-        Ok (Read _) => match stopAndDispose p graceMs (deadlineIn deadlineMs)
-          (Ok KillTimedOut, ms, _) => Ok (KillTimedOut, ms)
-          (Ok result, ms, Ok _) => Ok (result, ms)
-          (Ok result, ms, Err _) =>
-            Err
-              "\{showResult result} after \{intToString ms} ms, then dispose failed"
-          (Err _, _, _) => Err "the stop answered an error"
-        _ =>
-          match stopAndDispose p 0 (deadlineIn boundMs)
-            (_, _, disposed) =>
-              bestEffort "the child is being abandoned" disposed
-          Err "the child never reported ready within \{intToString boundMs} ms"
-    _ => Err "the child did not start"
+stopStubborn (deadlineMs, graceMs) = match launch "/bin/sh" stubborn
+  Ok p =>
+    if heardReady p then match stopAndDispose p graceMs (deadlineIn deadlineMs)
+      (Ok KillTimedOut, ms, _) => Ok (KillTimedOut, ms)
+      (Ok result, ms, Ok _) => Ok (result, ms)
+      (Ok result, ms, Err _) =>
+        Err
+          "\{showResult result} after \{intToString ms} ms, then dispose failed"
+      (Err _, _, _) => Err "the stop answered an error"
+    else
+      match stopAndDispose p 0 (deadlineIn boundMs)
+        (_, _, disposed) => bestEffort "the child is being abandoned" disposed
+      Err "the child never reported ready within \{intToString boundMs} ms"
+  Err why => Err "the child did not start: \{why}"
 
 showStatus : ExitStatus -> String
 showStatus (Exited code) = "Exited \{intToString code}"
@@ -528,9 +626,9 @@ test "an expired deadline still observes the child reaped by Kill" =
           _ => False))
     Err why => fail why
 
--- What `drainUntil` answers for the standard output of `sh -c script`, read
--- with `limit` and a deadline `ms` from now while `prepare` runs beside it;
--- the child is then killed.
+-- What `drain` answers for the standard output of `sh -c script`, read with
+-- `limit` under a time limit of `ms` and a token, while `prepare` runs beside
+-- it; the child is then killed.
 drainShell : String ->
   Option Int ->
   Int ->
@@ -538,23 +636,27 @@ drainShell : String ->
   <Clock, Exec "/bin/sh"> Result String DrainResult
 drainShell script limit ms prepare =
   let opts = { options | arguments = ["-c", script], stdout = Piped }
-  let deadline = run (Deadline.after (millis ms))
-  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
-    Ok (Started p) =>
+  match launch "/bin/sh" opts
+    Ok p =>
       let drained =
         run
           (scope
             (owner => deferThen
               (CancelToken.new ())
               (token => deferThen (Scope.spawn owner (prepare token)) (_ =>
-                drainUntil p ChildStdout limit deadline token))))
+                until
+                  (CancelToken.wait token)
+                  (timeout (millis ms) (drain p ChildStdout limit))))))
       let later = run (Deadline.after (millis 2000))
       bestEffort
         "the child is killed only to clean up"
         (run (terminateUntil p (millis 0) later))
       bestEffort "the child is already collected" (dispose p)
-      mapErr debug drained
-    _ => Err "the child did not start"
+      match drained
+        None => Err "cancelled"
+        Some None => Err "timed out"
+        Some (Some answer) => mapErr debug answer
+    Err why => Err "the child did not start: \{why}"
 
 -- Launches a shell that writes a file of its own after 300 ms, in a region
 -- that is cancelled after `turns` turns of the scheduler.  The cancellation
@@ -565,9 +667,7 @@ cancelledLaunch : String -> Int -> <Clock, Exec> Result String String
 cancelledLaunch dir turns =
   let stop = newEvent ()
   let deadline = run (Deadline.after (millis 5000))
-  let opts = { options |
-    arguments = ["-c", "sleep 0.3; : > \"$1\"", "sh", markerOf dir turns],
-  }
+  let opts = markerOptions (markerOf dir turns)
   let outcome =
     run
       (scope
@@ -576,20 +676,16 @@ cancelledLaunch dir turns =
             owner
             (deferThen (yieldSteps turns) (_ => liftIO (_ =>
               setEventInPlace stop))))
-          (_ =>
-            until
-              (waitEvent stop)
-              (startUntil "/bin/sh" opts deadline CancelToken.never))))
+          (_ => until (waitEvent stop) (start "/bin/sh" opts))))
   match outcome
     None => Ok "cancelled"
-    Some (Ok (Started p)) => match (
+    Some (Ok p) => match (
       run (terminateUntil p (millis 0) deadline),
       dispose p,
     )
       (Ok (Killed _), Ok _) => Ok "started, and stopped by its owner"
       (stopped, disposed) =>
         Err "started, then \{debug stopped} and \{debug disposed}"
-    Some (Ok _) => Err "stopped by its deadline or token"
     Some (Err e) => Err "failed: \{display e}"
 
 markerOf : String -> Int -> String
@@ -614,25 +710,22 @@ test "a launch whose task is cancelled leaves no child running, whenever the can
 -- that is cancelled 50 ms in: the stop is in its grace then, with the kill
 -- still to come.
 stopWhileCancelled : Unit -> <Clock, Exec "/bin/sh"> Result String String
-stopWhileCancelled _ =
-  let start = deadlineIn boundMs
-  match run (startUntil "/bin/sh" stubborn start CancelToken.never)
-    Ok (Started p) =>
-      let ready = run (readUntil p ChildStdout 100 start CancelToken.never)
-      let stopped =
-        run
-          (timeout
-            (millis 50)
-            (terminateUntil p (millis 300) (deadlineIn boundMs)))
-      reapAfterStop p (optionOr (Ok KillTimedOut) stopped)
-      bestEffort "the child is already collected" (dispose p)
-      match (ready, stopped)
-        (Ok (Read _), Some (Ok (Killed _))) => Ok "killed"
-        (Ok (Read _), None) =>
-          Err "the stop was cancelled, and the child left running"
-        (Ok (Read _), Some other) => Err "the stop answered \{debug other}"
-        _ => Err "the child never reported ready"
-    _ => Err "the child did not start"
+stopWhileCancelled _ = match launch "/bin/sh" stubborn
+  Ok p =>
+    let ready = heardReady p
+    let stopped =
+      run
+        (timeout
+          (millis 50)
+          (terminateUntil p (millis 300) (deadlineIn boundMs)))
+    reapAfterStop p (optionOr (Ok KillTimedOut) stopped)
+    bestEffort "the child is already collected" (dispose p)
+    match (ready, stopped)
+      (True, Some (Ok (Killed _))) => Ok "killed"
+      (True, None) => Err "the stop was cancelled, and the child left running"
+      (True, Some other) => Err "the stop answered \{debug other}"
+      _ => Err "the child never reported ready"
+  Err why => Err "the child did not start: \{why}"
 
 test "a stop goes on to the kill though the task that asked for it is cancelled meanwhile" =
   expectEqual (Ok "killed") (stopWhileCancelled ())
@@ -640,42 +733,35 @@ test "a stop goes on to the kill though the task that asked for it is cancelled 
 -- The directory is removed after `workDirAt` accepts it, so the launch is what
 -- finds it missing.
 test "a launch into a missing directory names it" =
-  let deadline = run (Deadline.after (millis 5000))
   match withTempDir "medaka-process-async-gone" (dir => workDirAt dir)
     Ok (Ok gone) =>
       let opts = { options | workDir = gone }
       expectEqual
         "could not start the program: entering its working directory failed: \{workDirPath gone}: no such file or directory"
-        (match run (startUntil "/bin/true" opts deadline CancelToken.never)
-          Err e => display e
-          Ok _ => "the launch did not fail")
+        (match bounded (start "/bin/true" opts)
+          Some (Err e) => display e
+          _ => "the launch did not fail")
     other => fail "no removed directory: \{debug other}"
 
 test "a launch carries many arguments, many variables and a long argument" =
-  let deadline = run (Deadline.after (millis 5000))
   let script = "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"
   let opts = { options |
     arguments = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
     environment = map (i => ("V\{intToString i}", "y")) [0..300],
   }
-  let result = match run (startUntil "/bin/sh" opts deadline CancelToken.never)
-    Ok (Started p) =>
-      let exited = run (waitUntil p deadline CancelToken.never)
+  let result = match launch "/bin/sh" opts
+    Ok p =>
+      let exited = bounded (wait p)
       match dispose p
         Ok _ => debug exited
         Err e => "dispose failed: \{debug e}"
-    Ok _ => "the launch ended without a child"
-    Err e => debug e
-  expectEqual
-    (debug (Ok (ChildExited (Exited 0)) : Result ProcessError WaitResult))
-    result
+    Err why => why
+  expectEqual "Some (Ok (Exited 0))" result
 
 drainedText : Result String DrainResult -> Result String String
 drainedText r = match r
   Ok (Drained b) => Ok "Drained \{text b}"
   Ok (DrainLimited b) => Ok "DrainLimited \{text b}"
-  Ok (DrainTimedOut b) => Ok "DrainTimedOut \{text b}"
-  Ok (DrainCancelled b) => Ok "DrainCancelled \{text b}"
   Err e => Err e
   where
     text b = option "?" identity (decodeUtf8 b)
@@ -710,9 +796,9 @@ test "a drain of more than one read's worth answers every byte" = expectEqual
     Ok (Drained b) => Ok (B.length b)
     other => Err (debug other))
 
-test "a drain stopped by its deadline or its token answers what it had read" =
+test "a drain cut by its time limit or its token answers nothing" =
   expectEqual
-    [Ok "DrainTimedOut ab", Ok "DrainCancelled ab"]
+    [Err "timed out", Err "cancelled"]
     [
       drainedText
         (drainShell "printf ab; exec sleep 5" None 300 (_ => deferPure ())),
@@ -725,9 +811,33 @@ test "a drain stopped by its deadline or its token answers what it had read" =
             deferThen (sleep (millis 200)) (_ => CancelToken.cancel token))),
     ]
 
--- The pattern `drainUntil`'s documentation gives: each stream drained in a
--- task of its own while the child is waited for.  The child writes more than
--- a pipe holds to both, so it finishes only if both are read at once.
+test "bounding the wait and stopping the child lets a drain answer what it wrote" =
+  let opts = { options |
+    arguments = ["-c", "printf ab; exec sleep 5"],
+    stdout = Piped,
+  }
+  match launch "/bin/sh" opts
+    Ok p =>
+      let both = scope (owner => defer
+        out <- Scope.spawnTask owner (drain p ChildStdout None)
+        ended <- timeout (millis 300) (wait p)
+        limit <- Deadline.after (millis boundMs)
+        stopped <- terminateUntil p (millis 0) limit
+        got <- await out
+        deferPure (ended, stopped, got))
+      let answer = bounded both
+      bestEffort "the child is already collected" (dispose p)
+      match answer
+        Some (ended, stopped, got) =>
+          expectEqual
+            (None, "Ok (Killed (Signalled 9 False))", Ok "Drained ab")
+            (map debug ended, debug stopped, drainedText (mapErr debug got))
+        None => fail "the drain did not answer"
+    Err why => fail why
+
+-- The pattern `drain`'s documentation gives: each stream drained in a task of
+-- its own while the child is waited for.  The child writes more than a pipe
+-- holds to both, so it finishes only if both are read at once.
 test "draining both streams in tasks of their own collects a child that fills both" =
   let opts = { options |
     arguments =
@@ -735,19 +845,15 @@ test "draining both streams in tasks of their own collects a child that fills bo
     stdout = Piped,
     stderr = Piped,
   }
-  let deadline = run (Deadline.after (millis 10000))
-  let token = CancelToken.never
-  let collected = match run (startUntil "/bin/sh" opts deadline token)
-    Ok (Started p) =>
-      let run = scope
+  let collected = match launch "/bin/sh" opts
+    Ok p =>
+      let both = scope
         (owner => deferThen
-          (Scope.spawnTask owner (drainUntil p ChildStdout None deadline token))
+          (Scope.spawnTask owner (drain p ChildStdout None))
           (outTask => deferThen
-            (Scope.spawnTask
-              owner
-              (drainUntil p ChildStderr None deadline token))
+            (Scope.spawnTask owner (drain p ChildStderr None))
             (errTask => deferThen
-              (waitUntil p deadline token)
+              (wait p)
               (ended => deferThen
                 (await outTask)
                 (out => deferThen (await errTask) (err => deferPure (
@@ -755,143 +861,159 @@ test "draining both streams in tasks of their own collects a child that fills bo
                   out,
                   err,
                 )))))))
-      let answer = Async.run run
+      let answer = Async.run (timeout (millis 10000) both)
       bestEffort "the child is already collected" (dispose p)
       match answer
-        (Ok (ChildExited (Exited 0)), Ok (Drained out), Ok (Drained err)) =>
+        Some (Ok (Exited 0), Ok (Drained out), Ok (Drained err)) =>
           Ok (B.length out, B.length err)
         other => Err (debug other)
     _ => Err "the child did not start"
   expectEqual (Ok (200000, 150000)) collected
 
 test "a read begun by a cancelled task takes nothing of the output already waiting" =
-  let deadline = run (Deadline.after (millis 5000))
-  let opts = pipedOptions ["-c", "printf waiting"]
-  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
-    Ok (Started p) =>
+  match launch "/bin/sh" (pipedOptions ["-c", "printf waiting"])
+    Ok p =>
       -- once the child has exited, what it wrote is in the pipe
-      let exited = run (waitUntil p deadline CancelToken.never)
-      let cut =
-        run
-          (cancelledBefore
-            (readUntil p ChildStdout 100 deadline CancelToken.never))
-      let kept = run (readUntil p ChildStdout 100 deadline CancelToken.never)
+      let exited = bounded (wait p)
+      let cut = run (cancelledBefore (read p ChildStdout 100))
+      let kept = bounded (read p ChildStdout 100)
       bestEffort "the child is already collected" (dispose p)
       expectEqual
-        (
-          "Ok (ChildExited (Exited 0))",
-          None,
-          debug
-            (Ok (Read (encodeUtf8 "waiting")) : Result ProcessError ReadResult),
-        )
-        (debug exited, map debug cut, debug kept)
-    _ => fail "the child did not start"
+        ("Some (Ok (Exited 0))", None, Some "Ok waiting")
+        (debug exited, map debug cut, map readText kept)
+    Err why => fail why
 
 test "a write begun by a cancelled task sends nothing though the pipe has room" =
-  let deadline = run (Deadline.after (millis 5000))
-  let started =
-    run (startUntil "/bin/cat" (pipedOptions []) deadline CancelToken.never)
-  match started
-    Ok (Started p) =>
-      let cut =
-        run
-          (cancelledBefore
-            (writeUntil p (encodeUtf8 "lost") deadline CancelToken.never))
-      let cutEmpty =
-        run
-          (cancelledBefore
-            (writeUntil p (encodeUtf8 "") deadline CancelToken.never))
-      let sent =
-        run (writeUntil p (encodeUtf8 "kept") deadline CancelToken.never)
+  match launch "/bin/cat" (pipedOptions [])
+    Ok p =>
+      let cut = run (cancelledBefore (write p (encodeUtf8 "lost")))
+      let cutAll = run (cancelledBefore (writeAll p (encodeUtf8 "lost")))
+      let cutEmpty = run (cancelledBefore (write p (encodeUtf8 "")))
+      let nothing = run (cancelledBefore (writeAll p (encodeUtf8 "")))
+      let sent = bounded (writeAll p (encodeUtf8 "kept"))
       let closed = closeStdin p
-      let echoed =
-        run (drainUntil p ChildStdout None deadline CancelToken.never)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let echoed = bounded (drain p ChildStdout None)
+      let exited = bounded (wait p)
       bestEffort "the child is already collected" (dispose p)
       expectEqual
         (
-          (None, None),
-          "Ok (Written 4)",
+          (None, None, None, None),
+          "Some (Ok ())",
           "Ok ()",
-          Ok "Drained kept",
-          "Ok (ChildExited (Exited 0))",
+          Some (Ok "Drained kept"),
+          "Some (Ok (Exited 0))",
         )
         (
-          (map debug cut, map debug cutEmpty),
+          (
+            map debug cut,
+            map debug cutAll,
+            map debug cutEmpty,
+            map debug nothing,
+          ),
           debug sent,
           debug closed,
-          drainedText (mapErr debug echoed),
+          map (r => drainedText (mapErr debug r)) echoed,
           debug exited,
         )
-    _ => fail "the child did not start"
+    Err why => fail why
 
--- A write of its own tag to the child, begun `wait` steps into a region that
+-- The pipe is filled first, so the write of the mark finds no room and is cut
+-- while it waits.  The mark is two pages, which a full pipe cannot take any
+-- part of.
+test "a write cut while it waits has written nothing" =
+  match launch "/bin/sh" (pipedOptions ["-c", "sleep 0.6; cat"])
+    Ok p =>
+      let sent = Ref 0
+      let filler = encodeUtf8 (repeat 1000000 "x")
+      run (writeCounting p (timeout (millis 50)) sent filler)
+      let mark =
+        run (timeout (millis 50) (write p (encodeUtf8 (repeat 8192 "M"))))
+      let closed = closeStdin p
+      let echoed = bounded (drain p ChildStdout None)
+      let exited = bounded (wait p)
+      bestEffort "the child is already collected" (dispose p)
+      match echoed
+        Some (Ok (Drained b)) =>
+          expectEqual
+            (
+              None,
+              True,
+              Some (repeat !sent "x"),
+              "Ok ()",
+              "Some (Ok (Exited 0))",
+            )
+            (
+              map debug mark,
+              !sent > 0 && !sent < 1000000,
+              decodeUtf8 b,
+              debug closed,
+              debug exited,
+            )
+        _ => fail "the child's echo did not end"
+    Err why => fail why
+
+-- A write of its own tag to the child, begun `begin` steps into a region that
 -- is cut after `cut` steps: the tag when the region answered that the write
 -- finished.
 cutWrite : Scope ->
   Process p ->
-  Deadline ->
   (Int, Int) ->
   Async <Clock, Exec p | e> (Option String)
-cutWrite owner p deadline (cut, wait) = defer
-  let tag = "[\{debug cut}.\{debug wait}]"
+cutWrite owner p (cut, begin) = defer
+  let tag = "[\{debug cut}.\{debug begin}]"
   stop <- liftIO (_ => newEvent ())
   Scope.spawn
     owner
     (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
   answer <- until
     (waitEvent stop)
-    (deferThen (idle wait) (_ =>
-      writeUntil p (encodeUtf8 tag) deadline CancelToken.never))
+    (deferThen (idle begin) (_ => writeAll p (encodeUtf8 tag)))
   deferPure (match answer
-    Some (Ok (Written _)) => Some tag
+    Some (Ok _) => Some tag
     _ => None)
 
 -- The answers of `cutWrite` at each of `turns`, the last first.
 cutWrites : Scope ->
   Process p ->
-  Deadline ->
   List (Int, Int) ->
   Async <Clock, Exec p | e> (List (Option String))
-cutWrites owner p deadline turns = go turns []
+cutWrites owner p turns = go turns []
   where
     go [] seen = deferPure seen
     go (at :: rest) seen =
-      deferThen (cutWrite owner p deadline at) (tag => go rest (tag :: seen))
+      deferThen (cutWrite owner p at) (tag => go rest (tag :: seen))
 
 -- Every cut and start up to 12 steps.  Each tag fits the pipe at once, so a
 -- write has put its whole tag in the pipe or nothing.  What the child echoes
 -- is compared with the tags of the writes that answered: a write that was
 -- cut and still wrote, or one that wrote and was then cut, is a difference.
 test "a pipe write cut at any turn has reached the child exactly when it answered that it finished" =
-  let deadline = run (Deadline.after (millis 5000))
-  let started =
-    run (startUntil "/bin/cat" (pipedOptions []) deadline CancelToken.never)
-  match started
-    Ok (Started p) =>
-      let turns = flatMap (cut => map (wait => (cut, wait)) [0..=12]) [0..=12]
-      let seen = run (scope (owner => cutWrites owner p deadline turns))
+  match launch "/bin/cat" (pipedOptions [])
+    Ok p =>
+      let turns = flatMap (cut => map (begin => (cut, begin)) [0..=12]) [0..=12]
+      let seen = run (scope (owner => cutWrites owner p turns))
       let closed = closeStdin p
-      let echoed =
-        run (drainUntil p ChildStdout None deadline CancelToken.never)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let echoed = bounded (drain p ChildStdout None)
+      let exited = bounded (wait p)
       bestEffort "the child is already collected" (dispose p)
       expectEqual
         (
-          Ok ("Drained " ++ fold (acc tag => optionOr "" tag ++ acc) "" seen),
+          Some
+            (Ok
+              ("Drained " ++ fold (acc tag => optionOr "" tag ++ acc) "" seen)),
           True,
           True,
           "Ok ()",
-          "Ok (ChildExited (Exited 0))",
+          "Some (Ok (Exited 0))",
         )
         (
-          drainedText (mapErr debug echoed),
+          map (r => drainedText (mapErr debug r)) echoed,
           any isSome seen,
           any isNone seen,
           debug closed,
           debug exited,
         )
-    _ => fail "the child did not start"
+    Err why => fail why
 
 -- Busy until `ms` milliseconds after `t0`.
 holdSince : Instant -> Int -> <Clock> Unit
@@ -935,8 +1057,8 @@ spinning rounds =
 
 -- A write of `message` under a token that nothing cancels but a finalizer of
 -- the cancellation that ends the writing task.  The region is cut after `cut`
--- steps, the write begins `wait` steps in, and the task whose finalizer
--- cancels the token starts `start` steps in: over the three, the finalizer
+-- steps, the write begins `begin` steps in, and the task whose finalizer
+-- cancels the token starts `launched` steps in: over the three, the finalizer
 -- falls in every turn there is between two looks of the write.  The answer
 -- the writing task got, when it got one.
 tokenWrite : Scope ->
@@ -944,7 +1066,7 @@ tokenWrite : Scope ->
   String ->
   (Int, Int, Int) ->
   Async <Clock, Exec p | e> (Option String)
-tokenWrite owner p message (cut, wait, start) = defer
+tokenWrite owner p message (cut, begin, launched) = defer
   got <- liftIO (_ => Ref None)
   stop <- liftIO (_ => newEvent ())
   token <- CancelToken.new ()
@@ -956,10 +1078,10 @@ tokenWrite owner p message (cut, wait, start) = defer
     (scope (inner => defer
       Scope.spawn
         inner
-        (deferThen (idle start) (_ =>
+        (deferThen (idle launched) (_ =>
           finally (spinning 400) (CancelToken.cancel token)))
-      idle wait
-      answer <- writeUntil p (encodeUtf8 message) Deadline.never token
+      idle begin
+      answer <- until (CancelToken.wait token) (writeAll p (encodeUtf8 message))
       liftIO (_ => got := Some (debug answer))))
   liftIO (_ => !got)
 
@@ -982,39 +1104,38 @@ tokenWrites owner p tagged turns = go turns []
 -- that goes on.  Here nothing cancels the token but the cancellation of the
 -- writing task itself, so every answer is that the whole message went out,
 -- and what the child echoes is the messages of the writes that answered.
-test "a pipe write cancelled with the task that cancels its token does not answer that it was cancelled" =
-  let deadline = run (Deadline.after (millis 5000))
-  let started =
-    run (startUntil "/bin/cat" (pipedOptions []) deadline CancelToken.never)
-  match started
-    Ok (Started p) =>
+test "a pipe write cancelled with the task that cancels its token does not answer that it was cut" =
+  match launch "/bin/cat" (pipedOptions [])
+    Ok p =>
       let turns =
         flatMap
           (cut =>
             flatMap
-              (wait => map (start => (cut, wait, start)) [0..=5])
+              (begin => map (launched => (cut, begin, launched)) [0..=5])
               [0..=10])
           [0..=20]
       let seen = run (scope (owner => tokenWrites owner p True turns))
       let empty = run (scope (owner => tokenWrites owner p False turns))
       let closed = closeStdin p
-      let echoed =
-        run (drainUntil p ChildStdout None deadline CancelToken.never)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let echoed = bounded (drain p ChildStdout None)
+      let exited = bounded (wait p)
       bestEffort "the child is already collected" (dispose p)
       let answers = filterMap snd (seen ++ empty)
       let sent = filter ((_, answer) => isSome answer) seen
       expectEqual
         (
           [],
-          Ok ("Drained " ++ fold (acc (message, _) => message ++ acc) "" sent),
+          Some
+            (Ok
+              ("Drained "
+                ++ fold (acc (message, _) => message ++ acc) "" sent)),
           (True, True, True),
           "Ok ()",
-          "Ok (ChildExited (Exited 0))",
+          "Some (Ok (Exited 0))",
         )
         (
-          take 3 (filter (a => not (startsWith "Ok (Written " a)) answers),
-          drainedText (mapErr debug echoed),
+          take 3 (filter (a => not (startsWith "Some (Ok " a)) answers),
+          map (r => drainedText (mapErr debug r)) echoed,
           (
             not (isEmpty sent),
             length sent < length seen,
@@ -1023,14 +1144,14 @@ test "a pipe write cancelled with the task that cancels its token does not answe
           debug closed,
           debug exited,
         )
-    _ => fail "the child did not start"
+    Err why => fail why
 
 -- A megabyte written to the end, which a child that was not yet reading
 -- would not allow, and then a write of 4 MiB, 64 chunks, in a region that is
 -- cut a few steps in: whether that write answered.
-pacedWriteCut : Process p -> Deadline -> Async <Clock, Exec p | e> Bool
-pacedWriteCut p deadline = scope (owner => defer
-  _ <- writeUntil p (encodeUtf8 (repeat 1048576 "x")) deadline CancelToken.never
+pacedWriteCut : Process p -> Async <Clock, Exec p | e> Bool
+pacedWriteCut p = scope (owner => defer
+  _ <- writeAll p (encodeUtf8 (repeat 1048576 "x"))
   done <- liftIO (_ => Ref False)
   stop <- liftIO (_ => newEvent ())
   Scope.spawn owner (pacer done)
@@ -1039,7 +1160,7 @@ pacedWriteCut p deadline = scope (owner => defer
     (deferThen (idle 4) (_ => liftIO (_ => setEventInPlace stop)))
   answer <- until
     (waitEvent stop)
-    (writeUntil p (encodeUtf8 (repeat 4194304 "x")) deadline CancelToken.never)
+    (writeAll p (encodeUtf8 (repeat 4194304 "x")))
   liftIO (_ => done := True)
   deferPure (isSome answer))
 
@@ -1049,63 +1170,106 @@ pacedWriteCut p deadline = scope (owner => defer
 -- writes at most 64 KiB, so more than the first megabyte and one more at the
 -- child is chunks written by a cancelled task.
 test "a pipe write sends no further chunk once its task is cancelled, though the pipe takes every chunk at once" =
-  let deadline = run (Deadline.after (millis 5000))
-  let opts = pipedOptions ["-c", "wc -c"]
-  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
-    Ok (Started p) =>
-      let answered = run (pacedWriteCut p deadline)
+  match launch "/bin/sh" (pipedOptions ["-c", "wc -c"])
+    Ok p =>
+      let answered = bounded (pacedWriteCut p)
       let closed = closeStdin p
-      let counted =
-        run (drainUntil p ChildStdout None deadline CancelToken.never)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let counted = bounded (drain p ChildStdout None)
+      let exited = bounded (wait p)
       bestEffort "the child is already collected" (dispose p)
       let arrived = match counted
-        Ok (Drained b) =>
+        Some (Ok (Drained b)) =>
           optionOr (0 - 1) (andThen (decodeUtf8 b) (s => Int.parse (trim s)))
         _ => 0 - 1
       expectEqual
-        (False, [], "Ok ()", "Ok (ChildExited (Exited 0))")
+        (Some False, [], "Ok ()", "Some (Ok (Exited 0))")
         (
           answered,
           filter (n => n < 1048576 || n > 2097152) [arrived],
           debug closed,
           debug exited,
         )
-    _ => fail "the child did not start"
+    Err why => fail why
 
 test "a wait begun by a cancelled task does not collect a child that has exited" =
-  let deadline = run (Deadline.after (millis 5000))
   let opts = { options | arguments = ["-c", "exit 3"] }
-  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
-    Ok (Started p) =>
+  match launch "/bin/sh" opts
+    Ok p =>
       let watched = length (exitWaits p)
       run (awaitAny (exitWaits p))
-      let cut = run (cancelledBefore (waitUntil p deadline CancelToken.never))
+      let cut = run (cancelledBefore (wait p))
       -- a collected child has no exit left to watch
       let uncollected = length (exitWaits p)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let exited = bounded (wait p)
       bestEffort "the child is already collected" (dispose p)
       expectEqual
-        (1, None, 1, "Ok (ChildExited (Exited 3))")
+        (1, None, 1, "Some (Ok (Exited 3))")
         (watched, map debug cut, uncollected, debug exited)
-    _ => fail "the child did not start"
+    Err why => fail why
 
 -- Starts a shell that creates `marker`, in a task that is already cancelled;
 -- whether the start answered, and whether the child ran.
-startCancelled : String -> Deadline -> <Clock, Exec, FileRead> (Bool, Bool)
-startCancelled marker deadline =
+startCancelled : String ->
+  (Async <Clock, Exec "/bin/sh"> (Result (StartError (LaunchTicket "/bin/sh")) (Process "/bin/sh")) -> Async <Clock, Exec "/bin/sh"> Bool) ->
+  <Clock, Exec "/bin/sh", FileRead> (Bool, Bool)
+startCancelled marker bound =
   let opts = { options | arguments = ["-c", ": > \"$1\"", "sh", marker] }
-  let cut =
-    run (cancelledBefore (startUntil "/bin/sh" opts deadline CancelToken.never))
+  let answered = run (bound (start "/bin/sh" opts))
   run (sleep (millis 300))
-  (isSome cut, fileExists marker)
+  (answered, fileExists marker)
 
--- With a deadline already passed, a start answers at once without parking, so
--- only the check at its beginning can end a cancelled task there.
+-- The second start sits under a limit already reached, where an operation gets
+-- one try; a task cancelled before it gets there gets none.
 test "a start begun by a cancelled task answers nothing and starts no child" =
   expectEqual
     (Ok [(False, False), (False, False)])
     (withTempDir "medaka-process-async-before" (dir => [
-      startCancelled "\{dir}/expired" (deadlineIn -1),
-      startCancelled "\{dir}/live" (deadlineIn boundMs),
+      startCancelled "\{dir}/expired" (op =>
+        deferMap isSome (cancelledBefore (timeout (millis 0) op))),
+      startCancelled "\{dir}/live" (op => deferMap isSome (cancelledBefore op)),
     ]))
+
+-- # A started child and a dropped answer
+
+-- Whether no thread of this process has a child left, running or dead and
+-- uncollected; `None` where the host does not say.
+childless : Unit -> <FileRead> Option Bool
+childless () = match listDir "/proc/self/task"
+  Ok tasks => Some (all taskChildless tasks)
+  Err _ => None
+
+taskChildless : String -> <FileRead> Bool
+taskChildless task = match readFile "/proc/self/task/\{task}/children"
+  Ok pids => trim pids == ""
+  Err _ => False
+
+-- Ends and disposes of the child of a start that answered one.
+stopStarted : Result e (Process p) -> Async <Clock, Exec p | e2> Unit
+stopStarted (Err _) = deferPure ()
+stopStarted (Ok p) = defer
+  limit <- Deadline.after (millis boundMs)
+  _ <- terminateUntil p (millis 0) limit
+  liftIO (_ => bestEffort "the child has been stopped" (dispose p))
+
+-- A child started and waited for in a task of a race that a sleep of
+-- `cut` microseconds may win.  The child ends by itself soon after, so a
+-- scheduler under which the sleep cannot win does not hold the test up.
+racedStart : Int -> Async <Clock, Exec "/bin/sleep"> Bool
+racedStart cut =
+  deferMap
+    isSome
+    (race [
+      deferMap (_ => ()) (sleep (micros cut)),
+      bracket
+        (start "/bin/sleep" { options | arguments = ["0.1"] })
+        stopStarted
+        (started => match started
+          Ok p => deferMap (_ => ()) (wait p)
+          Err _ => deferPure ()),
+    ])
+
+test "a child started under bracket in a task of a race is stopped when the race drops the task" =
+  let races = map (i => run (racedStart (i * 50))) [0..=59]
+  match childless ()
+    Some none => expectEqual (60, True) (length races, none)
+    None => expectTrue True

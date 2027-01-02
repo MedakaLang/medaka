@@ -1,43 +1,65 @@
 {- | Child processes under the async scheduler: reads, writes, waits and
-   launches that park the task until they finish, a deadline passes, or
-   they are cancelled.
+   launches that park the task until they finish.
 
-   Each operation takes a `Deadline` of the `async.deadline` module and a
-   `CancelToken` of the `async.cancel_token` module. It parks the task
-   instead of blocking, so other tasks run meanwhile, and it returns as soon
-   as the work is done, the deadline passes, or the token is cancelled. When
-   more than one of those is true at once, cancellation is reported first,
-   then the deadline.
-
-   `startUntil` launches a program, `readUntil` and `writeUntil` move bytes
-   through its pipes, `drainUntil` reads a pipe to its end, `waitUntil`
-   waits for it to exit, and `terminateUntil` stops it. The `process` module holds the types they share and the forms
-   that do not wait. Like `process`, this works in a program built with
+   Each operation parks the task instead of blocking, so other tasks run
+   meanwhile. `start` launches a program, `read` and `write` move bytes
+   through its pipes, `writeAll` writes a whole message, `drain` reads a
+   pipe to its end, `wait` waits for it to exit, and `terminateUntil` stops
+   it. The `process` module holds the types they share and the forms that
+   do not wait. Like `process`, this works in a program built with
    `medaka build` and under `medaka run --policy <file>`.
+
+   No operation here but `terminateUntil` has a time limit of its own. Put
+   `async.timeout` or `async.until` around one to bound it. An operation
+   that the task of the limit runs itself, and that is cut, has not
+   happened: a `read` has consumed nothing, a `write` has written nothing,
+   a `wait` leaves the child running, and a `start` has aborted its launch.
+   The limit also comes first when it is found together with what the
+   operation waits for. An operation written directly under one limit
+   tries once before the limit can cut it, also when the limit was reached
+   before it began, so `timeout (millis 0) (read p ChildStdout 4096)`
+   answers the bytes that are there without waiting. Under two limits, one
+   around the other, there is no such try once the outer one is reached.
+   `writeAll` and `drain` are many steps, and a cut between two of them
+   loses what they had done so far: their own descriptions say what to use
+   when that matters.
+
+   An operation that has answered has happened, whatever becomes of its
+   answer. A `async.race` drops the answers of the tasks that lose, and a
+   limit that cuts a scope drops what a task of the scope had answered, so
+   bytes read there are gone and a process started there runs on with
+   nobody holding it. Hold a process with `async.bracket`, whose release
+   runs once the start has answered, whatever cuts the task afterwards:
+   `bracket (start program opts) release use`, with a release that ends
+   the child of an `Ok` and disposes of it.
+
+   That one try is also why a loop puts its limit around the whole loop and
+   not around each step. `until trigger (read p ChildStdout 4096)` written
+   inside a loop answers bytes for as long as the child keeps writing,
+   whatever became of the trigger, since each read finds some at its first
+   try. Around the loop, the limit cuts the task at the next step it
+   begins. A loop cut that way answers nothing, so what it has to keep, a
+   count or the bytes so far, goes into a `Ref` in the step after each
+   operation.
 
    A child's output is read while it runs: each stream is drained in a task
    of its own, so a child that fills one pipe while the other is being read
    cannot stall, and the child is waited for meanwhile.
 
    ```medaka
-   import async.{run, await, liftIO}
-   import async.cancel_token.{CancelToken}
+   import async.{run, await, liftIO, timeout}
    import async.deadline.{Deadline}
    import async.scope.{Scope, scope}
    import process.{
      spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
-     dispose
+     ExitStatus, dispose
    }
-   import process_async.{
-     startUntil, drainUntil, waitUntil, StartResult(..), DrainResult, WaitResult
-   }
-   import time.duration.{seconds}
+   import process_async.{start, drain, wait, terminateUntil, DrainResult}
+   import time.duration.{millis, seconds}
 
    capture : String ->
-     <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
+     <Clock, Exec "/bin/sh"> Option (Option (Result ProcessError ExitStatus), Result ProcessError DrainResult, Result ProcessError DrainResult)
    capture script = run (defer
-     deadline <- Deadline.after (seconds 10)
-     token <- CancelToken.new ()
      let opts = {
        spawnOptions |
        arguments = ["-c", script],
@@ -46,29 +68,32 @@
        stderr = Piped,
        group = OwnGroup,
      }
-     started <- startUntil "/bin/sh" opts deadline token
+     started <- start "/bin/sh" opts
      match started
-       Ok (Started p) => scope (owner => defer
-         out <- Scope.spawnTask owner (drainUntil p ChildStdout None deadline token)
-         err <- Scope.spawnTask owner (drainUntil p ChildStderr None deadline token)
-         ended <- waitUntil p deadline token
+       Ok p => scope (owner => defer
+         out <- Scope.spawnTask owner (drain p ChildStdout None)
+         err <- Scope.spawnTask owner (drain p ChildStderr None)
+         ended <- timeout (seconds 10) (wait p)
+         limit <- Deadline.after (seconds 5)
+         _ <- terminateUntil p (millis 500) limit
          o <- await out
          e <- await err
-         _ <- liftIO (u => dispose p)
+         _ <- liftIO (u => bestEffort "the child has been stopped" (dispose p))
          deferPure (Some (ended, o, e)))
-       _ => deferPure None)
+       Err _ => deferPure None)
 
    main = println (debug (capture "echo out; echo err >&2; exit 3"))
    ```
 
-   A wait that answers `WaitTimedOut` or `WaitCancelled` leaves the child
-   running; stop it with `terminateUntil` before `process.dispose`. -}
+   The limit is on the wait alone. A wait that is cut leaves the child
+   running, so the example stops it with `terminateUntil` whether or not
+   it had exited; the streams of a stopped child end, and the two drains
+   answer what it wrote before the limit. -}
 
 import async.{
   Async, Wait, liftIO, attempt, awaitAny, checkpoint, waitRead, waitWrite,
   onCancel, shield, sleep
 }
-import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes}
 import bytes as B
@@ -83,70 +108,28 @@ import time.duration.{Duration, millis, toMillis}
 
 -- # Results
 
-{- | How a read ended: `Read` with the bytes that arrived, `EndOfStream`
-   when the other side closed the stream, or the reason it stopped early. -}
-public export data ReadResult =
-  | Read Bytes
-  | EndOfStream
-  | ReadTimedOut
-  | ReadCancelled
-  deriving (Eq, Debug)
-
-{- | How `drainUntil` ended, with the bytes it read: `Drained` when the
-   stream ended, `DrainLimited` when the child wrote more than the limit, or
-   the reason it stopped early. -}
+{- | How `drain` ended, with the bytes it read: `Drained` when the stream
+   ended, or `DrainLimited` when the child wrote more than the limit. -}
+-- A child that wrote more than the limit has not failed, so this is not a
+-- `Result`: both cases are answers, and a caller matches on which.
+-- lint-disable-next-line rule-clone-type
 public export data DrainResult =
   | Drained Bytes
   | DrainLimited Bytes
-  | DrainTimedOut Bytes
-  | DrainCancelled Bytes
   deriving (Eq, Debug)
 
-{- | How a write ended. Every case carries the number of bytes written
-   before it ended, which for `Written` is all of them. -}
-public export data WriteResult =
-  | Written Int
-  | WriteTimedOut Int
-  | WriteCancelled Int
-  deriving (Eq, Debug)
+-- # Parking
 
-{- | How a wait ended: `ChildExited` with the child's exit status, or the
-   reason the wait stopped early. -}
-public export data WaitResult =
-  | ChildExited ExitStatus
-  | WaitTimedOut
-  | WaitCancelled
-  deriving (Eq, Debug)
-
--- # Stopping and parking
-
--- Why an operation must stop now, cancellation first: `Some True` for a
--- cancelled token, `Some False` for a passed deadline.
-stop : Deadline -> CancelToken -> <Clock | e> Option Bool
-stop deadline token =
-  if CancelToken.isCancelledNow token then
-    Some True
-  else if Deadline.expiredNow deadline then
-    Some False
-  else
-    None
-
-park : Deadline ->
-  CancelToken ->
-  List (Wait <Clock | e>) ->
-  Async <Clock | e> Unit
-park deadline token extra = parkFor (millis 10) deadline token extra
+-- Parks until one of `extra` is ready, or for a tick when none is: nothing
+-- the scheduler can poll becomes ready when a busy process is free again.
+park : List (Wait <Clock | e>) -> Async <Clock | e> Unit
+park extra = parkFor (millis 10) extra
 
 -- `park` with the tick the caller chooses: how long the task sleeps when
 -- nothing in `extra` wakes it first.
-parkFor : Duration ->
-  Deadline ->
-  CancelToken ->
-  List (Wait <Clock | e>) ->
-  Async <Clock | e> Unit
-parkFor nap deadline token extra = deferThen (Deadline.after nap) (tick =>
-  awaitAny
-    (Deadline.wait (min deadline tick) :: CancelToken.wait token :: extra))
+parkFor : Duration -> List (Wait <Clock | e>) -> Async <Clock | e> Unit
+parkFor nap extra = deferThen (Deadline.after nap) (tick =>
+  awaitAny (Deadline.wait tick :: extra))
 
 -- How long to sleep before look number `looks` at a launch. Nothing the
 -- scheduler can poll becomes ready when a launch settles, so the wait is a
@@ -161,143 +144,145 @@ launchNap looks = if looks < 50 then millis 1 else millis 10
    some arrive.
 
    The result is whatever one read delivers, not a whole message: call it
-   again for more. A read that stops early has consumed nothing. -}
+   again for more. No bytes at all means the child closed the stream.
+   `limit` must be from 1 to 65536. A read that is cut has consumed
+   nothing. -}
 export
-readUntil : Process p ->
+read : Process p ->
   OutputStream ->
   Int ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Exec p | e> (Result ProcessError ReadResult)
-readUntil p stream limit deadline token =
+  Async <Clock, Exec p | e> (Result ProcessError Bytes)
+read p stream limit =
   deferThen
-    (attempt (_ => match stop deadline token
-      Some True => deferPure (Ok ReadCancelled)
-      Some False => deferPure (Ok ReadTimedOut)
-      None => match tryRead p stream limit
-        Ok (Some bytes) =>
-          deferPure
-            (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
-        Ok None | Err ProcessBusy => parkRead p stream limit deadline token
-        Err err => deferPure (Err err)))
+    (attempt (_ => match tryRead p stream limit
+      Ok (Some bytes) => deferPure (Ok bytes)
+      Ok None | Err ProcessBusy => parkRead p stream limit
+      Err err => deferPure (Err err)))
     identity
 
--- Parks until `stream` is readable or the read must stop, then reads again.
+-- Parks until `stream` is readable, then reads again.
 parkRead : Process p ->
   OutputStream ->
   Int ->
-  Deadline ->
-  CancelToken ->
-  <Exec p> Async <Clock, Exec p | e> (Result ProcessError ReadResult)
-parkRead p stream limit deadline token =
-  match streamFd p (outputStreamCode stream)
-    Ok fd => deferThen (park deadline token [waitRead fd]) (_ =>
-      readUntil p stream limit deadline token)
-    Err ProcessBusy => deferThen (park deadline token []) (_ =>
-      readUntil p stream limit deadline token)
-    Err err => deferPure (Err err)
+  <Exec p> Async <Clock, Exec p | e> (Result ProcessError Bytes)
+parkRead p stream limit = match streamFd p (outputStreamCode stream)
+  Ok fd => deferThen (park [waitRead fd]) (_ => read p stream limit)
+  Err ProcessBusy => deferThen (park []) (_ => read p stream limit)
+  Err err => deferPure (Err err)
 
-{- | Writes all of `bytes` to the child's standard input, parking whenever
-   the pipe is full.
+{- | Writes as much of `bytes` as the child's standard input takes at once,
+   parking until it takes some.
 
-   A write that stops early reports how many bytes it had written, and so
-   does a failed one, in the second half of its `Err`. To resume, write the
-   rest of `bytes`, from that count on. A write that has put every byte out
-   answers `Written`, whatever has become of its deadline and its token by
-   then. -}
+   The result is the number of bytes written, which may be fewer than
+   given; `writeAll` is the form that writes everything. A write that is
+   cut has written nothing. -}
 export
-writeUntil : Process p ->
+write : Process p ->
   Bytes ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
-writeUntil p bytes deadline token =
-  checkpoint (writeFrom 0 p bytes deadline token)
+  Async <Clock, Exec p | e> (Result ProcessError Int)
+write p bytes = writeSome 0 p bytes
 
--- `writeUntil` with the first `offset` bytes already written.
-writeFrom : Int ->
+-- `write` of the bytes from `offset` on.
+writeSome : Int ->
   Process p ->
   Bytes ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
+  Async <Clock, Exec p | e> (Result ProcessError Int)
 -- The loop is this function and not a `where`-local one: a local function
 -- cannot carry a signature, and without one its effect row does not unify
 -- with the open row declared here.
 -- lint-disable-next-line rule-threaded-invariant
-writeFrom offset p bytes deadline token =
+writeSome offset p bytes =
   deferThen
-    (lookWhen (offset < B.length bytes) (_ =>
-      if offset == B.length bytes then
-        deferPure (Ok (Written offset))
-      else match stop deadline token
-        Some True => deferPure (Ok (WriteCancelled offset))
-        Some False => deferPure (Ok (WriteTimedOut offset))
-        None => match tryWrite p bytes offset (B.length bytes - offset)
-          Ok (Some n) => writeFrom (offset + n) p bytes deadline token
-          Ok None | Err ProcessBusy => parkWrite offset p bytes deadline token
-          Err err => deferPure (Err (err, offset))))
+    (attempt (_ =>
+      if offset >= B.length bytes then
+        deferPure (Ok 0)
+      else match tryWrite p bytes offset (B.length bytes - offset)
+        Ok (Some n) => deferPure (Ok n)
+        Ok None | Err ProcessBusy => parkWrite offset p bytes
+        Err err => deferPure (Err err)))
     identity
 
--- A look of a write.  While there is more to write it is an `attempt`: a
--- pipe that takes every chunk at once never parks the task, and a cancelled
--- one would write everything.  With nothing left the look only answers, and
--- is made whatever became of the task: the whole message has gone out, and a
--- task ended there would have its caller told that the write did not happen.
--- It answers without asking the deadline or the token, which a finalizer of
--- the task's own cancellation may have cancelled in the turns before it.
-lookWhen : Bool -> (Unit -> <e> a) -> Async e a
-lookWhen more act = if more then attempt act else liftIO act
-
--- Parks until the child's standard input is writable or the write must stop,
--- then writes again.
+-- Parks until the child's standard input is writable, then writes again.
 parkWrite : Int ->
   Process p ->
   Bytes ->
-  Deadline ->
-  CancelToken ->
-  <Exec p> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
-parkWrite offset p bytes deadline token = match streamFd p 0
-  Ok fd => deferThen (park deadline token [waitWrite fd]) (_ =>
-    writeFrom offset p bytes deadline token)
-  Err ProcessBusy => deferThen (park deadline token []) (_ =>
-    writeFrom offset p bytes deadline token)
-  Err err => deferPure (Err (err, offset))
+  <Exec p> Async <Clock, Exec p | e> (Result ProcessError Int)
+parkWrite offset p bytes = match streamFd p 0
+  Ok fd => deferThen (park [waitWrite fd]) (_ => writeSome offset p bytes)
+  Err ProcessBusy => deferThen (park []) (_ => writeSome offset p bytes)
+  Err err => deferPure (Err err)
+
+{- | Writes all of `bytes` to the child's standard input, parking whenever
+   the pipe is full.
+
+   A failed write reports how many bytes had gone out, in the second half
+   of its `Err`. A write that has put every byte out answers `Ok`, also
+   when the task was cancelled while the last of them went.
+
+   A write that is cut part of the way has put some of the bytes out, and
+   nothing says how many: the child holds part of a message. A caller that
+   has to know writes with `write` in a loop of its own and counts. -}
+export
+writeAll : Process p ->
+  Bytes ->
+  Async <Clock, Exec p | e> (Result (ProcessError, Int) Unit)
+writeAll p bytes = checkpoint (writeFrom 0 p bytes)
+
+-- `writeAll` with the first `offset` bytes already written.  With nothing
+-- left it answers in a step that tests nothing: the whole message has gone
+-- out, and a task ended there would have its caller told that the write did
+-- not happen.
+writeFrom : Int ->
+  Process p ->
+  Bytes ->
+  Async <Clock, Exec p | e> (Result (ProcessError, Int) Unit)
+-- The loop is this function and not a `where`-local one: a local function
+-- cannot carry a signature, and without one its effect row does not unify
+-- with the open row declared here.
+-- lint-disable-next-line rule-threaded-invariant
+writeFrom offset p bytes =
+  if offset >= B.length bytes then
+    liftIO (_ => Ok ())
+  else
+    deferThen (writeSome offset p bytes) (wrote => match wrote
+      Ok n => writeFrom (offset + n) p bytes
+      Err err => deferPure (Err (err, offset)))
 
 {- | Reads `stream` to its end and answers everything it held.
 
    `limit` is the most bytes kept: when the child writes more, reading
    stops and the answer is `DrainLimited` with the first `limit` bytes,
    with the rest left in the pipe. A limit of zero or less stops at the
-   first byte, and `None` keeps everything. A drain that stops early
-   answers the bytes read before it stopped.
+   first byte, and `None` keeps everything.
+
+   A drain that is cut answers nothing, and the bytes it had read are
+   gone. To keep what a child wrote before a limit, bound the `wait` and
+   stop the child: its streams then end and the drains answer. A caller
+   that cannot stop the child reads with `read` in a loop of its own.
 
    To run a child and collect its output, start it with standard output
    and standard error piped, drain each stream in a task of its own
-   (`async.scope.spawnTask`), and `waitUntil` it: a child that fills a pipe
+   (`async.scope.spawnTask`), and `wait` for it: a child that fills a pipe
    nobody reads waits for ever. -}
 export
-drainUntil : Process p ->
+drain : Process p ->
   OutputStream ->
   Option Int ->
-  Deadline ->
-  CancelToken ->
   Async <Clock, Exec p | e> (Result ProcessError DrainResult)
-drainUntil p stream limit deadline token = go 0 []
+drain p stream limit = go 0 []
   where
     go kept chunks = deferThen
-      (readUntil p stream (drainChunk limit kept) deadline token)
+      (read p stream (drainChunk limit kept))
       (got => match got
         Err err => deferPure (Err err)
-        Ok (Read bytes) => match limit
+        Ok bytes if B.length bytes == 0 =>
+          deferPure (Ok (Drained (joined chunks)))
+        Ok bytes => match limit
           Some most if kept + B.length bytes > most =>
             deferPure
               (Ok
                 (DrainLimited (B.take (max 0 most) (joined (bytes :: chunks)))))
-          _ => go (kept + B.length bytes) (bytes :: chunks)
-        Ok EndOfStream => deferPure (Ok (Drained (joined chunks)))
-        Ok ReadTimedOut => deferPure (Ok (DrainTimedOut (joined chunks)))
-        Ok ReadCancelled => deferPure (Ok (DrainCancelled (joined chunks))))
+          _ => go (kept + B.length bytes) (bytes :: chunks))
 
 -- The chunks of a drain, held newest first, as one byte string.
 joined : List Bytes -> Bytes
@@ -314,37 +299,37 @@ drainChunk (Some most) kept = min 65536 (max 1 (most - kept + 1))
 {- | Waits for the child to exit.
 
    Only the child itself is waited for. Processes it started may outlive
-   it. -}
+   it. A wait that is cut leaves the child running. -}
 export
-waitUntil : Process p ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Exec p | e> (Result ProcessError WaitResult)
-waitUntil p deadline token = waitBounded p deadline [] token
+wait : Process p -> Async <Clock, Exec p | e> (Result ProcessError ExitStatus)
+wait p =
+  deferThen
+    (attempt (_ => match pollExit p
+      Ok (Some status) => deferPure (Ok status)
+      Ok None | Err ProcessBusy => deferThen (park (exitWaits p)) (_ => wait p)
+      Err err => deferPure (Err err)))
+    identity
 
+-- Waits for the child to exit until one of `limits` passes: `None` is a
+-- limit that passed first, asked before the child is.
 waitBounded : Process p ->
-  Deadline ->
   List Deadline ->
-  CancelToken ->
-  Async <Clock, Exec p | e> (Result ProcessError WaitResult)
+  Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
 -- The loop is this function and not a `where`-local one: a local function
 -- cannot carry a signature, and without one its effect row does not unify
 -- with the open row declared here.
 -- lint-disable-next-line rule-threaded-invariant
-waitBounded p deadline limits token =
+waitBounded p limits =
   deferThen
-    (attempt (_ => match stop deadline token
-      Some True => deferPure (Ok WaitCancelled)
-      Some False => deferPure (Ok WaitTimedOut)
-      None =>
-        if any Deadline.expiredNow limits then
-          deferPure (Ok WaitTimedOut)
-        else match pollExit p
-          Ok (Some status) => deferPure (Ok (ChildExited status))
-          Ok None | Err ProcessBusy => deferThen
-            (park deadline token (exitWaits p ++ map Deadline.wait limits))
-            (_ => waitBounded p deadline limits token)
-          Err err => deferPure (Err err)))
+    (attempt (_ =>
+      if any Deadline.expiredNow limits then
+        deferPure (Ok None)
+      else match pollExit p
+        Ok (Some status) => deferPure (Ok (Some status))
+        Ok None | Err ProcessBusy => deferThen
+          (park (exitWaits p ++ map Deadline.wait limits))
+          (_ => waitBounded p limits)
+        Err err => deferPure (Err err)))
     identity
 
 -- The child's own descriptor reads as ready when it exits, so a parked wait
@@ -357,59 +342,35 @@ exitWaits p = match exitFd p
 
 -- # Launching
 
-{- | What became of a launch that was stopped before it finished.
-
-   `LaunchStopped` means nothing is left to clean up. `LaunchCleanupPending`
-   hands back the ticket of a child that may still exist, with the error
-   that interrupted the cleanup when there was one. Keep the ticket and
-   pass it to `process.abortStart` until that reports the launch settled.
-   `LaunchCleanupFailed` is final, and carries the error the launch ended
-   with. -}
-public export data LaunchStop ticket =
-  | LaunchStopped
-  | LaunchCleanupPending ticket (Option ProcessError)
-  | LaunchCleanupFailed ProcessError
-
-{- | How `startUntil` ended: `Started` with the running process, or the
-   reason it stopped early together with what became of the launch. -}
-public export data StartResult process ticket =
-  | Started process
-  | StartTimedOut (LaunchStop ticket)
-  | StartCancelled (LaunchStop ticket)
-
 {- | Starts `program`, parking until the child is running.
 
-   The parking form of `process.start`. When the deadline passes or the
-   token is cancelled first, the launch is aborted, and the result says
-   whether that finished. An `Err` is a launch that failed on its own, as
-   `process.start` reports it.
+   The parking form of `process.start`. An `Err` is a launch that failed
+   on its own, as `process.start` reports it.
 
-   A task cancelled while it waits here, by an `async.timeout` or
-   `async.until` around it, aborts the launch before it ends, so the child
-   does not run on without an owner.
+   A start that is cut, by an `async.timeout` or `async.until` around it,
+   aborts the launch before the task ends and waits for that to settle, so
+   the launch leaves no child behind. An abort that keeps failing is given
+   up after about five seconds, and a child may then remain. A start that
+   has answered `Ok` has handed the process over: it is the caller's to
+   stop and dispose of, also when a limit drops the answer on its way, as
+   the module's introduction describes.
 
    Any number of tasks may be starting a program at one time. The runtime
    queues a few launches at once, and a call that finds the queue full
    parks until there is room. -}
 export
-startUntil : (program : String) ->
+start : (program : String) ->
   SpawnOptions ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
-startUntil program opts deadline token = deferMap (mapErr (startErrorWith (launchPaths program opts))) (go 0)
+  Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (Process program))
+start program opts = deferMap (mapErr (startErrorWith (launchPaths program opts))) (go 0)
   where
     go looks =
       deferThen
-        (attempt (_ => match stop deadline token
-          Some True => deferPure (Ok (StartCancelled LaunchStopped))
-          Some False => deferPure (Ok (StartTimedOut LaunchStopped))
-          None => match submit program opts
-            Ok ticket => startPoll ticket deadline token
-            Err ProcessBusy | Err SubmissionQueueFull => deferThen
-              (parkFor (launchNap looks) deadline token [])
-              (_ => go (looks + 1))
-            Err err => deferPure (Err (StartRejected err))))
+        (attempt (_ => match submit program opts
+          Ok ticket => startPoll ticket
+          Err ProcessBusy | Err SubmissionQueueFull =>
+            deferThen (parkFor (launchNap looks) []) (_ => go (looks + 1))
+          Err err => deferPure (Err (StartRejected err))))
         identity
 
 -- [e] with [f] applied to the error it carries.
@@ -419,59 +380,53 @@ startErrorWith f (StartCleanupPending e ticket) =
   StartCleanupPending (f e) ticket
 
 startPoll : LaunchTicket p ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Exec p | e> (Result (StartError (LaunchTicket p)) (StartResult (Process p) (LaunchTicket p)))
-startPoll ticket deadline token =
-  onCancel (startPollFrom 0 ticket deadline token) (abandonLaunch 0 ticket)
+  Async <Clock, Exec p | e> (Result (StartError (LaunchTicket p)) (Process p))
+startPoll ticket = onCancel (startPollFrom 0 ticket) (abandonLaunch 0 ticket)
 
 -- Ends a launch whose task was cancelled while it waited for the child.  The
 -- task holds the only ticket, so nothing else could stop the child.
 -- `abortStart` answers `LaunchPending` until the child has been collected, and
 -- never `LaunchStarted` for a launch that had not handed over its process.
+-- An abort that fails is asked again, since the child is not collected until
+-- one succeeds, and given up after `abandonFailures` of them: a finalizer
+-- that never ends would hold its task, and everything waiting for that, for
+-- ever.  `failed` counts the failures alone, so a launch that was pending for
+-- long has as many tries left as any other.
 abandonLaunch : Int -> LaunchTicket p -> Async <Clock, Exec p | e> Unit
-abandonLaunch looks ticket =
+abandonLaunch failed ticket =
   deferThen
     (liftIO (_ => match abortStart ticket
-      Ok LaunchPending | Err ProcessBusy => deferThen
-        (sleep (launchNap looks))
-        (_ => abandonLaunch (looks + 1) ticket)
+      Ok LaunchPending | Err ProcessBusy =>
+        deferThen (sleep (millis 1)) (_ => abandonLaunch failed ticket)
+      Err _ if failed < abandonFailures =>
+        deferThen (sleep (millis 10)) (_ => abandonLaunch (failed + 1) ticket)
       _ => deferPure ()))
     identity
+
+-- How many failing aborts a launch is given, ten milliseconds apart: about
+-- five seconds.
+abandonFailures : Int
+abandonFailures = 500
 
 -- `startPoll` on look number `looks` at the launch.
 startPollFrom : Int ->
   LaunchTicket p ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Exec p | e> (Result (StartError (LaunchTicket p)) (StartResult (Process p) (LaunchTicket p)))
+  Async <Clock, Exec p | e> (Result (StartError (LaunchTicket p)) (Process p))
 -- The loop is this function and not a `where`-local one: a local function
 -- cannot carry a signature, and without one its effect row does not unify
 -- with the open row declared here.
 -- lint-disable-next-line rule-threaded-invariant
-startPollFrom looks ticket deadline token =
+startPollFrom looks ticket =
   deferThen
-    (attempt (_ => match stop deadline token
-      Some True => deferPure (Ok (StartCancelled (stopLaunch ticket)))
-      Some False => deferPure (Ok (StartTimedOut (stopLaunch ticket)))
-      None => match checkStart ticket
-        Ok (LaunchStarted p) => deferPure (Ok (Started p))
-        Ok LaunchPending | Err ProcessBusy => deferThen
-          (parkFor (launchNap looks) deadline token [])
-          (_ => startPollFrom (looks + 1) ticket deadline token)
-        Ok (LaunchFailed err) => deferPure (Err (StartRejected err))
-        Ok LaunchAborted => deferPure (Err (StartRejected LaunchCancelled))
-        Err err => deferPure (Err (StartCleanupPending err ticket))))
+    (attempt (_ => match checkStart ticket
+      Ok (LaunchStarted p) => deferPure (Ok p)
+      Ok LaunchPending | Err ProcessBusy => deferThen
+        (parkFor (launchNap looks) [])
+        (_ => startPollFrom (looks + 1) ticket)
+      Ok (LaunchFailed err) => deferPure (Err (StartRejected err))
+      Ok LaunchAborted => deferPure (Err (StartRejected LaunchCancelled))
+      Err err => deferPure (Err (StartCleanupPending err ticket))))
     identity
-
-stopLaunch : LaunchTicket p -> <Exec p> LaunchStop (LaunchTicket p)
-stopLaunch ticket = match abortStart ticket
-  Ok LaunchAborted => LaunchStopped
-  Ok (LaunchFailed err) => LaunchCleanupFailed err
-  Ok LaunchPending => LaunchCleanupPending ticket None
-  Ok (LaunchStarted _) => LaunchCleanupPending ticket None
-  Err ProcessBusy => LaunchCleanupPending ticket None
-  Err err => LaunchCleanupPending ticket (Some err)
 
 {- | How `terminateUntil` ended.
 
@@ -497,9 +452,9 @@ public export data StopResult =
    the kill ended is still `Killed`.
 
    `KillTimedOut` leaves the process running and undisposed, since a kill
-   is not always immediate. There is no `CancelToken`: a stop is cleanup,
-   and is not itself cancelled, by a token or with the task that asked for
-   it. A child started with `process.OwnGroup`
+   is not always immediate. A stop is cleanup, and is not itself cut with
+   the task that asked for it: its limits are its own. A child started with
+   `process.OwnGroup`
    takes its group with it. A signal or wait that fails is an `Err`, and so
    is stopping a child that has already been collected. -}
 export
@@ -549,14 +504,8 @@ killSettle = millis 1000
 
 settleExit : Process p ->
   Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
-settleExit p = deferThen
-  (Deadline.after killSettle)
-  (settle => deferThen
-    (waitBounded p settle [] CancelToken.never)
-    (waited => match waited
-      Ok (ChildExited status) => deferPure (Ok (Some status))
-      Ok _ => deferPure (Ok None)
-      Err err => deferPure (Err err)))
+settleExit p =
+  deferThen (Deadline.after killSettle) (settle => waitBounded p [settle])
 
 stopStage : Process p ->
   ProcessSignal ->
@@ -572,8 +521,8 @@ stopStage p sig mkDeadline limits done unfinished = deferThen
     Ok _ => deferThen
       mkDeadline
       (waitOn => deferThen
-        (waitBounded p waitOn limits CancelToken.never)
+        (waitBounded p (waitOn :: limits))
         (waited => match waited
-          Ok (ChildExited status) => deferPure (Ok (done status))
-          Ok _ => unfinished
+          Ok (Some status) => deferPure (Ok (done status))
+          Ok None => unfinished
           Err err => deferPure (Err err))))

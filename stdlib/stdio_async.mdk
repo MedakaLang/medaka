@@ -3,9 +3,19 @@
 
    Use it for a program that speaks a byte protocol with whatever started
    it, such as a server driven over its standard streams. `open` takes the
-   two streams, `readUntil` and `writeUntil` move bytes with a `Deadline`
-   of the `async.deadline` module and a `CancelToken` of the
-   `async.cancel_token` module, and `release` gives the streams back.
+   two streams, `read` and `write` move bytes, `writeAll` writes a whole
+   message, and `release` gives the streams back.
+
+   No operation here has a time limit of its own. Put `async.timeout` or
+   `async.until` around one to bound it. A `read` that the task of the
+   limit runs itself, and that is cut, has consumed nothing, and a `write`
+   has written nothing. The limit also comes first when it is found
+   together with the bytes. An operation written directly under one limit
+   tries once before the limit can cut it, also when the limit was reached
+   before it began; under two limits, one around the other, there is no
+   such try once the outer one is reached. A read that has answered has
+   consumed its bytes, also when an `async.race` or a limit that cuts a
+   scope then drops the answer.
 
    While the channel is open, the protocol has standard output to itself.
    Anything else the program prints, with `println` for example, goes to
@@ -22,20 +32,18 @@
    one after that ends it at once, and SIGKILL always does. A signal that was
    ignored when the channel was opened stays ignored. A program that is not
    reading does not notice the request, not even one that waits in
-   `writeUntil`.
+   `write`.
 
    This works only in a program built with `medaka build`. -}
 
 import async.{
   Async, Wait, liftIO, attempt, awaitAny, checkpoint, waitRead, waitWrite, yield
 }
-import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B
 import runtime.{StdioToken}
 import time.duration.{millis}
-import process_async.{ReadResult(..), WriteResult(..)}
 
 {- | An open channel over the program's standard input and output, from
    `open`. A program holds at most one at a time. -}
@@ -66,19 +74,11 @@ decodeError (kind, errno, message) = match kind
   5 => StdioUnsupported message
   _ => StdioFailed errno message
 
-stop : Deadline -> CancelToken -> <Clock | e> Option Bool
-stop deadline token = match CancelToken.isCancelledNow token
-  True => Some True
-  False => if Deadline.expiredNow deadline then Some False else None
-
-park : Deadline ->
-  CancelToken ->
-  List (Wait <Clock | e>) ->
-  Async <Clock | e> Unit
-park deadline token extra = deferThen (Deadline.after (millis 10)) (tick =>
-  awaitAny
-    ([Deadline.wait deadline, CancelToken.wait token, Deadline.wait tick]
-      ++ extra))
+-- Parks until one of `extra` is ready or a tick has passed: a request to
+-- terminate makes no descriptor ready, and a parked read has to see it.
+park : List (Wait <Clock | e>) -> Async <Clock | e> Unit
+park extra = deferThen (Deadline.after (millis 10)) (tick =>
+  awaitAny (Deadline.wait tick :: extra))
 
 {- | Opens the channel, taking over the program's standard input and
    output until `release`.
@@ -117,49 +117,71 @@ release (Stdio token _ _) = match stdioReleaseRaw token
 {- | Reads one chunk of at most `limit` bytes, parking until some arrive.
 
    The result is whatever one read delivers, not a whole message: call it
-   again for more. `limit` must be from 1 to 4096. When the token is
-   cancelled, the deadline has passed and bytes are ready all at once,
-   cancellation is reported first, then the deadline. -}
+   again for more. No bytes at all means end of input. `limit` must be from
+   1 to 4096. A read that is cut has consumed nothing. -}
 export
-readUntil : Stdio ->
-  Int ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Stdin | e> (Result StdioError ReadResult)
+read : Stdio -> Int -> Async <Clock, Stdin | e> (Result StdioError Bytes)
 -- The loop is this function and not a `where`-local one: a local function
 -- cannot carry a signature, and without one its effect row does not unify
 -- with the open row declared here.
 -- lint-disable-next-line rule-threaded-invariant
-readUntil (stdio@(Stdio token inFd _)) limit deadline cancelToken =
+read (stdio@(Stdio token inFd _)) limit =
   deferThen
-    (attempt (_ => match stop deadline cancelToken
-      Some True => deferPure (Ok ReadCancelled)
-      Some False => deferPure (Ok ReadTimedOut)
-      None => match stdioTryReadRaw token limit
-        Ok (Some block) =>
-          let bytes = adoptByteBlockUnsafe block
-          deferPure
-            (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
-        Ok None => deferThen (park deadline cancelToken [waitRead inFd]) (_ =>
-          readUntil stdio limit deadline cancelToken)
+    (attempt (_ => match stdioTryReadRaw token limit
+      Ok (Some block) => deferPure (Ok (adoptByteBlockUnsafe block))
+      Ok None => deferThen (park [waitRead inFd]) (_ => read stdio limit)
+      Err err => deferPure (Err (decodeError err))))
+    identity
+
+{- | Writes as much of `bytes` as standard output takes at once, at most
+   4096 bytes, parking until it takes some.
+
+   The result is the number of bytes written, which may be fewer than
+   given; `writeAll` is the form that writes everything. A write that is
+   cut has written nothing. -}
+export
+write : Stdio -> Bytes -> Async <Clock, Stdout | e> (Result StdioError Int)
+write stdio bytes = writeSome 0 stdio bytes
+
+-- `write` of the bytes from `offset` on.
+writeSome : Int ->
+  Stdio ->
+  Bytes ->
+  Async <Clock, Stdout | e> (Result StdioError Int)
+-- The loop is this function and not a `where`-local one: a local function
+-- cannot carry a signature, and without one its effect row does not unify
+-- with the open row declared here.
+-- lint-disable-next-line rule-threaded-invariant
+writeSome offset (stdio@(Stdio token _ outFd)) bytes =
+  deferThen
+    (attempt (_ =>
+      if offset >= B.length bytes then
+        deferPure (Ok 0)
+      else match (stdioTryWriteRaw
+        token
+        (lendByteBlockUnsafe bytes)
+        offset
+        (min 4096 (B.length bytes - offset)))
+        Ok (Some n) => deferPure (Ok n)
+        Ok None =>
+          deferThen (park [waitWrite outFd]) (_ => writeSome offset stdio bytes)
         Err err => deferPure (Err (decodeError err))))
     identity
 
 {- | Writes all of `bytes`, parking whenever standard output is full.
 
-   Every result carries the number of bytes written so far, and so does a
-   failure, in the second half of its `Err`. To resume after a write that
-   stopped early, write the rest of `bytes`, from that count on. A write
-   that has put every byte out answers that it finished, whatever has become
-   of its deadline and its token by then. -}
+   A failed write reports how many bytes had gone out, in the second half
+   of its `Err`. A write that has put every byte out answers `Ok`, also
+   when the task was cancelled while the last of them went.
+
+   A write that is cut part of the way has put some of the bytes out, and
+   nothing says how many: the other side holds part of a message. A caller
+   that has to know writes with `write` in a loop of its own and counts. -}
 export
-writeUntil : Stdio ->
+writeAll : Stdio ->
   Bytes ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)
-writeUntil stdio bytes deadline cancelToken =
-  checkpoint (writeFrom 0 stdio bytes deadline cancelToken)
+  Async <Clock, Stdout | e> (Result (StdioError, Int) Unit)
+writeAll stdio bytes = checkpoint (writeFrom 0 stdio bytes)
 
 -- `rest`, the rest of a write, after a turn for the other tasks.  While
 -- there is more to write the turn is a `yield`, where a cancelled task ends.
@@ -170,45 +192,22 @@ turnWhen : Bool -> Async e a -> Async e a
 turnWhen True rest = deferThen yield (_ => rest)
 turnWhen False rest = deferThen (liftIO (_ => ())) (_ => rest)
 
--- A look of a write: an `attempt` while there is more to write, so that a
--- cancelled task writes no further chunk, and a plain call once the whole
--- message has gone out, which only answers.  It answers without asking the
--- deadline or the token, which a finalizer of the task's own cancellation may
--- have cancelled in the turns before it.
-lookWhen : Bool -> (Unit -> <e> a) -> Async e a
-lookWhen more act = if more then attempt act else liftIO act
-
--- `writeUntil` with the first `offset` bytes already written.
+-- `writeAll` with the first `offset` bytes already written.
 writeFrom : Int ->
   Stdio ->
   Bytes ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)
+  Async <Clock, Stdout | e> (Result (StdioError, Int) Unit)
 -- The loop is this function and not a `where`-local one: a local function
 -- cannot carry a signature, and without one its effect row does not unify
 -- with the open row declared here.
 -- lint-disable-next-line rule-threaded-invariant
-writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
-  deferThen
-    (lookWhen (offset < B.length bytes) (_ =>
-      if offset == B.length bytes then
-        deferPure (Ok (Written offset))
-      else match stop deadline cancelToken
-        Some True => deferPure (Ok (WriteCancelled offset))
-        Some False => deferPure (Ok (WriteTimedOut offset))
-        None =>
-          match (stdioTryWriteRaw
-            token
-            (lendByteBlockUnsafe bytes)
-            offset
-            (min 4096 (B.length bytes - offset)))
-            Ok (Some n) =>
-              turnWhen
-                (offset + n < B.length bytes)
-                (writeFrom (offset + n) stdio bytes deadline cancelToken)
-            Ok None => deferThen
-              (park deadline cancelToken [waitWrite outFd])
-              (_ => writeFrom offset stdio bytes deadline cancelToken)
-            Err err => deferPure (Err (decodeError err, offset))))
-    identity
+writeFrom offset stdio bytes =
+  if offset >= B.length bytes then
+    deferPure (Ok ())
+  else
+    deferThen (writeSome offset stdio bytes) (wrote => match wrote
+      Ok n =>
+        turnWhen
+          (offset + n < B.length bytes)
+          (writeFrom (offset + n) stdio bytes)
+      Err err => deferPure (Err (err, offset)))

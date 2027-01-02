@@ -1,4 +1,4 @@
-import async.{run, sleep}
+import async.{run, sleep, until}
 import async.scope.{Scope, scope}
 import async.cancel_token
 import async.deadline
@@ -6,9 +6,7 @@ import process.{
   rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   dispose
 }
-import process_async.{
-  startUntil, waitUntil, StartResult(..), LaunchStop(..), WaitResult(..)
-}
+import process_async.{start, wait}
 import time.duration.{millis}
 
 options : SpawnOptions
@@ -26,6 +24,7 @@ main =
   let mode = getEnv "CONTENTION_MODE"
   let deadline =
     run (Deadline.after (millis (if mode == Some "expiry" then 100 else 3000)))
+  let launch = until (Deadline.wait deadline) (start "/bin/true" options)
   let task =
     if mode == Some "cancel" then
       scope (owner => defer
@@ -33,20 +32,21 @@ main =
         Scope.spawn
           owner
           (deferThen (sleep (millis 50)) (_ => CancelToken.cancel token))
-        startUntil "/bin/true" options deadline token)
+        until (CancelToken.wait token) launch)
     else
-      startUntil "/bin/true" options deadline CancelToken.never
+      until (CancelToken.wait CancelToken.never) launch
+  -- `None` is a launch that was cancelled, `Some None` one that ran out of time.
   let result = run task
   let passed = match result
-    Ok (Started p) =>
-      let status = run (waitUntil p deadline CancelToken.never)
+    Some (Some (Ok p)) =>
+      let status = run (until (Deadline.wait deadline) (wait p))
       let closed = dispose p
       mode == Some "eventual"
         && (match (status, closed)
-          (Ok (ChildExited (Exited 0)), Ok _) => True
+          (Some (Ok (Exited 0)), Ok _) => True
           _ => False)
-    Ok (StartTimedOut LaunchStopped) => mode == Some "expiry"
-    Ok (StartCancelled LaunchStopped) => mode == Some "cancel"
+    Some None => mode == Some "expiry"
+    None => mode == Some "cancel"
     _ => False
   if passed then
     println "contention outcome passed"

@@ -1,12 +1,11 @@
-import async.{run, sleep, liftIO}
+import async.{run, sleep, liftIO, until}
 import async.scope.{Scope, scope}
-import async.cancel_token
 import async.deadline
 import process.{
   rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..),
   OutputStream(..), pollExit, dispose
 }
-import process_async.{startUntil, readUntil, StartResult(..)}
+import process_async.{start, read}
 import time.duration.{millis}
 
 options : SpawnOptions
@@ -22,9 +21,9 @@ options = SpawnOptions {
 
 main =
   let deadline = run (Deadline.after (millis 5000))
-  let started = run (startUntil "/bin/sh" options deadline CancelToken.never)
+  let started = run (until (Deadline.wait deadline) (start "/bin/sh" options))
   let passed = match started
-    Ok (Started p) =>
+    Some (Ok p) =>
       let disposed = Ref False
       let control = deferThen (sleep (millis 20)) (_ => liftIO (_ =>
         sleepMs 200
@@ -34,10 +33,10 @@ main =
           (Ok (Some _), Ok _) => True
           _ => False))
       let reading = scope (owner => deferThen (Scope.spawn owner control) (_ =>
-        readUntil p ChildStdout 100 deadline CancelToken.never))
+        until (Deadline.wait deadline) (read p ChildStdout 100)))
       let outcome = run reading
       match outcome
-        Err ProcessClosed => !disposed
+        Some (Err ProcessClosed) => !disposed
         _ => False
     _ => False
   if passed then

@@ -97,18 +97,13 @@ reported before any child exists.
 Here a program starts `tr`, sends it a line, and reads the translation back:
 
 ```medaka
-import async.{Async, liftIO}
-import async.cancel_token.{CancelToken}
-import async.deadline.{Deadline}
+import async.{Async, liftIO, timeout}
 import bytes as B
 import process.{
   ExitStatus(..), GroupChoice(..), OutputStream(..), PipeChoice(..),
   SpawnOptions(..), closeStdin, dispose, rootDir, start
 }
-import process_async.{
-  ReadResult(..), WaitResult(..), WriteResult(..), readUntil, waitUntil,
-  writeUntil
-}
+import process_async.{read, wait, writeAll}
 import time.duration.{seconds}
 
 say : String -> Async <Stdout | e> Unit
@@ -131,52 +126,55 @@ describe (Signalled sig _) = "killed by signal \{sig}"
 
 converse : Process p -> Async <Clock, Exec p, Stdout | e> Unit
 converse child = defer
-  deadline <- Deadline.after (seconds 5)
-  token <- CancelToken.new ()
-  wrote <- writeUntil child (B.encodeUtf8 "hello, child") deadline token
+  wrote <- writeAll child (B.encodeUtf8 "hello, child")
   match wrote
-    Ok (Written n) => say "wrote \{n} bytes"
-    _ => say "write did not finish"
+    Ok _ => say "wrote it all"
+    Err (_, n) => say "write failed after \{n} bytes"
   liftIO (_ => bestEffort "the child may have exited" (closeStdin child))
-  got <- readUntil child ChildStdout 4096 deadline token
+  got <- read child ChildStdout 4096
   match got
-    Ok (Read bytes) => say (optionOr "(not text)" (B.decodeUtf8 bytes))
-    Ok EndOfStream => say "no output"
-    _ => say "read did not finish"
-  ended <- waitUntil child deadline token
+    Ok bytes if B.length bytes == 0 => say "no output"
+    Ok bytes => say (optionOr "(not text)" (B.decodeUtf8 bytes))
+    Err _ => say "read failed"
+  ended <- wait child
   match ended
-    Ok (ChildExited status) => say (describe status)
-    _ => say "the child is still running"
-  liftIO (_ => bestEffort "nothing to do if it fails" (dispose child))
+    Ok status => say (describe status)
+    Err _ => say "wait failed"
 
 main : Async <Clock, Exec "/usr/bin/tr", Stdout> Unit
 main = defer
   started <- liftIO (_ => start "/usr/bin/tr" options)
   match started
-    Ok child => converse child
     Err _ => say "could not start tr"
+    Ok child => defer
+      finished <- timeout (seconds 5) (converse child)
+      match finished
+        Some _ => deferPure ()
+        None => say "the child took too long"
+      liftIO (_ => bestEffort "nothing to do if it fails" (dispose child))
 ```
 
 ```
 $ medaka build upper.mdk -o upper
 built upper.mdk -> upper
 $ ./upper
-wrote 12 bytes
+wrote it all
 HELLO, CHILD
 exited with 0
 ```
 
 `converse` is the whole life of a child, in the order it usually goes.
 
-1. **Write.** `writeUntil` sends all of the bytes to the child's standard input,
+1. **Write.** `writeAll` sends all of the bytes to the child's standard input,
    parking whenever the pipe is full.
 2. **Close its input.** `tr` reads until end of input, and it only sees that when
    the pipe is closed. Forgetting `closeStdin` is the usual reason a child
    appears to hang.
-3. **Read.** `readUntil` parks until the child has written something and returns
+3. **Read.** `read` parks until the child has written something and returns
    one chunk, up to the limit given. It is one read, not the whole output. A
-   child that prints a lot is read in a loop that ends at `EndOfStream`.
-4. **Wait.** `waitUntil` parks until the child has exited and gives its status.
+   child that prints a lot is read in a loop that ends at a read of no bytes,
+   which is the end of the stream.
+4. **Wait.** `wait` parks until the child has exited and gives its status.
 5. **Dispose.** `dispose` releases the handle and closes what is left of the
    pipes.
 
@@ -186,33 +184,49 @@ has exited, which is why it comes after the wait. The two `bestEffort` calls say
 that the program has nothing better to do if closing or disposing fails, and
 state the reason, as the prelude asks of anyone discarding a `Result`.
 
-## Deadlines and cancellation
+## Limits and cancellation
 
-Every waiting operation takes two extra arguments, and they are how a program
-stays in control of a child that misbehaves.
+None of these operations has a time limit of its own. A limit is put around
+them, with `timeout` and `until` from the first chapter, and that is how a
+program stays in control of a child that misbehaves.
 
-A `Deadline` is a point in time, made with `Deadline.after`. The example makes
-one, five seconds out, and passes it to all three operations. It is not five
-seconds for each. A deadline does not start over, so the whole conversation has
-five seconds, however the time is divided between writing, reading and waiting.
-`Deadline` comes from the `async.deadline` module.
+The example puts one `timeout` of five seconds around the whole of `converse`.
+It is not five seconds for each operation: the conversation has five seconds,
+however the time is divided between writing, reading and waiting. When the
+time is up, the task is cut at whichever operation it is parked in, `timeout`
+answers `None`, and the program goes on from there. `until` is the same with a
+wait of the program's choosing in place of the clock, which is how a "stop"
+request from elsewhere reaches a task that is parked on a read.
 
-A `CancelToken` is a flag that stops operations from outside. It comes from the
-`async.cancel_token` module and is made with `CancelToken.new`. Any task holding
-the token can call `CancelToken.cancel` on it, and every operation that was given
-the token stops, unless it has done all it was asked: a write whose last byte
-has gone out answers that it finished. One token shared by all of a child's operations is how a "stop" request
-from elsewhere in the program reaches a task that is parked on a read.
+An operation that is cut has not happened. A `read` has consumed nothing, so
+the bytes are still in the pipe for the next read. A `write` has written
+nothing. A `wait` leaves the child running. A `start` that is cut aborts its
+launch before the task ends. When the limit and the thing waited for arrive
+together, the limit comes first.
 
-An operation that is stopped says so in its result. A read returns
-`ReadTimedOut` or `ReadCancelled` in place of `Read`. A write returns
-`WriteTimedOut` or `WriteCancelled`, each with the number of bytes that had
-already gone out, so the caller knows where it stopped. These are `Ok` results,
-since nothing went wrong with the child. `Err` is kept for failures of the
-operation itself.
+That is true of an operation the limited task runs itself. An operation that
+has answered has happened, whatever becomes of the answer. `race` drops the
+answers of the tasks that lose, and a limit that cuts a scope drops what a
+task of the scope had answered. Bytes read there are gone, and a child
+started there runs on with nobody holding it. So a child that is started
+inside a `race` or a scope is held with `bracket` from the first chapter,
+`bracket (start program options) stop use`: once the start has answered,
+`stop` runs whatever cuts the task afterwards.
 
-When a deadline has passed and the token is cancelled at the same moment,
-cancellation is the one reported.
+Two operations are several steps, and a cut between two of them loses what the
+earlier steps did. `writeAll` cut part of the way has put some bytes out and
+nothing says how many, so the child holds part of a message. A program that
+has to know writes with `write`, which sends one piece and answers how much,
+in a loop of its own, and keeps the count in a `Ref`, since a loop that is cut
+answers nothing either. `drain`, which reads a stream to its end, loses what it
+had read. To keep what a child wrote before a limit, put the limit on the
+`wait`, stop the child when it passes, and let the drains run to the end of
+their streams.
+
+Whatever happens, the child still has to be stopped and disposed of. Code
+after a cut operation in the same `timeout` does not run, which is why the
+example disposes of the child outside it. A child that may still be running
+is stopped first, as the next section shows.
 
 ## Stopping a child
 
@@ -292,12 +306,12 @@ other, neither moves.
 
 The conversation above avoids this by being small. For a child that takes a
 large input and produces a large output, do the two jobs in separate tasks: one
-writes and then closes the input, the other reads until `EndOfStream`. Each
-parks when its pipe is not ready, and the other runs. `concurrent` from the
+writes and then closes the input, the other reads until the end of the stream.
+Each parks when its pipe is not ready, and the other runs. `concurrent` from the
 first chapter starts both and waits for both.
 
-The deadline is the backstop. An exchange that does stall ends with a timed-out
-result instead of a program that never returns.
+A `timeout` around the two is the backstop. An exchange that does stall ends
+with `None` instead of a program that never returns.
 
 ## Many children, a few at a time
 
@@ -310,15 +324,12 @@ ended:
 
 ```medaka
 import async.{Async, concurrentAtMost, liftIO}
-import async.cancel_token.{CancelToken}
-import async.deadline.{Deadline}
 import list.{zip}
 import process.{
   ExitStatus(..), GroupChoice(..), PipeChoice(..), SpawnOptions(..), dispose,
   rootDir
 }
-import process_async.{StartResult(..), WaitResult(..), startUntil, waitUntil}
-import time.duration.{seconds}
+import process_async.{start, wait}
 
 shell : String -> SpawnOptions
 shell script = SpawnOptions {
@@ -331,22 +342,20 @@ shell script = SpawnOptions {
   group = SameGroup,
 }
 
-describe : Result e WaitResult -> String
-describe (Ok (ChildExited (Exited code))) = "exit \{code}"
-describe (Ok (ChildExited (Signalled sig _))) = "signal \{sig}"
-describe _ = "not finished"
+describe : Result e ExitStatus -> String
+describe (Ok (Exited code)) = "exit \{code}"
+describe (Ok (Signalled sig _)) = "signal \{sig}"
+describe (Err _) = "not finished"
 
 statusOf : String -> Async <Clock, Exec "/bin/sh" | e> String
 statusOf script = defer
-  deadline <- Deadline.after (seconds 10)
-  token <- CancelToken.new ()
-  started <- startUntil "/bin/sh" (shell script) deadline token
+  started <- start "/bin/sh" (shell script)
   match started
-    Ok (Started child) => defer
-      ended <- waitUntil child deadline token
+    Ok child => defer
+      ended <- wait child
       liftIO (_ => bestEffort "nothing to do if it fails" (dispose child))
       deferPure (describe ended)
-    _ => deferPure "did not start"
+    Err _ => deferPure "did not start"
 
 main : Async <Clock, Exec "/bin/sh", Stdout> Unit
 main = defer
@@ -388,13 +397,12 @@ Two things in the program are there for reasons the compiler will not volunteer.
   that also performs `Stderr`: the check reports `effect index mismatch`. Written
   as `Async <Clock, Exec "/bin/sh" | e> String`, `statusOf` fits under any program
   that performs at least those effects.
-- **Import only the types you use from `process` and `process_async`.** Both
-  modules define a constructor called `Read`. A module that imports both
-  constructors, with `ProcessOperation(..)` and `ReadResult(..)`, is told at each
-  use of `Read` that it is `` brought into scope by both `process` and `process_async` ``,
-  and writing the module name in front, `P.Read`, does not settle it. Import the
-  types the program matches on by name, as the program above does, and leave a
-  module's constructors out of the import when only the other module's are used.
+- **Import `start` from one module.** `process` and `process_async` both export
+  a `start`: the first holds the whole program until the child is running,
+  the second parks only its task meanwhile. The conversation above imports the one of
+  `process`, this program the one of `process_async`. A module that needs both
+  imports one of the modules whole, `import process as P`, and writes
+  `P.start`.
 
 ## The row names the program
 

@@ -2,7 +2,7 @@
 `process` and `process_async`; every `open` happens in a compiled child,
 because the native test runner's transcript is its own stdout. -}
 
-import async.{Async, run, concurrent, liftIO}
+import async.{Async, run, concurrent, liftIO, timeout, until}
 import bytes.{
   Bytes, concat, decodeUtf8Lossy, drop, encodeUtf8, fromArrayAssumeByteDomain,
   take
@@ -13,12 +13,8 @@ import process.{
   rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
   ExitStatus(..), ProcessSignal(..), closeStdin, dispose, pid, signal
 }
-import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
-import process_async.{
-  ReadResult(..), WriteResult(..), StartResult(..), readUntil, startUntil,
-  waitUntil, writeUntil, WaitResult(..)
-}
+import process_async.{read, start, wait, writeAll}
 import string.{contains, lines, startsWith, stripPrefix}
 import int
 import string as S
@@ -90,13 +86,11 @@ collectFrom : Process p ->
 collectFrom p stream idleMs start = go start
   where
     go acc = deferThen
-      (Deadline.after (millis idleMs))
-      (deadline => deferThen
-        (readUntil p stream chunkSize deadline CancelToken.never)
-        (r => match r
-          Ok (Read b) => go (b :: acc)
-          Ok EndOfStream => deferPure (concat (reverse acc), True)
-          _ => deferPure (concat (reverse acc), False)))
+      (timeout (millis idleMs) (read p stream chunkSize))
+      (r => match r
+        Some (Ok b) if B.length b == 0 => deferPure (concat (reverse acc), True)
+        Some (Ok b) => go (b :: acc)
+        _ => deferPure (concat (reverse acc), False))
 
 -- Reads `stream` until the accumulated text has a line starting with `prefix`
 -- (returned whole) or 15 s pass.
@@ -121,19 +115,17 @@ awaitLineGo p stream prefix deadline start = go start
       match find (startsWith prefix) (lines (decodeUtf8Lossy seen))
         Some line => deferPure (Some line, seen)
         None => deferThen
-          (readUntil p stream chunkSize deadline CancelToken.never)
+          (until (Deadline.wait deadline) (read p stream chunkSize))
           (r => match r
-            Ok (Read b) => go (b :: acc)
+            Some (Ok b) if B.length b > 0 => go (b :: acc)
             _ => deferPure (None, seen))
 
 send : Process p -> Bytes -> Async <Clock, Exec p> Bool
 send p bytes = deferThen
-  (Deadline.after (millis opDeadlineMs))
-  (deadline => deferThen
-    (writeUntil p bytes deadline CancelToken.never)
-    (r => match r
-      Ok (Written n) => deferPure (n == B.length bytes)
-      _ => deferPure False))
+  (timeout (millis opDeadlineMs) (writeAll p bytes))
+  (r => match r
+    Some (Ok _) => deferPure True
+    _ => deferPure False)
 
 sendAll : Process p -> List Bytes -> Async <Clock, Exec p> Bool
 sendAll _ [] = deferPure True
@@ -148,14 +140,14 @@ withChild : (binary : String) ->
   <Exec binary, Clock | e> Result String (a, ExitStatus)
 withChild binary argv body =
   let deadline = run (Deadline.after (millis 20000))
-  match run (startUntil binary (options argv) deadline CancelToken.never)
-    Ok (Started p) =>
+  match run (until (Deadline.wait deadline) (start binary (options argv)))
+    Some (Ok p) =>
       let result = body p
       bestEffort "the child may already have closed its stdin" (closeStdin p)
-      let exited = run (waitUntil p deadline CancelToken.never)
+      let exited = run (until (Deadline.wait deadline) (wait p))
       bestEffort "the exit status above is the verdict" (dispose p)
       match exited
-        Ok (ChildExited status) => Ok (result, status)
+        Some (Ok status) => Ok (result, status)
         _ => Err "child did not exit in time"
     _ => Err "could not start \{binary}"
 
@@ -435,18 +427,24 @@ edgeNames = [
 ]
 
 test "cancel, expiry, tie, invalid limit, busy and closed are reported" = withScratchDir
-  (dir => expectAll [
-    buildChild dir "chan",
-    match withChild "\{dir}/chan" ["edges"] stderrText
-      Err e => fail e
-      Ok (err, status) =>
-        expectAll
-          ([expectEqual 0 (exitCode status), expectDone err]
-            ++ map
-              (name => expectEqual 1 (countLines "\{name}=ok" err))
-              edgeNames
-            ++ [expectFalse (contains "=FAIL" err)]),
-  ])
+  (dir => expectAll
+    [
+      buildChild dir "chan",
+      match withChild "\{dir}/chan" ["edges"] bothStreams
+        Err e => fail e
+        Ok ((out, err), status) =>
+          expectAll
+            ([
+                expectEqual 0 (exitCode status),
+                expectDone err,
+                -- the pre-cancelled and the expired write each made their one try
+                expectEqual "ab" (decodeUtf8Lossy out),
+              ]
+              ++ map
+                (name => expectEqual 1 (countLines "\{name}=ok" err))
+                edgeNames
+              ++ [expectFalse (contains "=FAIL" err)]),
+    ])
 
 expectStray : String ->
   String ->
@@ -484,7 +482,7 @@ test "legacy println reaches stdout again after release" = withScratchDir
       ],
   ])
 
-test "writeUntil is refused without a Stdout grant and accepted with one" = expectAll
+test "writeAll is refused without a Stdout grant and accepted with one" = expectAll
   [
     expectSpawnFails
       (underRoot "medaka")
@@ -591,7 +589,7 @@ test "a write begun by a cancelled task puts nothing on standard output" = withS
     buildChild dir "cancelled",
     expectCancelled "\{dir}/cancelled" "write" "" "kept" [
       "cancelled-write-did-not-start", "cancelled-empty-write-did-not-start",
-      "later-write-sent"
+      "cancelled-empty-write-all-did-not-start", "later-write-sent"
     ],
   ])
 
