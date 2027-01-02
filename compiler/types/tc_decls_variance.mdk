@@ -18,7 +18,9 @@
 import types.tc_goals.{Predicate(..)}
 import types.tc_types.{ModuleCtx}
 import types.tc_param_kinds.{padAnns}
-import types.tc_decl_envs.{Polarity(..), DeclEnvModule, PolarityTable}
+import types.tc_decl_envs.{
+  Polarity(..), DeclEnvModule, PolarityIndex, PolarityTable
+}
 import types.tc_slot_variance.{builtinPolarities, polarityAt, polMul}
 import types.tc_mono.{tyAppSpine}
 import types.tc_env.{declEnvVisibleTo, ifaceTabKey, tyTabKey}
@@ -50,7 +52,9 @@ import support.util.{
 import list.{indexed, sortOn}
 import types.invocation_basis.{
   extendPolarityTable,
-  paramPolaritiesIn,
+  indexPolarities,
+  indexPolarity,
+  paramPolaritiesByName,
   pushPolarityEntries,
 }
 import support.scc.{tarjanSCCs}
@@ -81,7 +85,7 @@ declEnvPolarityChain : List DeclEnvModule ->
   (PolarityTable, OrdMap PolarityTable)
 declEnvPolarityChain [] s = s
 declEnvPolarityChain (m :: rest) (before, pm) =
-  let entries = declEnvRowPolarityEntries (m.demOrd + 1) m (fst before)
+  let entries = declEnvRowPolarityEntries (m.demOrd + 1) m (snd before)
   declEnvPolarityChain rest (
     extendPolarityTable entries before,
     omInsert m.demId before pm,
@@ -108,7 +112,7 @@ declEnvPolarityChain (m :: rest) (before, pm) =
 -- later row composes against.)
 declEnvRowPolarityEntries : Int ->
   DeclEnvModule ->
-  List (TabKey, List Polarity) ->
+  PolarityIndex ->
   List (TabKey, List Polarity)
 declEnvRowPolarityEntries cur m tab
   | declEnvVisibleTo cur m.demOrd False =
@@ -172,17 +176,15 @@ tabKeyIndexHas index key = match omLookup (tabKeyName key) index
 -- (#1119) exists to close, reachable by reordering two declarations.  Both the
 -- write-channel (`Ref`) and the contravariant-domain shapes reproduced it.
 --
--- The fix: re-run the pass over its OWN previous output until nothing moves,
--- starting every declaration in [ds] at "no occurrence yet" (`PPhantom`), the
--- bottom of the order `PPhantom` < {`PCo`, `PContra`} < `PInv`.  Each round
--- starts from `prev ++ base`, so every decl in [ds] reads the previous round's
--- verdict for every OTHER decl in the same scope regardless of declaration
--- order, while the in-pass prepend still lets the fresher in-round value win.
+-- The fix: every declaration in [ds] starts at "no occurrence yet" (`PPhantom`), the
+-- bottom of the order `PPhantom` < {`PCo`, `PContra`} < `PInv`, and a
+-- declaration is computed again whenever a row it reads has moved
+-- (`settlePolarities`), until none moves.
 --
 -- Sign composition (`polMul`) and the join (`polJoin`) are monotone in that
 -- order, and `PPhantom` absorbs under composition, so from the bottom every
 -- round can only move an entry UP a lattice of height three: the iteration
--- converges, and to the least fixpoint.  `data A x = MkA (B x -> Int)` over
+-- converges, and to the least fixpoint, in whatever order the rows are computed.  `data A x = MkA (B x -> Int)` over
 -- `data B y = MkB (y -> Int)` reads `x` as `PPhantom` on round one (B's slot
 -- has no occurrence yet) and `PCo` on round two: two flips, the correct
 -- answer, with no round in between that said otherwise.  Starting a
@@ -193,33 +195,37 @@ tabKeyIndexHas index key = match omLookup (tabKeyName key) index
 -- below is a bound the monotone iteration cannot reach; were it reached, every
 -- entry is published invariant rather than guessed.
 export
-declEnvPolarityEntriesFix : List (TabKey, List Polarity) ->
+declEnvPolarityEntriesFix : PolarityIndex ->
   List Decl ->
   List (TabKey, List Polarity)
 declEnvPolarityEntriesFix base ds =
   let ordered = polarityDependencyOrder ds
-  let odecls = map snd ordered
-  let first = declEnvPolarityEntries base odecls
+  let first = declEnvPolarityEntries base ordered
   let bottom = map (e => (fst e, map (_ => PPhantom) (snd e))) first
   let height = 3 * fold (n e => n + listLen (snd e)) 0 first + 3
-  let settled = declEnvPolarityFixGo base odecls height bottom
-  map snd (sortOn fst (zipL (map fst ordered) settled))
+  let start = indexPolarities bottom base
+  let settled = settlePolarities (polarityReaders ordered) height start ordered
+  map
+    (key => (
+      key,
+      match settled
+        Some index => optionOr [] (paramPolaritiesByName index key)
+        None => map (_ => PInv) (optionOr [] (paramPolaritiesByName start key)),
+    ))
+    (declPolarityKeys ds)
 
--- The declarations of [ds] that carry a polarity row, each tagged with its
--- position among them, reordered so a declaration comes after the types it
--- names (a cycle keeps its members together).  A round reads the previous
--- round's rows for everything declared later, so a wrapper chain declared
--- top-down needs one round per link in source order and one in this order.
-polarityDependencyOrder : List Decl -> List (Int, Decl)
+-- The declarations of [ds] that carry a polarity row, reordered so a
+-- declaration comes after the types it names (a cycle keeps its members
+-- together): what no cycle reaches has its final row after one sweep.
+polarityDependencyOrder : List Decl -> List Decl
 polarityDependencyOrder ds =
-  let named =
-    filterList (ide => isSome (polarityDeclInfo (snd ide))) (indexed ds)
-  let names = map (ide => fst (polarityDeclNames (snd ide))) named
+  let named = filterList (d => isSome (polarityDeclInfo d)) ds
+  let names = map (d => fst (polarityDeclNames d)) named
   let known = omFromNames names omEmpty
   let adj =
     fold
-      (acc ide =>
-        let (head, used) = polarityDeclNames (snd ide)
+      (acc d =>
+        let (head, used) = polarityDeclNames d
         omInsert
           head
           (filterList (n => omHasKey n known) used
@@ -229,9 +235,9 @@ polarityDependencyOrder ds =
       named
   let buckets =
     fold
-      (acc ide =>
-        let n = fst (polarityDeclNames (snd ide))
-        omInsert n (ide :: optionOr [] (omLookup n acc)) acc)
+      (acc d =>
+        let n = fst (polarityDeclNames d)
+        omInsert n (d :: optionOr [] (omLookup n acc)) acc)
       omEmpty
       (reverseL named)
   flatMap
@@ -287,31 +293,59 @@ polarityTyConNames (TyNamed _ t _) acc = polarityTyConNames t acc
 polarityTyConNames (TyQual t _ _) acc = polarityTyConNames t acc
 polarityTyConNames (TyVar _ | TyRow _ _ _ | TyAuth _ _) acc = acc
 
-declEnvPolarityFixGo : List (TabKey, List Polarity) ->
-  List Decl ->
-  Int ->
-  List (TabKey, List Polarity) ->
-  List (TabKey, List Polarity)
-declEnvPolarityFixGo base ds fuel0 prev0 = go fuel0 prev0
-  where
-    go fuel prev =
-      if fuel <= 0 then
-        map (e => (fst e, map (_ => PInv) (snd e))) prev
-      else
-        let next = declEnvPolarityEntries (prev ++ base) ds
-        if polarityEntriesEq prev next then prev else go (fuel - 1) next
+-- The declarations that read the row of each name, by the order of [ordered].
+polarityReaders : List Decl -> OrdMap (List (Int, Decl))
+polarityReaders ordered =
+  fold
+    (acc (at, d) =>
+      fold
+        (acc2 n => omInsert n ((at, d) :: optionOr [] (omLookup n acc2)) acc2)
+        acc
+        (snd (polarityDeclNames d)))
+    omEmpty
+    (indexed ordered)
 
--- POSITIONAL, not keyed: the two lists are two rounds over the SAME [ds], so
--- `declEnvPolarityEntries`' decl-order output puts the same declaration at the
--- same index in both.  The key comparison is a cheap corroboration of that
--- invariant, not a lookup.
-polarityEntriesEq : List (TabKey, List Polarity) ->
-  List (TabKey, List Polarity) ->
-  Bool
-polarityEntriesEq [] [] = True
-polarityEntriesEq ((k1, p1) :: r1) ((k2, p2) :: r2) =
-  tabKeyEq k1 k2 && polaritiesEq p1 p2 && polarityEntriesEq r1 r2
-polarityEntriesEq _ _ = False
+-- [index] with the rows of [due] computed again, and those of whatever reads a
+-- row that moved, until none moves.  None when more than [fuel] rows moved.
+-- A cycle whose members' rows are all known but one costs a row a step, where
+-- a sweep over every declaration at each step is quadratic in the cycle.
+settlePolarities : OrdMap (List (Int, Decl)) ->
+  Int ->
+  PolarityIndex ->
+  List Decl ->
+  Option PolarityIndex
+settlePolarities readers fuel0 index0 due0 = go fuel0 index0 due0
+  where
+    go fuel index due =
+      let (next, moved) = fold sweep (index, []) due
+      let left = fuel - listLen moved
+      if isEmptyL moved then
+        Some next
+      else if left < 0 then
+        None
+      else
+        go left next (readersOf moved)
+    sweep (index, moved) d =
+      fold
+        ((ix, names) entry =>
+          let known = optionOr [] (paramPolaritiesByName ix (fst entry))
+          if polaritiesEq known (snd entry) then
+            (ix, names)
+          else
+            (indexPolarity ix entry, tabKeyName (fst entry) :: names))
+        (index, moved)
+        (declEnvPolarityEntries index [d])
+    readersOf names =
+      map
+        snd
+        (distinct
+          (sortOn fst (flatMap (n => optionOr [] (omLookup n readers)) names)))
+    distinct ((a, d) :: (b, e) :: rest) =
+      if a == b then
+        distinct ((b, e) :: rest)
+      else
+        (a, d) :: distinct ((b, e) :: rest)
+    distinct rest = rest
 
 polaritiesEq : List Polarity -> List Polarity -> Bool
 polaritiesEq [] [] = True
@@ -331,7 +365,7 @@ polarityEq _ _ = False
 -- after the type it wraps sees it.  A wrapper declared BEFORE finds no
 -- row in one pass, so `declEnvPolarityEntriesFix` above, its only caller, iterates it to
 -- a fixpoint and declaration ORDER is not observable.
-declEnvPolarityEntries : List (TabKey, List Polarity) ->
+declEnvPolarityEntries : PolarityIndex ->
   List Decl ->
   List (TabKey, List Polarity)
 declEnvPolarityEntries _ [] = []
@@ -339,11 +373,11 @@ declEnvPolarityEntries tab ((DAttrib _ d) :: rest) =
   declEnvPolarityEntries tab (d :: rest)
 declEnvPolarityEntries tab ((DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataOrigin = o, dataExtern = ext }) :: rest) =
   let entry = (tyTabKey o n, dataParamPolarities tab ext ps ks vs)
-  entry :: declEnvPolarityEntries (entry :: tab) rest
+  entry :: declEnvPolarityEntries (indexPolarity tab entry) rest
 declEnvPolarityEntries tab ((DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtor = con, newtypeFieldTy = fty, newtypeOrigin = o }) :: rest) =
   let entry =
     (tyTabKey o n, inferParamPolarities tab ps ks [Variant con (ConPos [fty])])
-  entry :: declEnvPolarityEntries (entry :: tab) rest
+  entry :: declEnvPolarityEntries (indexPolarity tab entry) rest
 -- #2108: A type alias is transparent, so it must carry the channel it names.
 -- Falling through to the catch-all below left `type Cell a = Ref a` with no row
 -- at all, so in `data Box a = MkBox (Cell a)`
@@ -365,7 +399,7 @@ declEnvPolarityEntries tab ((DNewtype { newtypeName = n, newtypeParams = ps, new
 declEnvPolarityEntries tab ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o }) :: rest) =
   let entry =
     (tyTabKey o n, inferParamPolarities tab ps ks [Variant n (ConPos [rhs])])
-  entry :: declEnvPolarityEntries (entry :: tab) rest
+  entry :: declEnvPolarityEntries (indexPolarity tab entry) rest
 -- An interface is the record of its methods and of its superinterfaces'
 -- records, which is what an instance's dictionary holds.  Its parameter's
 -- polarity says at which types a dictionary may be used beside the one it was
@@ -388,7 +422,7 @@ declEnvPolarityEntries tab ((DInterface { name = n, typarams = ps, typaramKinds 
     ifaceTabKey o n,
     paramPolaritiesFrom ps ks (superOccurrences ++ methodOccurrences),
   )
-  entry :: declEnvPolarityEntries (entry :: tab) rest
+  entry :: declEnvPolarityEntries (indexPolarity tab entry) rest
 declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 
 -- Per-parameter variance, inferred from constructor field occurrences.  Mirrors
@@ -413,7 +447,7 @@ declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 -- nothing yet.  Reading the ref here would have made cross-module transitivity
 -- silently lenient while the single-file path tightened — the split
 -- `[WT-multi-module-check]` names.
-inferParamPolarities : List (TabKey, List Polarity) ->
+inferParamPolarities : PolarityIndex ->
   List String ->
   List (Option KindAnn) ->
   List Variant ->
@@ -446,7 +480,7 @@ paramPolaritiesFrom params anns found =
 -- externs this walk never sees, so a parameter with no occurrence here is not
 -- phantom, it is unread, and every parameter is held invariant
 -- (EFFECTS-SEMANTICS §6.8: an unknown parameter requires equality).
-dataParamPolarities : List (TabKey, List Polarity) ->
+dataParamPolarities : PolarityIndex ->
   Bool ->
   List String ->
   List (Option KindAnn) ->
@@ -473,7 +507,7 @@ occurrencePolarities found =
 
 -- The occurrences of [p] among `typeOccurrences`.
 export
-paramOccurrences : List (TabKey, List Polarity) ->
+paramOccurrences : PolarityIndex ->
   String ->
   Polarity ->
   Ty ->
@@ -490,7 +524,7 @@ paramOccurrences tab p pol t =
 -- dictionaries the value takes as arguments; `TyEffect` and `TyTuple` pass the context through.  An `Effect` parameter occurs
 -- where it is a row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs
 -- it.
-typeOccurrences : List (TabKey, List Polarity) ->
+typeOccurrences : PolarityIndex ->
   Polarity ->
   Ty ->
   List (String, (Polarity, List EffAtomTy))
@@ -525,7 +559,7 @@ typeOccurrences tab pol0 x0 = go pol0 x0
           tab
           pol
           (orElseOpt
-            (paramPolaritiesIn tab (tyTabKey o n))
+            (paramPolaritiesByName tab (tyTabKey o n))
             (builtinPolarities (tyTabKey o n)))
           0
           args
@@ -563,7 +597,7 @@ typeOccurrences tab pol0 x0 = go pol0 x0
     tailOccs pol labels tails = map (n => (n, (pol, labels))) tails
 
 -- The occurrences in the arguments of an interface, whose dictionary stands at [pol].
-ifaceOccurrences : List (TabKey, List Polarity) ->
+ifaceOccurrences : PolarityIndex ->
   Polarity ->
   TyConOrigin ->
   String ->
@@ -573,11 +607,11 @@ ifaceOccurrences tab pol origin iface args =
   typeOccurrencesArgs
     tab
     pol
-    (paramPolaritiesIn tab (ifaceTabKey origin iface))
+    (paramPolaritiesByName tab (ifaceTabKey origin iface))
     0
     args
 
-typeOccurrencesArgs : List (TabKey, List Polarity) ->
+typeOccurrencesArgs : PolarityIndex ->
   Polarity ->
   Option (List Polarity) ->
   Int ->
@@ -639,10 +673,9 @@ fieldTyOf (Field _ ty) = ty
 export
 seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit
 seedParamPolarityFixpointScoped mctx ds allDs =
-  let cur = mctx.mcCells.dataParamPolarityRef.value
   let curIndex = mctx.mcCells.dataParamPolarityIdxRef.value
   let fresh = filterList (d => not (declHasPolarityEntry curIndex d)) allDs
-  let full = declEnvPolarityEntriesFix cur fresh
+  let full = declEnvPolarityEntriesFix curIndex fresh
   let keyIndex = tabKeyIndex (declPolarityKeys ds)
   let kept = filterList (e => tabKeyIndexHas keyIndex (fst e)) full
   pushPolarityEntries mctx kept

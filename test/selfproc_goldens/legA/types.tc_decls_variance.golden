@@ -1,19 +1,18 @@
-dataParamPolarities : List (TabKey, List Polarity) -> Bool -> List String -> List (Option KindAnn) -> List Variant -> List Polarity
+dataParamPolarities : Map String (List (TabKey, List Polarity)) -> Bool -> List String -> List (Option KindAnn) -> List Variant -> List Polarity
 declEnvPolarityChain : List DeclEnvModule -> ((List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))), Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity)))) -> ((List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))), Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))))
-declEnvPolarityEntries : List (TabKey, List Polarity) -> List Decl -> List (TabKey, List Polarity)
-declEnvPolarityEntriesFix : List (TabKey, List Polarity) -> List Decl -> List (TabKey, List Polarity)
-declEnvPolarityFixGo : List (TabKey, List Polarity) -> List Decl -> Int -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
-declEnvRowPolarityEntries : Int -> DeclEnvModule -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
+declEnvPolarityEntries : Map String (List (TabKey, List Polarity)) -> List Decl -> List (TabKey, List Polarity)
+declEnvPolarityEntriesFix : Map String (List (TabKey, List Polarity)) -> List Decl -> List (TabKey, List Polarity)
+declEnvRowPolarityEntries : Int -> DeclEnvModule -> Map String (List (TabKey, List Polarity)) -> List (TabKey, List Polarity)
 declHasPolarityEntry : Map String (List (TabKey, List Polarity)) -> Decl -> Bool
 declPolarityKeys : List Decl -> List TabKey
 fieldTyOf : Field -> Ty
-ifaceOccurrences : List (TabKey, List Polarity) -> Polarity -> TyConOrigin -> String -> List Ty -> List (String, (Polarity, List EffAtomTy))
-inferParamPolarities : List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List Polarity
+ifaceOccurrences : Map String (List (TabKey, List Polarity)) -> Polarity -> TyConOrigin -> String -> List Ty -> List (String, (Polarity, List EffAtomTy))
+inferParamPolarities : Map String (List (TabKey, List Polarity)) -> List String -> List (Option KindAnn) -> List Variant -> List Polarity
 joinPolarities : List Polarity -> Polarity
 joinPolaritiesGo : Polarity -> List Polarity -> Polarity
 methodType : IfaceMethod -> Ty
 occurrencePolarities : List (String, (Polarity, List EffAtomTy)) -> Map String (List Polarity)
-paramOccurrences : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List (Polarity, List EffAtomTy)
+paramOccurrences : Map String (List (TabKey, List Polarity)) -> String -> Polarity -> Ty -> List (Polarity, List EffAtomTy)
 paramPolaritiesFrom : List String -> List (Option KindAnn) -> List (String, (Polarity, List EffAtomTy)) -> List Polarity
 payloadAstTypes : ConPayload -> List Ty
 polJoin : Polarity -> Polarity -> Polarity
@@ -21,18 +20,19 @@ polaritiesEq : List Polarity -> List Polarity -> Bool
 polarityAtOr : Option (List Polarity) -> Int -> Polarity
 polarityDeclInfo : Decl -> Option (String, List String)
 polarityDeclNames : Decl -> (String, List String)
-polarityDependencyOrder : List Decl -> List (Int, Decl)
-polarityEntriesEq : List (TabKey, List Polarity) -> List (TabKey, List Polarity) -> Bool
+polarityDependencyOrder : List Decl -> List Decl
 polarityEntriesPublicOnly : List Decl -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
 polarityEq : Polarity -> Polarity -> Bool
 polarityPublicKeys : List Decl -> List TabKey
+polarityReaders : List Decl -> Map String (List (Int, Decl))
 polarityTyConNames : Ty -> List String -> List String
 polarityTysNames : List Ty -> List String
 publicPolarityKeys : Decl -> List TabKey
 seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit
+settlePolarities : Map String (List (Int, Decl)) -> Int -> Map String (List (TabKey, List Polarity)) -> List Decl -> Option (Map String (List (TabKey, List Polarity)))
 tabKeyIndex : List TabKey -> Map String (List TabKey)
 tabKeyIndexGo : List TabKey -> Map String (List TabKey) -> Map String (List TabKey)
 tabKeyIndexHas : Map String (List TabKey) -> TabKey -> Bool
-typeOccurrences : List (TabKey, List Polarity) -> Polarity -> Ty -> List (String, (Polarity, List EffAtomTy))
-typeOccurrencesArgs : List (TabKey, List Polarity) -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List (String, (Polarity, List EffAtomTy))
+typeOccurrences : Map String (List (TabKey, List Polarity)) -> Polarity -> Ty -> List (String, (Polarity, List EffAtomTy))
+typeOccurrencesArgs : Map String (List (TabKey, List Polarity)) -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List (String, (Polarity, List EffAtomTy))
 variantPayload : Variant -> ConPayload

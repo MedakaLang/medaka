@@ -19,6 +19,7 @@ import frontend.ast.{
 }
 import frontend.parser.{parse}
 import support.ordmap.{omEmpty}
+import support.util.{joinWith}
 import types.invocation_basis.{
   paramPolaritiesByName,
   paramPolaritiesIn,
@@ -233,6 +234,16 @@ test "a mutually recursive pair settles to one polarity whichever is declared fi
     expectEqual (Some ["contra"]) (lookup "Od" rows2),
   ]
 
+test "what one member of a long cycle says reaches every other, whichever way it is declared" =
+  let member step i =
+    let last = if i == 3 then " | Z a" else ""
+    "export data D\{i} a = D\{i} (D\{(i + step + 7) % 7} a -> Int)\{last}"
+  let rows step =
+    map snd (chainRows [moduleOf 1 (joinWith "\n" (map (member step) [0..=6]))])
+  -- An odd number of flips round the cycle: each is taken in and given out.
+  let all = map (_ => ["inv"]) [0..=6]
+  expectAll [expectEqual all (rows 1), expectEqual all (rows (-1))]
+
 test "a mutually recursive pair whose members disagree is invariant in both" =
   let src =
     """
@@ -269,7 +280,7 @@ test "a later module reads an earlier module's polarity through the chain" =
 test "inferParamPolarities reads each parameter against the given variants with an empty table" =
   let rows = match parse "export data Mix a b = Mix a (b -> Int)"
     (DData { dataParams = ps, dataParamKinds = ks, dataCtors = vs }) :: _ =>
-      map polName (inferParamPolarities [] ps ks vs)
+      map polName (inferParamPolarities omEmpty ps ks vs)
     _ => ["<no data decl>"]
   expectEqual ["co", "contra"] rows
 
@@ -319,7 +330,7 @@ test "a head with no recorded variance is invariant, and a builtin head is covar
     map
       polName
       (inferParamPolarities
-        []
+        omEmpty
         ["a", "b", "c", "d"]
         [None, None, None, None]
         [Variant "H" (ConPos fields)])
