@@ -4,7 +4,9 @@
 
 import tools.doctest.{engineName}
 import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
-import tools.probe_transcript.{seedAssignments, testChildWords}
+import tools.probe_transcript.{
+  boundCommand, seedAssignments, testChildWords, testTimeoutRef
+}
 import support.util.{
   envOr, testFileSuffix, filterList, endsWith, joinWith, splitNl, startsWith,
   anyList, gitAsksOnly
@@ -17,9 +19,7 @@ import driver.load_graph.{packageFaultsOf}
 import driver.search_roots.{projectRootOfPath, targetSearchRoots}
 import test_process.{testJobs}
 import support.timer.{perfEnabled}
-import tools.test_gate.{
-  loadFailure, nameGateHead, renderTestReportError, typecheckGateHead
-}
+import tools.test_gate.{loadFailure, notRunLead, renderTestReportError}
 import tools.test_options.{Report(..), TestRequest(..)}
 import tools.test_report.{
   countsSep, plainKind, propRowArrow, propRowLead, propertyKind, summaryCounts,
@@ -123,6 +123,9 @@ testChildArgs request f =
     ++ (match request.rqSeed
       Some s => ["--seed", intToString s]
       None => [])
+    ++ (match !testTimeoutRef
+      Some n => ["--timeout", intToString n]
+      None => [])
 
 -- Tests each of [found], and says whether any failed: a test of it did, it
 -- could not be read or parsed, or its process died.  Each file has a child
@@ -144,17 +147,24 @@ testFilesGo request stdlibDir found =
     childJobsPrefix (min jobs (length files)) jobs
       ++ childGcMarkersPrefix (envOr "GC_MARKERS" "") jobs
       ++ groupWalkEnv groups
+  let (program, _) = boundCommand "env" []
+  let childCommand words = snd (boundCommand "env" words)
   let argvs =
     zipWith
       (f argv =>
-        seedAssignments () ++ prefix ++ childAckPrefix f ++ [medaka] ++ argv)
+        childCommand
+          (seedAssignments ()
+            ++ prefix
+            ++ childAckPrefix f
+            ++ [medaka]
+            ++ argv))
       files
       childArgvs
   let walk =
     if jobs <= 1 then
-      testFilesSerial "env" files argvs nothingWalked
+      testFilesSerial program files argvs nothingWalked
     else
-      testFilesReport files (runCommandBatch "env" jobs argvs) nothingWalked
+      testFilesReport files (runCommandBatch program jobs argvs) nothingWalked
   closeGroupWalk groups
   -- With `--filter`, a directory run fails when no file matched anything: a
   -- file whose tests all miss the filter is not a failure, but a filter that
@@ -305,23 +315,19 @@ perfRowsOf err = filter (startsWith "[perf]") (splitNl err)
 -- A child matched nothing iff it printed the one notice for its file, closed no
 -- report and exited 1. The notice is the child's only signal, and a file of
 -- `test "…"` decls without doctests skips the whole-file typecheck, so an
--- unselected ill-typed or panicking test is a miss too; a parse error prints
--- no notice and keeps its death line, and a failed typecheck gate prints none
--- and is a failed file (`childGateFailed`).
+-- unselected ill-typed or panicking test is a miss too; a file that does not
+-- parse or typecheck prints no notice and is a failed file (`childGateFailed`).
 childMatchedNothing : String -> Int -> String -> String -> Bool
 childMatchedNothing file code out err =
   code == 1
     && not (anyList (reportClosingLine file) (splitNl out))
     && anyList (== filterMatchedNothingText file) (splitNl err)
 
--- A child whose typecheck gate refused its file printed the gate's own
--- refusal line; the located error above it is that file's failure, so it is
--- not also a dead runner.
+-- A child that refused its file before any test ran closed its report on stderr
+-- (`printRefusal`); the located error above that line is the file's failure, so it
+-- is not also a dead runner.
 childGateFailed : String -> String -> Bool
-childGateFailed file err =
-  anyList
-    (l => l == typecheckGateHead file || l == nameGateHead file)
-    (splitNl err)
+childGateFailed file err = anyList (startsWith (notRunLead file)) (splitNl err)
 
 -- A child that exits 0 printed the line that says it ran its file to the end
 -- (`walkAckLine`); without it the process ended before the run did. A child
@@ -345,6 +351,7 @@ reportClosingLine file line =
       [plainKind, totalKind, propertyKind]
     || startsWith propRowLead line && substringMatch propRowArrow line
     || startsWith (summaryLead file plainKind) line && endsWith notRunWords line
+    || startsWith (notRunLead file) line
 
 summaryLineFor : String -> String -> Bool
 summaryLineFor lead line

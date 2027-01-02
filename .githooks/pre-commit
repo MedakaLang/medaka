@@ -40,6 +40,9 @@
 #   5. LEXTOK:   an inline `test/bin/lex_main` compare — OPPORTUNISTIC: only runs if
 #      test/bin/lex_main already exists (this hook never builds an oracle). Scoped to
 #      staged files (from check 1's set) that already have a sibling .lextok.golden.
+#   7. DOC NAMES: `medaka doc --check` over the staged modules of stdlib/: a name in
+#      backticks in a doc comment that the module's reference page does not show. CI
+#      twin: test/diff_compiler_doc_stdlib_reference_test.mdk, over all of stdlib/.
 #   6. SHOUT DIFF: rejects a commit that adds a shout comment line to a staged .mdk
 #      (check 1's file set): a line the `rule-comment-emoji` (🚨/⚠️/🔒) or
 #      `rule-comment-shout` (3+ consecutive ALL-CAPS words) lint rule flags. Each
@@ -59,7 +62,8 @@
 # built) — it never builds an oracle itself, and a fresh clone/worktree has none.
 # The three remaining families (stdlib/<f>.test.golden, test/selfproc_goldens/**,
 # test/native_cli_goldens/check/**) need a full oracle set + a heavier run and
-# stay CI-only. `.test.golden` was tried here and REMOVED (see #536 review):
+# stay CI-only. A `.test.golden` holds no line numbers, so only a doctest or property
+# added, removed or reworded changes it. It was tried here and REMOVED (see #536 review):
 # `test/diff_compiler_fmt_test.mdk` runs four fixture assertions (mixed.mdk, list.mdk,
 # test_decls.mdk, hash_negative_hash.mdk) UNCONDITIONALLY regardless of the file
 # arguments passed to it — so scoping this hook's call to only the staged file(s)
@@ -586,6 +590,32 @@ if [ -n "$badshout" ]; then
   exit 1
 fi
 
+# ── 7. names in stdlib doc comments ──────────────────────────────────────────
+docfiles=""
+for f in $files; do
+  case "$f" in
+    stdlib/*_test.mdk) ;;
+    stdlib/*.mdk) [ -f "$f" ] && docfiles="$docfiles $ROOT/$f" ;;
+  esac
+done
+if [ -n "$docfiles" ] && "$MEDAKA" doc --help 2>/dev/null | grep -q -- '--check'; then
+  # shellcheck disable=SC2086
+  docout="$("$MEDAKA" doc --check --except "$ROOT/test/STDLIB-DOC-NAME-EXCEPTIONS.txt" \
+    $docfiles 2>&1)"; docst=$?
+  if [ "$docst" -ne 0 ]; then
+    echo "" >&2
+    echo "✗ pre-commit: a doc comment names what its reference page does not show:" >&2
+    echo "" >&2
+    printf '%s\n' "$docout" | grep -v '^warning: this' | sed 's/^/    /' >&2
+    echo "" >&2
+    echo "  Write a library name with its module (\`list.sort\`), or stop naming a" >&2
+    echo "  parameter or a private name. A span that is no name has a row in" >&2
+    echo "  test/STDLIB-DOC-NAME-EXCEPTIONS.txt." >&2
+    echo "" >&2
+    exit 1
+  fi
+fi
+
 # ── #491: NAME THE BLIND SPOT ─────────────────────────────────────────────────
 # This hook's silence has repeatedly been read as "goldens are complete" — it
 # never is. State plainly, every run that reaches here, what got checked and
@@ -595,6 +625,7 @@ fi
 # from the outside — running it here would risk rejecting a commit over an
 # unrelated, stale fixture with no working per-file remediation.
 checked="fmt, lint, baselined-lint, shout-diff"
+if [ -n "$docfiles" ]; then checked="$checked, doc-names"; fi
 notchecked=""
 if [ -n "${PRECOMMIT_SNAPSHOT_DEFER:-}" ]; then notchecked="$notchecked snapshots(deferred)"; else checked="$checked, snapshots"; fi
 if [ "$lex_checked" = 1 ]; then checked="$checked, lextok"; else notchecked="$notchecked lextok"; fi

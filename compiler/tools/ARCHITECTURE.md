@@ -62,6 +62,7 @@ set of entries (#4141).
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
 | `codemod_decl.mdk` | A file's text without a declaration, or with another text in its place | `deleteDecls`, `replaceDecl` |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
+| `doc_names.mdk` | `medaka doc --check`: the names in a page's prose that the page does not show | `pageFaults`, `namesEverywhere` |
 | `docs_cmd.mdk` | `medaka docs`: what a topic selects in the installed documentation, and how it is printed | `docsHelpText`, `runDocsCmd` |
 | `docs_catalog.mdk` | The documentation read from a directory as entries: library names, guide and syntax sections, diagnostic codes, idioms. `medaka docs` and `agent-service/` both read it here | `Catalog`, `DocEntry`, `loadInstalled` |
 | `docs_search.mdk` | The ranked search over those entries | `search`, `Hit`, `namesOf` |
@@ -169,6 +170,7 @@ set of entries (#4141).
 | `native_props.mdk` | The native property runner: one probe per target | native engine |
 | `native_probe.mdk` | One probe build for all the native arms of a file, run once per arm, with per-arm fallbacks | `runMergedNativeArms` |
 | `probe_transcript.mdk` | The sentinel-delimited stdout format both native engines read back | transcript format |
+| `probe_watch.mdk` | One test program started under the limit `--timeout` sets on each of its tests | `runWatched` |
 | `prop_plan.mdk` | Engine-neutral property planning: parameter types, constructors, shrink order | plan layer |
 | `prop_helpers.mdk` | Typed bridge bindings for custom `Arbitrary` parameters | bridge bindings |
 | `prop_runner.mdk` | The interpreted property runner: generate, check, shrink | `PropResult` |

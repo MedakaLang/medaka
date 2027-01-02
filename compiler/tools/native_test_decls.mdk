@@ -86,6 +86,7 @@ import tools.probe_transcript.{
   spliceAfter,
   startTag,
   tagsInOrder,
+  timedOutText,
   valuePrintExprWith,
   withRegions,
   withTarget,
@@ -131,17 +132,17 @@ expectedTags i (_ :: rest) =
 -- `tests` holds RAW bodies, in the same order and after the same
 -- `--filter` the interpreter arm applies, so index `i` here is the same test
 -- the driver names at index `i`.  The result is one `ExResult` per test,
--- positionally aligned.  A target that cannot build reports the BUILD's own
--- error on every test, which is loud by construction.
+-- positionally aligned.  A target that cannot build gives every test the build's own
+-- error as the reason it did not run.
 export
 runNativeTests : ProbeSubject -> List NamedTest -> <IO> List ExResult
 runNativeTests subject tests = match nativeRendered subject tests
-  Err reason => map (_ => Errored reason) tests
+  Err whole => map (_ => whole) tests
   Ok results => results
 
 nativeRendered : ProbeSubject ->
   List NamedTest ->
-  <IO> Result String (List ExResult)
+  <IO> Result ExResult (List ExResult)
 nativeRendered subject tests = match heldOffer subject tests
   Some offer => match runInGroup subject tests offer
     Ok results if allPassed results => Ok results
@@ -181,7 +182,7 @@ testsHeldByGroup subject tests = isSome (heldOffer subject tests)
 runInGroup : ProbeSubject ->
   List NamedTest ->
   GroupOffer ->
-  <IO> Result String (List ExResult)
+  <IO> Result ExResult (List ExResult)
 runInGroup (ProbeSubject backend target tsrc) tests offer =
   let nonce = offer.goNonce
   let section = testSection nonce 0 tests
@@ -197,12 +198,13 @@ runInGroup (ProbeSubject backend target tsrc) tests offer =
 
 renderedAlone : ProbeSubject ->
   List NamedTest ->
-  <IO> Result String (List ExResult)
+  <IO> Result ExResult (List ExResult)
 renderedAlone (subject@(ProbeSubject backend _ tsrc)) tests =
   match makeTempDir ()
     Err e =>
       Err
-        "\{probeLabel backend} test runner: could not create a scratch directory: \{e}"
+        (Unbuilt
+          "\{probeLabel backend} test runner: could not create a scratch directory: \{e}")
     Ok tmpDir =>
       -- The nonce is drawn HERE, before the probe source is written, so it
       -- reaches `runInTmp` in time to land in the generated code the target's
@@ -230,7 +232,7 @@ runInTmp : ProbeSubject ->
   List NamedTest ->
   String ->
   String ->
-  <IO> Result String (List ExResult)
+  <IO> Result ExResult (List ExResult)
 runInTmp (ProbeSubject backend target tsrc) tests tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
   let section = testSection nonce 0 tests
@@ -242,18 +244,21 @@ runInTmp (ProbeSubject backend target tsrc) tests tmpDir nonce =
     spTmpDir = tmpDir,
     spLinks = probeLinksLibraries backend,
   }
-    Err (TargetPackages fault) => Err fault
+    Err (TargetPackages fault) => Err (Unbuilt fault)
     Err (ScratchFailure e) =>
       Err
-        "\{probeLabel backend} test runner: could not create the scratch manifest: \{e}"
+        (Unbuilt
+          "\{probeLabel backend} test runner: could not create the scratch manifest: \{e}")
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>
         Err
-          "\{probeLabel backend} test runner: could not write the scratch manifest: \{hostText e}"
+          (Unbuilt
+            "\{probeLabel backend} test runner: could not write the scratch manifest: \{hostText e}")
       Ok _ => match writeFile entryPath (probeSource tsrc section)
         Err e =>
           Err
-            "\{probeLabel backend} test runner: could not write the probe source: \{hostText e}"
+            (Unbuilt
+              "\{probeLabel backend} test runner: could not write the probe source: \{hostText e}")
         Ok _ =>
           let splice = spliceAfter section.secImports tsrc
           buildAndRun
@@ -274,7 +279,7 @@ buildAndRun : ProbeBackend ->
   String ->
   List NamedTest ->
   String ->
-  <IO> Result String (List ExResult)
+  <IO> Result ExResult (List ExResult)
 buildAndRun backend splice target entryPath outPath tmpDir tests nonce =
   let paths = probeBuildPaths entryPath outPath
   -- The scratch entry sits in a `mktemp -d`, so its own search roots resolve
@@ -287,7 +292,8 @@ buildAndRun backend splice target entryPath outPath tmpDir tests nonce =
   match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "\{probeLabel backend} test runner: \{probeBuildFailure backend paths splice target rep}"
+        (Unbuilt
+          "\{probeLabel backend} test runner: \{probeBuildFailure backend paths splice target rep}")
     Ok _ => runBuilt backend splice target paths [] tests nonce
 
 -- The results of [tests] from the probe built at `paths.bpOut` from the source
@@ -300,7 +306,7 @@ runBuilt : ProbeBackend ->
   List String ->
   List NamedTest ->
   String ->
-  <IO> Result String (List ExResult)
+  <IO> Result ExResult (List ExResult)
 runBuilt backend splice target paths selector tests nonce =
   let run arguments =
     map
@@ -310,7 +316,8 @@ runBuilt backend splice target paths selector tests nonce =
   match run []
     Err e =>
       Err
-        "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
+        (Errored
+          "\{probeLabel backend} test runner: could not run the compiled probe: \{e}")
     Ok first => resumeAfter (testsEnded backend nonce) 0 tests first run
 
 -- One probe run's exit code, stdout and stderr, read back as one `ExResult`
@@ -322,7 +329,7 @@ testsEnded : ProbeBackend ->
   Int ->
   List NamedTest ->
   (Int, String, String) ->
-  Result String (List ExResult, Option Int)
+  Result ExResult (List ExResult, Option Int)
 testsEnded backend nonce first tests (code, out, errOut) =
   let prefix = noncedPrefix sentinelBase nonce
   let chunks = chunksOf prefix (splitNl out)
@@ -340,7 +347,7 @@ testsEnded backend nonce first tests (code, out, errOut) =
       endedIn chunks first tests,
     )
   else
-    Err (forgedTranscript backend)
+    Err (Errored (forgedTranscript backend))
 
 -- The probe's two streams as chunks: standard output, which carries every
 -- verdict, and standard error, which carries only the start tag of each test
@@ -365,7 +372,7 @@ testResultsResumed : ProbeBackend ->
   <IO> List ExResult
 testResultsResumed backend nonce first tests ran rerun =
   match resumeAfter (testsEnded backend nonce) first tests ran rerun
-    Err reason => map (_ => Errored reason) tests
+    Err whole => map (_ => whole) tests
     Ok results => results
 
 -- ── the probe program ───────────────────────────────────────────────────────
@@ -545,7 +552,8 @@ lastEmit nonce i f expr = [
 ]
 
 -- The runner of test i marks its start, prints its fields and calls the runner
--- of test i + 1; the runner after the last test writes the end tag.  [count]
+-- of test i + 1.  It writes out what the tests before it printed first, so that a
+-- probe killed in test i leaves their verdicts; the runner after the last test writes the end tag.  [count]
 -- tests are numbered from [first].
 runnerDecls : String -> Int -> Int -> List String
 runnerDecls nonce first count =
@@ -562,6 +570,7 @@ runnerDecl nonce i = [
   "\{runnerName nonce i} _ =",
   "  let _ = \{errorMark nonce (startTag i)}",
   "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (startTag i)}\"",
+  "  let _ = \{runtimeAlias nonce}.flushOut ()",
   "  let _ = \{printerName nonce i} ()",
   "  \{runnerName nonce (i + 1)} ()",
   "",
@@ -597,20 +606,25 @@ forgedTranscript backend =
 -- The error of a test whose four fields are not all complete: the test the probe
 -- died in, if it had started, else one that was never reached.
 abortNote : ProbeBackend -> Int -> String -> String
-abortNote backend code detail =
-  let suffix = if detail == "" then "" else " — " ++ detail
-  "\{probeLabel backend} test run ended (probe exit \{intToString code})\{suffix}"
+abortNote backend code detail = match timedOutText detail
+  Some text => text
+  None =>
+    let suffix = if detail == "" then "" else " — " ++ detail
+    "\{probeLabel backend} test run ended (probe exit \{intToString code})\{suffix}"
 
-startedNote : String -> String
-startedNote note = "\{note}; the abort happened while this test was running"
+-- The note of the test that was running when the probe ended.
+startedNote : Abort -> String
+startedNote (Abort line note)
+  | isSome (timedOutText line) = note
+  | otherwise = "\{note}; the abort happened while this test was running"
 
 -- A test the run never reached did not fail: it did not run.  [culprit] is
 -- the test the run ended in, when one had started; its own row carries the
 -- abort, so this one only points at it.
 notReachedNote : Option String -> String -> String
 notReachedNote (Some culprit) _ =
-  "not run: the run ended in the earlier test `\{culprit}`"
-notReachedNote None note = "not run: the run ended before this test (\{note})"
+  "the run ended in the earlier test `\{culprit}`"
+notReachedNote None note = "the run ended before this test (\{note})"
 
 renderAll : ProbeBackend ->
   Streams ->
@@ -653,17 +667,17 @@ data Abort = Abort String String
 -- stream of the test that died, after everything that test wrote; the note
 -- quotes it, so it is not shown again as the test's own.
 renderOne : ProbeBackend -> Streams -> Abort -> Option String -> Int -> ExResult
-renderOne backend (Streams chunks errChunks) (Abort abort note) culprit i =
+renderOne backend (Streams chunks errChunks) (abort@(Abort line _)) culprit i =
   let errLines = printedIn errChunks i
   let own =
     if isNone (completeField chunks i "act") then
-      withoutLast abort errLines
+      withoutLast line errLines
     else
       errLines
   withPrinted
     (joinNl (printedIn chunks i))
     (joinNl own)
-    (verdictOf backend chunks note culprit i)
+    (verdictOf backend chunks abort culprit i)
 
 -- What test [i] wrote to a stream: the lines after its start tag.
 printedIn : List Chunk -> Int -> List String
@@ -684,24 +698,25 @@ withoutFirst line (l :: rest)
 
 verdictOf : ProbeBackend ->
   List Chunk ->
-  String ->
+  Abort ->
   Option String ->
   Int ->
   ExResult
-verdictOf backend chunks note culprit i = match completeField chunks i "act"
-  None =>
-    if startedTest chunks i then
-      Errored (startedNote note)
-    else
-      Errored (notReachedNote culprit note)
-  Some actual =>
-    fromFields
-      backend
-      note
-      (completeField chunks i "tag")
-      (completeField chunks i "msg")
-      (completeField chunks i "exp")
-      actual
+verdictOf backend chunks (abort@(Abort _ note)) culprit i =
+  match completeField chunks i "act"
+    None =>
+      if startedTest chunks i then
+        Errored (startedNote abort)
+      else
+        Unrun (notReachedNote culprit note)
+    Some actual =>
+      fromFields
+        backend
+        note
+        (completeField chunks i "tag")
+        (completeField chunks i "msg")
+        (completeField chunks i "exp")
+        actual
 
 -- The driver's judgement, and the only place it is made: the probe reported a
 -- constructor tag and three rendered strings, and `Pass` is what a passing test

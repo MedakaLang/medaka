@@ -99,7 +99,8 @@ Everything else stays out. In particular:
   `map.Map`). Every backticked name must be visible on the rendered page: a
   local, a private helper, an abstract type's constructor, or an `extern`'s
   argument is not, so the prose describes it instead of naming it
-  (`test/diff_compiler_doc_stdlib_reference_test.mdk` checks this; a literal of
+  (`medaka doc --check --except test/STDLIB-DOC-NAME-EXCEPTIONS.txt <file>` checks
+  this, and the pre-commit hook runs it over staged modules; a literal of
   another language, such as a regex atom, goes in
   `test/STDLIB-DOC-NAME-EXCEPTIONS.txt`).
 - Prefer "when" to "if" for conditions on values: "empty when `n <= 0`".

@@ -7,7 +7,9 @@
 
 import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
-import tools.doctest.{ExResult(..), Engine, TestRow(..), engineName}
+import tools.doctest.{
+  ExResult(..), Engine, TestRow(..), engineName, unrunWhenSaid
+}
 import tools.native_test_decls.{runNativeTests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
 import tools.probe_backend.{ProbeBackend, ProbeSubject(..), probeBackendOf}
@@ -196,5 +198,5 @@ testRowsForPins : List (Engine, TestRow) -> List (String, String, Int, ExResult)
 testRowsForPins rows =
   map
     ((engine, TestRow name line result) =>
-      (engineName engine, name, line, result))
+      (engineName engine, name, line, unrunWhenSaid result))
     rows

@@ -22,34 +22,8 @@ import async.{
 import async.scope.{Scope, scope}
 import async.task
 import list.{head, last, reverse, sort}
+import async.testkit_test.{note, idle, yields, forever, cancelledBefore}
 import test.{expectEqual}
-
--- Held twice, for the reason `idle` below is.
--- lint-disable-next-line rule-duplicate-body
-note : Ref (List String) -> String -> Async e Unit
-note log s = liftIO (_ => log := s :: !log)
-
--- `n` steps that do nothing, none of them a place where a task is cancelled.
--- The cancellation tests of `async` hold this helper too: one shared copy
--- would need a new stdlib export, because no module both files import can
--- hold it.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
--- `n` yields.  Each is a place where a cancelled task ends.
--- Held twice, for the reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
-yields : Int -> Async e Unit
-yields n = fold (done _ => deferThen done (_ => yield)) (deferPure ()) [1..=n]
-
--- Parks on an event nothing sets.
--- Held twice, for the reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
-forever : Unit -> Async e Unit
-forever _ =
-  deferThen (liftIO (_ => newEvent ())) (never => awaitAny [waitEvent never])
 
 -- `s` in the log after a few steps: a finalizer that takes its time.
 slowly : Ref (List String) -> String -> Async e Unit
@@ -63,17 +37,6 @@ cutAfter n body = scope (owner => defer
     owner
     (deferThen (idle n) (_ => liftIO (_ => setEventInPlace stop)))
   until (waitEvent stop) body)
-
--- `operation` begun by a task that is already cancelled.
--- Held twice, for the reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
-cancelledBefore : Async e a -> Async e (Option a)
-cancelledBefore operation = defer
-  stop <- liftIO (_ => newEvent ())
-  until (waitEvent stop) (defer
-    liftIO (_ => setEventInPlace stop)
-    idle 6
-    operation)
 
 -- `task`, then `s` in the log, then the value of `task`.
 thenNote : Ref (List String) -> String -> Async e a -> Async e a
