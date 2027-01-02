@@ -1,5 +1,5 @@
 # META
-source_lines=124
+source_lines=123
 stages=DESUGAR,MARK
 # SOURCE
 -- A check of many files: `medaka check <dir>`, `medaka check a.mdk b.mdk` and
@@ -87,7 +87,6 @@ reportChildren types shown failed ((file, child) :: rest) =
     rest
 
 -- The diagnostics of a human report, each with the lines under it.
-export
 diagnosticBlocks : String -> List String
 diagnosticBlocks report = blocksOnto [] [] (splitNl report)
 
@@ -146,7 +145,7 @@ checkChildReport _ file _ _ (Err e) =
 (DTypeSig false "reportChildren" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Set") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyCon "Int")))))))
 (DFunDef false "reportChildren" (PWild PWild (PVar "failed") (PList)) (EVar "failed"))
 (DFunDef false "reportChildren" ((PVar "types") (PVar "shown") (PVar "failed") (PCons (PTuple (PVar "file") (PVar "child")) (PVar "rest"))) (EBlock (DoLet false false (PVar "blocks") (EApp (EApp (EApp (EVar "result") (ELam (PWild) (EListLit))) (ELam ((PTuple PWild PWild (PVar "err"))) (EApp (EVar "diagnosticBlocks") (EVar "err")))) (EVar "child"))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EVar "b")) (EVar "shown"))))) (EVar "blocks"))) (DoLet false false (PVar "passed") (EApp (EApp (EApp (EApp (EApp (EVar "checkChildReport") (EVar "types")) (EVar "file")) (EVar "fresh")) (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "fresh")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "blocks"))))) (EVar "child"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "reportChildren") (EVar "types")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "flip") (EVar "Set.insert"))) (EVar "shown")) (EVar "fresh"))) (EIf (EVar "passed") (EVar "failed") (EBinOp "+" (EVar "failed") (ELit (LInt 1))))) (EVar "rest")))))
-(DTypeSig true "diagnosticBlocks" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "diagnosticBlocks" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "diagnosticBlocks" ((PVar "report")) (EApp (EApp (EApp (EVar "blocksOnto") (EListLit)) (EListLit)) (EApp (EVar "splitNl") (EVar "report"))))
 (DTypeSig false "blocksOnto" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "blocksOnto" ((PVar "done") (PVar "current") (PList)) (EApp (EVar "reverse") (EApp (EApp (EVar "closeBlock") (EVar "current")) (EVar "done"))))
@@ -177,7 +176,7 @@ checkChildReport _ file _ _ (Err e) =
 (DTypeSig false "reportChildren" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Set") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyCon "Int")))))))
 (DFunDef false "reportChildren" (PWild PWild (PVar "failed") (PList)) (EVar "failed"))
 (DFunDef false "reportChildren" ((PVar "types") (PVar "shown") (PVar "failed") (PCons (PTuple (PVar "file") (PVar "child")) (PVar "rest"))) (EBlock (DoLet false false (PVar "blocks") (EApp (EApp (EApp (EVar "result") (ELam (PWild) (EListLit))) (ELam ((PTuple PWild PWild (PVar "err"))) (EApp (EVar "diagnosticBlocks") (EVar "err")))) (EVar "child"))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EVar "b")) (EVar "shown"))))) (EVar "blocks"))) (DoLet false false (PVar "passed") (EApp (EApp (EApp (EApp (EApp (EVar "checkChildReport") (EVar "types")) (EVar "file")) (EVar "fresh")) (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "fresh")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "blocks"))))) (EVar "child"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "reportChildren") (EVar "types")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "flip") (EVar "Set.insert"))) (EVar "shown")) (EVar "fresh"))) (EIf (EVar "passed") (EVar "failed") (EBinOp "+" (EVar "failed") (ELit (LInt 1))))) (EVar "rest")))))
-(DTypeSig true "diagnosticBlocks" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "diagnosticBlocks" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "diagnosticBlocks" ((PVar "report")) (EApp (EApp (EApp (EVar "blocksOnto") (EListLit)) (EListLit)) (EApp (EVar "splitNl") (EVar "report"))))
 (DTypeSig false "blocksOnto" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "blocksOnto" ((PVar "done") (PVar "current") (PList)) (EApp (EVar "reverse") (EApp (EApp (EVar "closeBlock") (EVar "current")) (EVar "done"))))

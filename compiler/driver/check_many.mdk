@@ -83,7 +83,6 @@ reportChildren types shown failed ((file, child) :: rest) =
     rest
 
 -- The diagnostics of a human report, each with the lines under it.
-export
 diagnosticBlocks : String -> List String
 diagnosticBlocks report = blocksOnto [] [] (splitNl report)
 
