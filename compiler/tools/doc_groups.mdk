@@ -214,6 +214,8 @@ membersShown name =
     |> find ((m, _) => m == name)
     |> map snd
 
+{- | Whether [name] is a module the library keeps for itself. -}
+export
 isSupport : String -> Bool
 isSupport name =
   moduleGroups

@@ -1,5 +1,5 @@
 # META
-source_lines=2772
+source_lines=2775
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -13,7 +13,10 @@ diagnostics=TYPES
    `Index`, `Slice`, `FromEntries`) with instances for the built-in types;
    and the standalone helpers for booleans, options, results, and functions.
    The container-specific operations live in their own modules (`list`,
-   `array`, `map`, and so on). -}
+   `array`, `map`, and so on).
+
+   The guide's [interfaces chapter](../guide/05-interfaces.md) explains what an
+   interface is and what `impl` and `=>` mean. -}
 
 -- Loaded as the implicit prelude (stdlib/runtime.mdk + stdlib/core.mdk, read
 -- from MEDAKA_ROOT at startup).  Interfaces appear in dependency order, each

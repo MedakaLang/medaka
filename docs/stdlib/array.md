@@ -896,7 +896,7 @@ Arrays render in their literal syntax, `[|1, 2, 3|]`.
 "[|1, 2, 3|]"
 ```
 
-[Source of `Debug (Array a)`](../../stdlib/core.mdk#L444)
+[Source of `Debug (Array a)`](../../stdlib/core.mdk#L447)
 
 ### `Ord (Array a)`
 
@@ -909,7 +909,7 @@ Types: [`Ord`](core.md#ord)
 Arrays compare lexicographically, exactly as the lists of their
 elements would.
 
-[Source of `Ord (Array a)`](../../stdlib/core.mdk#L471)
+[Source of `Ord (Array a)`](../../stdlib/core.mdk#L474)
 
 ### `Monoid (Array a)`
 
@@ -926,7 +926,7 @@ The empty array.
 0
 ```
 
-[Source of `Monoid (Array a)`](../../stdlib/core.mdk#L546)
+[Source of `Monoid (Array a)`](../../stdlib/core.mdk#L549)
 
 ### `Display (Array a)`
 
@@ -944,7 +944,7 @@ unquoted.
 "[|1, 2, 3|]"
 ```
 
-[Source of `Display (Array a)`](../../stdlib/core.mdk#L641)
+[Source of `Display (Array a)`](../../stdlib/core.mdk#L644)
 
 ### `Index (Array a) Int a`
 
@@ -959,7 +959,7 @@ Types: [`Index`](core.md#index)
 Panics with an index error when `i` is out of range; `array.get` is the
 `Option`-returning form.
 
-[Source of `Index (Array a) Int a`](../../stdlib/core.mdk#L1628)
+[Source of `Index (Array a) Int a`](../../stdlib/core.mdk#L1631)
 
 ### `IndexMut (Array a) Int a`
 
@@ -973,7 +973,7 @@ Writes the element at `i` in place, in `O(1)`.
 
 Panics with an index error when `i` is out of range.
 
-[Source of `IndexMut (Array a) Int a`](../../stdlib/core.mdk#L1645)
+[Source of `IndexMut (Array a) Int a`](../../stdlib/core.mdk#L1648)
 
 ### `Slice (Array a)`
 
@@ -993,7 +993,7 @@ Panics with a slice error when the range runs outside the array;
 [|20, 30|]
 ```
 
-[Source of `Slice (Array a)`](../../stdlib/core.mdk#L1700)
+[Source of `Slice (Array a)`](../../stdlib/core.mdk#L1703)
 
 ### `Traversable Array`
 
@@ -1006,7 +1006,7 @@ Types: [`Traversable`](core.md#traversable)
 Runs the action on each element in index order; the first failure is the
 result.
 
-[Source of `Traversable Array`](../../stdlib/core.mdk#L1906)
+[Source of `Traversable Array`](../../stdlib/core.mdk#L1909)
 
 ### `Arbitrary (Array a)`
 
@@ -1018,5 +1018,5 @@ Types: [`Arbitrary`](core.md#arbitrary)
 
 A random array of up to ten elements drawn from the element's instance.
 
-[Source of `Arbitrary (Array a)`](../../stdlib/core.mdk#L2494)
+[Source of `Arbitrary (Array a)`](../../stdlib/core.mdk#L2497)
 

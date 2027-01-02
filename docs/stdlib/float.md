@@ -305,5 +305,5 @@ on data that contains NaN.
 `lt`, `gt`, `lte`, and `gte` are the IEEE comparisons, and are all `False`
 when either operand is NaN.
 
-[Source of `Ord Float`](../../stdlib/core.mdk#L248)
+[Source of `Ord Float`](../../stdlib/core.mdk#L251)
 

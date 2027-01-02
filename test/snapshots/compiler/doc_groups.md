@@ -1,5 +1,5 @@
 # META
-source_lines=258
+source_lines=260
 stages=DESUGAR,MARK
 # SOURCE
 -- The standard library's modules grouped by purpose, for the reference that
@@ -218,6 +218,8 @@ membersShown name =
     |> find ((m, _) => m == name)
     |> map snd
 
+{- | Whether [name] is a module the library keeps for itself. -}
+export
 isSupport : String -> Bool
 isSupport name =
   moduleGroups
@@ -276,7 +278,7 @@ withoutConstructors member = optionOr member (stripSuffix "(..)" member)
 (DFunDef false "supportNote" () (ELit (LString "These were written for the library itself and its tests. Programs rarely import one.")))
 (DTypeSig true "membersShown" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "membersShown" ((PVar "name")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "moduleGroups") (EApp (EVar "flatMap") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "modules")))) (EApp (EVar "find") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "name"))))) (EApp (EVar "map") (EVar "snd"))))
-(DTypeSig false "isSupport" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isSupport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSupport" ((PVar "name")) (EBinOp "|>" (EBinOp "|>" (EVar "moduleGroups") (EApp (EVar "filter") (ELam ((PVar "g")) (EBinOp "==" (EFieldAccess (EVar "g") "title") (EVar "supportTitle"))))) (EApp (EVar "any") (ELam ((PVar "g")) (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "name")))) (EFieldAccess (EVar "g") "modules"))))))
 (DTypeSig true "importNotes" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importNotes" ((PVar "name")) (EBlock (DoLet false false (PVar "support") (ELit (LString "This is a support module, written for the library itself and its tests."))) (DoExpr (EMatch (EApp (EVar "membersShown") (EVar "name")) (arm (PCon "Some" (PAs "shown" (PCons PWild PWild))) () (EBinOp "++" (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "support"))) (ELit (LString " Programs rarely import it.")))) (EListLit)) (EListLit (ELit (LString "Import it in either form:")) (EApp (EApp (EVar "importForms") (EVar "name")) (EVar "shown"))))) (arm PWild () (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EVar "support")) (EListLit)))))))
@@ -300,7 +302,7 @@ withoutConstructors member = optionOr member (stripSuffix "(..)" member)
 (DFunDef false "supportNote" () (ELit (LString "These were written for the library itself and its tests. Programs rarely import one.")))
 (DTypeSig true "membersShown" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "membersShown" ((PVar "name")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "moduleGroups") (EApp (EDictApp "flatMap") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "modules")))) (EApp (EDictApp "find") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "name"))))) (EApp (EMethodRef "map") (EVar "snd"))))
-(DTypeSig false "isSupport" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isSupport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSupport" ((PVar "name")) (EBinOp "|>" (EBinOp "|>" (EVar "moduleGroups") (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EBinOp "==" (EFieldAccess (EVar "g") "title") (EVar "supportTitle"))))) (EApp (EDictApp "any") (ELam ((PVar "g")) (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "name")))) (EFieldAccess (EVar "g") "modules"))))))
 (DTypeSig true "importNotes" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importNotes" ((PVar "name")) (EBlock (DoLet false false (PVar "support") (ELit (LString "This is a support module, written for the library itself and its tests."))) (DoExpr (EMatch (EApp (EVar "membersShown") (EVar "name")) (arm (PCon "Some" (PAs "shown" (PCons PWild PWild))) () (EBinOp "++" (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "support"))) (ELit (LString " Programs rarely import it.")))) (EListLit)) (EListLit (ELit (LString "Import it in either form:")) (EApp (EApp (EVar "importForms") (EVar "name")) (EVar "shown"))))) (arm PWild () (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EVar "support")) (EListLit)))))))
