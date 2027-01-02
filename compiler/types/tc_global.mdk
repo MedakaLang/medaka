@@ -24,7 +24,7 @@ import types.tc_num_default.{finalizeNumBoundary, numConstrainedIds}
 import types.tc_solve.{
   answeredOnlyByBindingHead, dictAppsSince, goalsMark, improveByUniqueImpl,
   settleDeterminedReads, declaredHeadInstance, declaredRowHolds,
-  DeclaredHeadInstance(..), solvedOnWalk, uOblArgs
+  DeclaredHeadInstance(..), solvedOnWalk, uOblArgs, vectorReachable
 }
 import types.tc_diag_text.{
   backticked, cohCrossModuleMsg, cohIncomparableHelp, cohUnrelatedMsg,
@@ -119,7 +119,7 @@ import types.tc_env.{
   ifaceTabKey, removeAllS, tyTabKey
 }
 import types.tc_undetermined.{
-  rejectUndeterminedVectors, rejectWithheldAmbiguity, reportUndeterminedNoImpl
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, reportUnreachedGoal
 }
 import types.tc_decls.{
   declaredVarMonos, implHeadScope, ImplHeadVars(..), methodSchemesPure,
@@ -3018,8 +3018,8 @@ constraintPredicateSlot mctx sigVars tvs (Constraint { constraintHead = h, const
 -- A residual over head variables alone names the `requires` to add.  One that also
 -- mentions a variable of the body's own has no `requires` to name, so it is
 -- reported when an instance answers it only by fixing a head variable, and as
--- `T-NO-IMPL` when no instance unifies with it at all: the head variable is rigid,
--- so no later binding can give it an instance.
+-- an unreached goal when no instance unifies with it at all: the head variable is
+-- rigid, so no later binding can give it an instance.
 reportImplHeadResidual : ModuleCtx ->
   String ->
   List (String, Int) ->
@@ -3065,7 +3065,15 @@ reportImplHeadResidual mctx subject roots givens loc (iface, args) =
       (implGoalFixesHeadMsg subject pred fixed)
   else if isEmptyL
     (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
-    reportUndeterminedNoImpl mctx (PredAt iface args loc)
+    let headVars = omFromNames (map intToString headIds) omEmpty
+    let couldBe s =
+      sameIfaceDecl s.psIface iface
+        && vectorReachable mctx headVars args (predicateSlotKnownArgs s.psArgs)
+    reportUnreachedGoal
+      mctx
+      headVars
+      (anyList couldBe givens)
+      (PredAt iface args loc)
 
 methodLevelConstraintMonos : List String ->
   Ty ->

@@ -2128,6 +2128,11 @@ test "a goal of a local function that no use could answer is refused where the m
     "local_goal_no_use_answers_reject.mdk:24:15: `impl K (Unit -> String)` is the instance for",
     "local_goal_no_use_answers_reject.mdk:29:15: no impl of K for List _",
     "local_goal_no_use_answers_reject.mdk:35:10: `impl K (Unit -> String)` is the instance for",
+    "local_goal_no_use_answers_reject.mdk:46:13: the body of `otherUse` requires `Pair a (List Char)`, which its signature does not declare",
+    "local_goal_no_use_answers_reject.mdk:53:10: no impl of Pair for _ (Option _)",
+    "local_goal_no_use_answers_reject.mdk:58:10: no impl of Pair for _ (_ -> <Stdout | e> _)",
+    "local_goal_no_use_answers_reject.mdk:63:10: ambiguous instance for `Pair a (List b)`: nothing here fixes `b`",
+    "local_goal_no_use_answers_reject.mdk:66:19: ambiguous instance for `Pair a (List b)`: nothing here fixes `b`",
   ]
 
 test "a goal of a local function that a use could answer is left to the uses" =

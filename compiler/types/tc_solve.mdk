@@ -48,7 +48,7 @@ import types.tc_solve_entail.{
   rowFollowUps, firstMeeting, noGoalsMet, selectionDepth, routeOfD,
   rowCountsFor, rowHeadMatches, rowTakesGoal, rowTypesMatch,
   rowHeadMatchesByBinding, rowRouteKey, selectedCallSupers, selectedRowReqMatch,
-  stableGoalReach, findMatchingImplReqsU
+  stableGoalReach, findMatchingImplReqsU, typesCouldAgree
 }
 import types.tc_decl_envs.{
   BuiltinClass(..), ImplEnv, ImplRow(..), MethodRow, MethodEntry(..)
@@ -1970,9 +1970,7 @@ siblingsStayReachable : ModuleCtx ->
 siblingsStayReachable mctx rigidIds windows bound subst =
   let scratch = Ref subst
   let stillReachable s after =
-    isNonEmptyL
-        (goalCandidates mctx rigidIds after (goalRows mctx s.pred.iface after))
-      || givenReachable mctx rigidIds s.pred.iface after s.uoScope
+    goalAnswerable mctx rigidIds s.pred.iface after s.uoScope
   -- PERF: a head that matches a goal binds none of the goal's variables, so it matches
   -- whatever they become, and the goal's types are not walked.
   let reachable s =
@@ -2012,6 +2010,21 @@ givenRulesOut mctx rigidIds iface args scope row =
           (headsUnifier mctx.mcGraph held args (freshRowHeads mctx row)))
   anyList outside (ifaceVectorsAt mctx iface args scope)
 
+-- Whether an instance or a predicate in scope is one the goal can still become
+-- (DICT-SEMANTICS §4.2 OD2).  A goal it denies has no answer at any types, whatever binds
+-- its variables.  One it grants is not answered by it: a boundary still determines the
+-- goal, or leaves it to the uses of the binding that quantifies its variables.
+export
+goalAnswerable : ModuleCtx ->
+  OrdMap Unit ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Bool
+goalAnswerable mctx rigidIds iface args scope =
+  isNonEmptyL (goalCandidates mctx rigidIds args (goalRows mctx iface args))
+    || givenReachable mctx rigidIds iface args scope
+
 -- Whether the goal can still be instantiated to a predicate in scope.
 export
 givenReachable : ModuleCtx ->
@@ -2022,9 +2035,17 @@ givenReachable : ModuleCtx ->
   Bool
 givenReachable mctx rigidIds iface args scope =
   anyList
-    (vector =>
-      vectorUnifies mctx (withVarsOf vector rigidIds) args vector (Ref []))
+    (vectorReachable mctx rigidIds args)
     (ifaceVectorsAt mctx iface args scope)
+
+-- Whether the goal [args] can still be instantiated to [vector], a given's types.
+-- Unification compares no row, and a row that holds a label the given's closed row lacks
+-- never becomes it.
+export
+vectorReachable : ModuleCtx -> OrdMap Unit -> List Mono -> List Mono -> Bool
+vectorReachable mctx rigidIds args vector =
+  vectorUnifies mctx (withVarsOf vector rigidIds) args vector (Ref [])
+    && typesCouldAgree mctx args vector
 
 -- [rigidIds] plus every variable of [vector], a predicate in scope: a given's variables
 -- are its binder's, whether or not that binder has closed.

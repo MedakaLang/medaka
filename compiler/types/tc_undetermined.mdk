@@ -7,8 +7,8 @@
 -- Closure rule: this module may not import `tc_solve_check` or a module above it.
 
 import types.tc_solve.{
-  determinationCandidates, givenRulesOut, fileDeterminedRow, goalWindowOf,
-  uOblArgs
+  determinationCandidates, givenReachable, givenRulesOut, fileDeterminedRow,
+  goalWindowOf, uOblArgs
 }
 import types.tc_diag_text.{ordinalWord}
 import types.tc_goals.{UObligation(..)}
@@ -142,16 +142,33 @@ goalJudgedElsewhere mctx iface args scope =
     || goalGivenAt mctx.mcGraph iface args scope
 
 -- The verdict on an undetermined goal (DICT-SEMANTICS §3, §4.2 OD3).  No unifying
--- instance is `T-NO-IMPL`: no later binding can satisfy it.  Two or more counted
+-- instance is `reportUnreachedGoal`'s.  Two or more counted
 -- candidates with no stable minimum is `T-AMBIGUOUS-INSTANCE`: the goal has no
 -- type to choose its dictionary by.  One candidate, or a stable minimum,
 -- determines the goal, and is its evidence (`noteVerdictRow`).
 export
 reportUndeterminedGoal : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> Unit
 reportUndeterminedGoal mctx boundary (goal@(PredAt iface args _)) scope =
-  match goalCandidates mctx boundary.gbRigidIds args (goalRows mctx iface args)
-    [] => reportUndeterminedNoImpl mctx goal
+  let rigidIds = boundary.gbRigidIds
+  match goalCandidates mctx rigidIds args (goalRows mctx iface args)
+    [] =>
+      reportUnreachedGoal
+        mctx
+        rigidIds
+        (givenReachable mctx rigidIds iface args scope)
+        goal
     unifying => reportIfMany mctx boundary goal scope unifying
+
+-- The verdict on a goal that no instance unifies with and that nothing left can determine.
+-- It is `T-NO-IMPL`, since no types satisfy it, unless it [couldBeGiven]: a predicate in
+-- scope is one it can become, so what it lacks is the types that would choose it.
+export
+reportUnreachedGoal : ModuleCtx -> OrdMap Unit -> Bool -> PredAt -> Unit
+reportUnreachedGoal mctx rigidIds couldBeGiven (goal@(PredAt iface args loc)) =
+  if couldBeGiven then
+    pushBoundaryAmbiguity mctx rigidIds args loc iface.irName []
+  else
+    reportUndeterminedNoImpl mctx goal
 
 reportIfMany : ModuleCtx ->
   GoalBoundary ->

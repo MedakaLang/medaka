@@ -8,7 +8,7 @@
 -- Closure rule: this module may not import `tc_solve_check` or a module above it.
 
 import types.tc_solve.{
-  givenReachable, enclosingVarIds, goalsOnVar, goalWindowOf, outerRigidIds,
+  goalAnswerable, enclosingVarIds, goalsOnVar, goalWindowOf, outerRigidIds,
   posedByLocalUses, settleLocalGoals, uOblArgs
 }
 import types.tc_unify.{unifyIn}
@@ -17,7 +17,7 @@ import types.tc_types.{DynCtx, dynFor, GraphCtx, ModuleCtx}
 import types.tc_ambiguity.{
   registerAmbiguousConstraintsOwnedBy, oblDispatchMonos
 }
-import types.tc_solve_entail.{goalCandidates, goalRows, goalVectorClosed}
+import types.tc_solve_entail.{goalVectorClosed}
 import types.tc_boundary_goals.{
   NumBoundaryDisposition(..), ArmedGuard(..), NumGuard(..), NumBoundary(..)
 }
@@ -95,16 +95,9 @@ goalSatisfiableAfterDefault mctx guard id o =
   else
     let after = map (cohApply (Ref [(id, tconBuiltin "Int")])) args
     let rigidIds = outerRigidIds guard.agOuterBelow args guard.agRigidIds
-    goalSatisfiable mctx rigidIds o after
-      || not (goalSatisfiable mctx rigidIds o args)
-
--- Some instance head unifies with [args], [rigidIds] held rigid and the
--- instance's variables fresh, or a predicate in scope is one the goal can become.
-goalSatisfiable : ModuleCtx -> OrdMap Unit -> UObligation -> List Mono -> Bool
-goalSatisfiable mctx rigidIds o args =
-  isNonEmptyL
-      (goalCandidates mctx rigidIds args (goalRows mctx o.pred.iface args))
-    || givenReachable mctx rigidIds o.pred.iface args o.uoScope
+    let answerable vector =
+      goalAnswerable mctx rigidIds o.pred.iface vector o.uoScope
+    answerable after || not (answerable args)
 
 -- D1: one operation performs defaulting first, then ambiguity registration.  It
 -- returns the candidates D3 clause 3 withheld, for the boundary's verdict.
