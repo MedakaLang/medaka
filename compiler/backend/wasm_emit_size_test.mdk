@@ -109,7 +109,9 @@ test "the text of one shared arm's block is not nested in the next's" =
     (deepestIndent (watOf (sharedOf 2)))
     (deepestIndent (watOf (sharedOf 12)))
 
--- Matches in the last arm of one another, each with two leaves that select it.
+-- Matches in the last arm of one another, each with two leaves that select it. `g`
+-- has two parameters for each, so a size of 10 and up keeps every program past the
+-- number of words a native call has registers for (`llvm_word_places.mdk`).
 nestedOf : Int -> String
 nestedOf n =
   unlines
@@ -136,7 +138,7 @@ pad depth = if depth <= 0 then "" else "  \{pad (depth - 1)}"
 
 test "matches nested in each other's wildcard arm" = expectAll [
   labelFail "Wasm" (expectLinear watLines 5 nestedOf),
-  labelFail "LLVM" (expectLinear llLines 5 nestedOf),
+  labelFail "LLVM" (expectLinear llLines 10 nestedOf),
 ]
 
 -- Under each constructor, a switch with a branch for that constructor alone.

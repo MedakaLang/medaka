@@ -1,0 +1,38 @@
+-- Sibling test for `compiler/driver/source_read.mdk` ([P-TEST-SIBLING]).
+
+import driver.source_read.{readSourceE}
+import bytes.{fromArrayAssumeByteDomain}
+import fs.{writeFileBytes}
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{withScratchDir}
+
+readsAs : Array Int ->
+  Result (Option String) String ->
+  String ->
+  <FileRead, FileWrite> Expectation
+readsAs content expected path =
+  match writeFileBytes path (fromArrayAssumeByteDomain content)
+    Err e => fail "could not write \{path}: \{display e}"
+    Ok () => expectEqual expected (readSourceE path)
+
+builtProgram : Result (Option String) String
+builtProgram = Err (Some "a built program, not a Medaka source file")
+
+test "a built program is named as one, and other bytes as text in another encoding" = withScratchDir
+  (dir => expectAll [
+    readsAs
+      [|0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0xff|]
+      builtProgram
+      "\{dir}/elf",
+    readsAs
+      [|0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1|]
+      builtProgram
+      "\{dir}/macho",
+    readsAs
+      [|0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0xff|]
+      builtProgram
+      "\{dir}/wasm",
+    readsAs [|120, 32, 61, 32, 233, 10|] (Err None) "\{dir}/latin1.mdk",
+    readsAs [|0xff|] (Err None) "\{dir}/short",
+    readsAs [|120, 10|] (Ok "x\n") "\{dir}/text.mdk",
+  ])

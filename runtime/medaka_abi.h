@@ -2,9 +2,9 @@
 #ifndef MEDAKA_ABI_H
 #define MEDAKA_ABI_H
 
-#define MDK_ABI_VERSION 5
-#define MDK_ABI_SYMBOL mdk_runtime_abi_5
-#define MDK_PROGRAM_ABI_SYMBOL mdk_program_abi_5
+#define MDK_ABI_VERSION 6
+#define MDK_ABI_SYMBOL mdk_runtime_abi_6
+#define MDK_PROGRAM_ABI_SYMBOL mdk_program_abi_6
 #define MDK_WORD_BYTES 8
 #define MDK_TAG_SHIFT 4294967296LL
 #define MDK_RESERVED_BASE 65536LL

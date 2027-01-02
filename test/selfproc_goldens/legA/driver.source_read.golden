@@ -1,3 +1,5 @@
+isBuiltProgram : String -> <FileRead> Bool
+programStarts : List Bytes
 readKeptTarget : String -> String -> <FileRead> Result String String
 readOnceFault : String -> <FileRead> Option String
 readSource : String -> <FileRead> Result String String
