@@ -592,14 +592,20 @@ readOnce =
   "/dev/stdin: a pipe or another special file gives its text only once; save the program to a file [R-FILE-NOT-FOUND]"
 
 -- `check` reads its file twice and once called the second, empty reading ok.
+-- `test` ends with a line for each file whose tests never started.
 test "a verb that reads its file again refuses a pipe" =
   expectEach
     (map
       (verb => (
         verb,
-        expectEqual (Ok (1, "", "medaka \{verb}: \{readOnce}\n")) (piped verb),
+        expectEqual
+          (Ok (1, "", "medaka \{verb}: \{readOnce}\n\{lastLine verb}"))
+          (piped verb),
       ))
       ["check", "build", "test", "doc", "manifest"])
+  where
+    lastLine "test" = "/dev/stdin: not run (not readable)\n"
+    lastLine _ = ""
 
 test "check --json and build --json refuse a pipe in their envelope" =
   expectEach
