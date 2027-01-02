@@ -3,8 +3,17 @@ declareQuantified : ModuleCtx -> Scheme -> Unit
 forgetLocalAbs : GraphCtx -> String -> Unit
 generalizeLocal : TcEnv -> OpenLocal -> (String, Option Loc, BinderId) -> Map Int (List AuthResidual) -> Bool -> Mono -> Scheme
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
+heldMember : TcEnv -> Map Int (List AuthResidual) -> Int -> (String, Expr, Mono) -> Map Int (List AuthResidual)
+heldToWritten : TcEnv -> String -> Expr -> Mono -> List AuthResidual -> List AuthResidual
 openLocalBinding : ModuleCtx -> String -> OpenLocal
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
+refusePastWrittenRow : ModuleCtx -> Option Loc -> String -> Ty -> Mono -> Unit
 registerLocalContext : ModuleCtx -> String -> Scheme -> (List Int -> List VecObl) -> List VecObl
 registerLocalScheme : ModuleCtx -> String -> Scheme -> GoalMarks -> List VecObl
+resultRow : Ty -> Mono -> Option EffRow
+widenedArguments : ModuleCtx -> Ty -> Mono -> List (Authority, Authority)
+widenedAtom : ModuleCtx -> List EffAtomTy -> List Atom -> Option (Authority, Authority)
+widenedAuthorities : ModuleCtx -> Ty -> Mono -> List (Authority, Authority)
+writtenFunction : Expr -> Option Ty
+writtenRow : Ty -> List EffAtomTy

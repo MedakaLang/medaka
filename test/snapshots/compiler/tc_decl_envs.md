@@ -1,5 +1,5 @@
 # META
-source_lines=499
+source_lines=514
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decl_envs: what the declarations a module sees come to: the tables of its records and
@@ -427,14 +427,29 @@ public export data SigVars = SigVars {
   svAlias : Option AliasUse,
 }
 
--- An alias where it is used: its name and identity, the place, the label of each of its `Authority`
+-- The label of each `Authority` parameter of an alias, and whether the parameter
+-- ranges over patterns alone (`Authority L*`).
+export type AuthorityParams = List (String, (EffLabel, Bool))
+
+-- An alias occurrence that takes arguments and that an impl's head, a `requires` or an
+-- interface method's type writes, as written.  Those are read expanded, so what is
+-- wrong with an argument is judged on this, where it is given
+-- (`checkAliasOccurrences`).
+public export data AliasOccurrence = AliasOccurrence {
+  aoWritten : Ty,
+  -- whether it is a head's or a predicate's whole argument, where a row it leads with is
+  -- refused once its alias is expanded (`refuseHeadRow`)
+  aoWhole : Bool,
+}
+
+-- An alias where it is used: its name and identity, the place, its `Authority`
 -- parameters, the type each parameter is given, and the alias whose right-hand side the
 -- use is in.  Reports read it, and whether one is made; no judgment does.
 public export data AliasUse = AliasUse {
   auName : String,
   auKey : TabKey,
   auLoc : Option Loc,
-  auLabels : List (String, EffLabel),
+  auAuthorities : AuthorityParams,
   auGiven : List (String, Ty),
   auWithin : Option AliasUse,
 }
@@ -540,7 +555,9 @@ public export data ImplUniverse =
 (DData Public "InvocationView" () ((variant "InvocationView" (ConPos (TyApp (TyCon "List") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "InvocationBasis" () ((variant "CheckedBasis" (ConPos (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (variant "RecordedBasis" (ConPos (TyCon "InvocationView")))) ())
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "svKinds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))) (field "svAlias" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
-(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auKey" (TyCon "TabKey")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auLabels" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
+(DTypeAlias true "AuthorityParams" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))))
+(DData Public "AliasOccurrence" () ((variant "AliasOccurrence" (ConNamed (field "aoWritten" (TyCon "Ty")) (field "aoWhole" (TyCon "Bool"))))) ())
+(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auKey" (TyCon "TabKey")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auAuthorities" (TyCon "AuthorityParams")) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "CtorFieldConflict" () ((variant "CtorWithholds" (ConPos (TyCon "String"))) (variant "CtorSlotsDiffer" (ConPos (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "CtorTypesDiffer" (ConPos (TyCon "String") (TyCon "Mono") (TyCon "String") (TyCon "Mono")))) ())
 (DData Public "BuiltinClass" () ((variant "BNum" (ConPos)) (variant "BEq" (ConPos)) (variant "BOrd" (ConPos)) (variant "BSemigroup" (ConPos))) ())
 (DData Public "BuiltinClasses" () ((variant "BuiltinClasses" (ConNamed (field "bcNum" (TyCon "TyConOrigin")) (field "bcEq" (TyCon "TyConOrigin")) (field "bcOrd" (TyCon "TyConOrigin")) (field "bcSemigroup" (TyCon "TyConOrigin")) (field "bcNumPresent" (TyCon "Bool")) (field "bcEqPresent" (TyCon "Bool")) (field "bcOrdPresent" (TyCon "Bool")) (field "bcSemigroupPresent" (TyCon "Bool")) (field "bcPreludeSeeded" (TyCon "Bool"))))) ())
@@ -585,7 +602,9 @@ public export data ImplUniverse =
 (DData Public "InvocationView" () ((variant "InvocationView" (ConPos (TyApp (TyCon "List") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "InvocationBasis" () ((variant "CheckedBasis" (ConPos (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (variant "RecordedBasis" (ConPos (TyCon "InvocationView")))) ())
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "svKinds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))) (field "svAlias" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
-(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auKey" (TyCon "TabKey")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auLabels" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
+(DTypeAlias true "AuthorityParams" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))))
+(DData Public "AliasOccurrence" () ((variant "AliasOccurrence" (ConNamed (field "aoWritten" (TyCon "Ty")) (field "aoWhole" (TyCon "Bool"))))) ())
+(DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auKey" (TyCon "TabKey")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auAuthorities" (TyCon "AuthorityParams")) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "CtorFieldConflict" () ((variant "CtorWithholds" (ConPos (TyCon "String"))) (variant "CtorSlotsDiffer" (ConPos (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "CtorTypesDiffer" (ConPos (TyCon "String") (TyCon "Mono") (TyCon "String") (TyCon "Mono")))) ())
 (DData Public "BuiltinClass" () ((variant "BNum" (ConPos)) (variant "BEq" (ConPos)) (variant "BOrd" (ConPos)) (variant "BSemigroup" (ConPos))) ())
 (DData Public "BuiltinClasses" () ((variant "BuiltinClasses" (ConNamed (field "bcNum" (TyCon "TyConOrigin")) (field "bcEq" (TyCon "TyConOrigin")) (field "bcOrd" (TyCon "TyConOrigin")) (field "bcSemigroup" (TyCon "TyConOrigin")) (field "bcNumPresent" (TyCon "Bool")) (field "bcEqPresent" (TyCon "Bool")) (field "bcOrdPresent" (TyCon "Bool")) (field "bcSemigroupPresent" (TyCon "Bool")) (field "bcPreludeSeeded" (TyCon "Bool"))))) ())

@@ -1,5 +1,5 @@
 # META
-source_lines=313
+source_lines=373
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_group.mdk — one compiled probe for several test files.
@@ -17,9 +17,11 @@ stages=DESUGAR,MARK
 -- A group changes where a file's probe is compiled and nothing about what it
 -- reports.  The walk's per-file child still loads, judges and reports its file;
 -- it runs the group's binary in place of building its own only when the member
--- the group compiled is, byte for byte, the member the child would write
--- (`offerHolds`).  A group that did not build leaves no marker, so every one of
--- its files builds alone, as it does without a walk.
+-- the group compiled is, byte for byte, the member the child would write, and
+-- every file the child's load read is one the group compiled, with the text it has
+-- now (`offerHolds`): a test may write a file that a later file of the walk
+-- imports.  A group that did not build leaves no marker, so every one of its files
+-- builds alone, as it does without a walk.
 --
 -- One thing a group cannot keep: its members start in one process, so every
 -- member's top-level bindings are evaluated before any member's tests run.  A
@@ -36,8 +38,9 @@ stages=DESUGAR,MARK
 
 import support.path.{hostTextAt, joinPath, canonicalOrSelf}
 import support.stage_count.{stageExit}
+import support.ordmap.{omEmpty, omFromPairs, omLookup}
 import support.util.{endsWith, joinNl, joinWith, splitNl, testFileSuffix}
-import string.{split}
+import string.{split, splitOnce}
 import int as Int
 import driver.build_report.{ppBuildReport}
 import driver.build_request.{
@@ -47,6 +50,8 @@ import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.emit_child.{standInText}
+import driver.load_records.{loadedDigests}
+import driver.loader.{loadProgramFilesE}
 import driver.search_roots.{targetEntryRoots}
 import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
 import tools.probe_transcript.{
@@ -101,6 +106,10 @@ builtMarker = "built"
 
 standInFile : String
 standInFile = "standins"
+
+-- What the group compiled: `<digest>\t<real path>` for each file of its load.
+sourcesFile : String
+sourcesFile = "sources"
 
 -- ── a group ────────────────────────────────────────────────────────────────
 
@@ -225,8 +234,18 @@ buildGroup dir nonce target = do
   _ <- writeNamed (joinPath dir "medaka.toml") manifest
   let paths =
     probeBuildPaths (joinPath dir dispatcherFile) (joinPath dir binaryFile)
+  let stdlibDir = joinPath paths.bpRoot "stdlib"
+  let extraRoots = targetEntryRoots stdlibDir target
+  -- Before the build: a file written while it runs has another digest than the
+  -- record's.
+  _ <- noteSources
+    dir
+    paths.bpInput
+    (targetEntryRoots stdlibDir paths.bpInput
+      ++ extraRoots
+      ++ [joinPath paths.bpRoot "compiler", stdlibDir])
   let options = { probeBuildOptions |
-    boExtraRoots = targetEntryRoots (joinPath paths.bpRoot "stdlib") target,
+    boExtraRoots = extraRoots,
     boStandIns = Some (joinPath dir standInFile),
   }
   _ <- match buildProbe NativeProbe paths dir options
@@ -234,19 +253,35 @@ buildGroup dir nonce target = do
     Err report => Err (ppBuildReport report)
   writeNamed (joinPath dir builtMarker) ""
 
+-- Record the files the build of [entry] over [roots], the emitter's own, reads.
+-- A program that does not load records none; its build says why.
+noteSources : String -> String -> List String -> <IO> Result String Unit
+noteSources dir entry roots =
+  let rows = match loadProgramFilesE (_ => None) entry roots
+    Err _ => []
+    Ok _ =>
+      map
+        ((path, digest) => "\{digest}\t\{canonicalOrSelf path}")
+        (loadedDigests ())
+  writeNamed (joinPath dir sourcesFile) (joinNl rows)
+
 -- ── offers ─────────────────────────────────────────────────────────────────
 
 -- What a walk's child reads about its own file: the group that holds it.
 --   goLabel  = the backend that built the group (`probeLabel`)
 --   goMember = the file's number in the group
+--   goReal   = the file's real path
 --   goSource = the member the group compiled
+--   goSources = the record of the files the group compiled
 --   goBinary = the group's probe
 --   goBuilt  = the marker of a build that succeeded
 public export data GroupOffer = GroupOffer {
   goLabel : String,
   goMember : Int,
   goNonce : String,
+  goReal : String,
   goSource : String,
+  goSources : String,
   goBinary : String,
   goBuilt : String,
 }
@@ -303,29 +338,57 @@ offerOf target line = match split "\t" line
       goLabel = label,
       goMember = member,
       goNonce = nonce,
+      goReal = real,
       goSource = joinPath dir (memberFile member target),
+      goSources = joinPath dir sourcesFile,
       goBinary = joinPath dir binaryFile,
       goBuilt = joinPath dir builtMarker,
     }
   _ => None
 
--- Whether the member [offer]'s group compiled is exactly [member].
+-- Whether the member [offer]'s group compiled is exactly [member], and the files
+-- this process's latest load read for it are the ones the group compiled.  A file
+-- with no import is not loaded, and has only its own text to compare.
 export
 offerHolds : GroupOffer -> String -> <IO> Bool
-offerHolds offer member = match readFile offer.goSource
-  Ok compiled => compiled == member
-  Err _ => False
+offerHolds offer member = match (
+  readFile offer.goSource,
+  readFile offer.goSources,
+)
+  (Ok compiled, Ok rows) =>
+    compiled == member && sourcesAgree offer.goReal rows (loadedDigests ())
+  _ => False
+
+-- Whether each of the files [loaded], with its digest, has that digest in the
+-- record [text].  The file at the real path [own] is the member, which the group
+-- compiled from a copy.
+sourcesAgree : String -> String -> List (String, String) -> <IO> Bool
+sourcesAgree own text loaded =
+  let compiled =
+    omFromPairs
+      (filterMap
+        (line => map ((digest, path) => (path, digest)) (splitOnce "\t" line))
+        (splitNl text))
+      omEmpty
+  all
+    ((path, digest) =>
+      let real = canonicalOrSelf path
+      real == own || omLookup real compiled == Some digest)
+    loaded
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "testFileSuffix" false))))
-(DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("driver" "build_report") ((mem "ppBuildReport" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "loadedDigests" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesE" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))
@@ -349,6 +412,8 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "builtMarker" () (ELit (LString "built")))
 (DTypeSig false "standInFile" (TyCon "String"))
 (DFunDef false "standInFile" () (ELit (LString "standins")))
+(DTypeSig false "sourcesFile" (TyCon "String"))
+(DFunDef false "sourcesFile" () (ELit (LString "sources")))
 (DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String")) (field "gmEntered" (TyCon "Bool"))))) ())
 (DData Public "Group" () ((variant "Group" (ConNamed (field "ggDir" (TyCon "String")) (field "ggNonce" (TyCon "String")) (field "ggMembers" (TyApp (TyCon "List") (TyCon "GroupMember")))))) ())
 (DTypeSig false "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
@@ -376,8 +441,10 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "runGroupBuildCmd" ((PList (PVar "dir") (PVar "nonce") (PVar "target"))) (EMatch (EApp (EApp (EApp (EVar "buildGroup") (EVar "dir")) (EVar "nonce")) (EVar "target")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "why"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
 (DFunDef false "runGroupBuildCmd" (PWild) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "usage: medaka test --group-probe <dir> <nonce> <target>")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 2))))))
 (DTypeSig false "buildGroup" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "buildGroup" ((PVar "dir") (PVar "nonce") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "scratchProbeManifest") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_test"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "dir")) (fa "spLinks" (EVar "True"))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "Ok") (EVar "text"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EVar "fault"))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))))) (ELam ((PVar "manifest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml")))) (EVar "manifest"))) (ELam (PWild) (ELet false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "dispatcherFile"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (ELet false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boStandIns" (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "standInFile")))))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "NativeProbe")) (EVar "paths")) (EVar "dir")) (EVar "options")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report")))))) (ELam (PWild) (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))) (ELit (LString ""))))))))))))
-(DData Public "GroupOffer" () ((variant "GroupOffer" (ConNamed (field "goLabel" (TyCon "String")) (field "goMember" (TyCon "Int")) (field "goNonce" (TyCon "String")) (field "goSource" (TyCon "String")) (field "goBinary" (TyCon "String")) (field "goBuilt" (TyCon "String"))))) ())
+(DFunDef false "buildGroup" ((PVar "dir") (PVar "nonce") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "scratchProbeManifest") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_test"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "dir")) (fa "spLinks" (EVar "True"))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "Ok") (EVar "text"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EVar "fault"))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))))) (ELam ((PVar "manifest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml")))) (EVar "manifest"))) (ELam (PWild) (ELet false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "dispatcherFile"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (ELet false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib"))) (ELet false (PVar "extraRoots") (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "noteSources") (EVar "dir")) (EFieldAccess (EVar "paths") "bpInput")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EFieldAccess (EVar "paths") "bpInput")) (EVar "extraRoots")) (EListLit (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "compiler"))) (EVar "stdlibDir"))))) (ELam (PWild) (ELet false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EVar "extraRoots")) (fa "boStandIns" (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "standInFile")))))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "NativeProbe")) (EVar "paths")) (EVar "dir")) (EVar "options")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report")))))) (ELam (PWild) (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))) (ELit (LString ""))))))))))))))))
+(DTypeSig false "noteSources" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "noteSources" ((PVar "dir") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "rows") (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesE") (ELam (PWild) (EVar "None"))) (EVar "entry")) (EVar "roots")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "digest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EVar "path")))) (ELit (LString ""))))) (EApp (EVar "loadedDigests") (ELit LUnit)))))) (DoExpr (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "sourcesFile"))) (EApp (EVar "joinNl") (EVar "rows"))))))
+(DData Public "GroupOffer" () ((variant "GroupOffer" (ConNamed (field "goLabel" (TyCon "String")) (field "goMember" (TyCon "Int")) (field "goNonce" (TyCon "String")) (field "goReal" (TyCon "String")) (field "goSource" (TyCon "String")) (field "goSources" (TyCon "String")) (field "goBinary" (TyCon "String")) (field "goBuilt" (TyCon "String"))))) ())
 (DTypeSig true "offersEnv" (TyCon "String"))
 (DFunDef false "offersEnv" () (ELit (LString "MEDAKA_TEST_GROUP_OFFERS")))
 (DTypeSig true "offersText" (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyEffect ("IO") None (TyCon "String"))))
@@ -389,20 +456,25 @@ offerHolds offer member = match readFile offer.goSource
 (DTypeSig false "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "offerIn" ((PVar "label") (PVar "target") (PVar "text")) (EApp (EApp (EVar "find") (ELam ((PVar "offer")) (EBinOp "==" (EFieldAccess (EVar "offer") "goLabel") (EVar "label")))) (EApp (EApp (EVar "filterMap") (EApp (EVar "offerOf") (EVar "target"))) (EApp (EVar "splitNl") (EVar "text")))))
 (DTypeSig false "offerOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer")))))
-(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goReal" (EVar "real")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goSources" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "sourcesFile"))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "offerHolds" (TyFun (TyCon "GroupOffer") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "offerHolds" ((PVar "offer") (PVar "member")) (EMatch (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSource")) (arm (PCon "Ok" (PVar "compiled")) () (EBinOp "==" (EVar "compiled") (EVar "member"))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DFunDef false "offerHolds" ((PVar "offer") (PVar "member")) (EMatch (ETuple (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSource")) (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSources"))) (arm (PTuple (PCon "Ok" (PVar "compiled")) (PCon "Ok" (PVar "rows"))) () (EBinOp "&&" (EBinOp "==" (EVar "compiled") (EVar "member")) (EApp (EApp (EApp (EVar "sourcesAgree") (EFieldAccess (EVar "offer") "goReal")) (EVar "rows")) (EApp (EVar "loadedDigests") (ELit LUnit))))) (arm PWild () (EVar "False"))))
+(DTypeSig false "sourcesAgree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "sourcesAgree" ((PVar "own") (PVar "text") (PVar "loaded")) (EBlock (DoLet false false (PVar "compiled") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "filterMap") (ELam ((PVar "line")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "digest") (PVar "path"))) (ETuple (EVar "path") (EVar "digest")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "\t"))) (EVar "line"))))) (EApp (EVar "splitNl") (EVar "text")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PTuple (PVar "path") (PVar "digest"))) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "real") (EVar "own")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "real")) (EVar "compiled")) (EApp (EVar "Some") (EVar "digest")))))))) (EVar "loaded")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "testFileSuffix" false))))
-(DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("driver" "build_report") ((mem "ppBuildReport" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "loadedDigests" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesE" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))
@@ -426,6 +498,8 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "builtMarker" () (ELit (LString "built")))
 (DTypeSig false "standInFile" (TyCon "String"))
 (DFunDef false "standInFile" () (ELit (LString "standins")))
+(DTypeSig false "sourcesFile" (TyCon "String"))
+(DFunDef false "sourcesFile" () (ELit (LString "sources")))
 (DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String")) (field "gmEntered" (TyCon "Bool"))))) ())
 (DData Public "Group" () ((variant "Group" (ConNamed (field "ggDir" (TyCon "String")) (field "ggNonce" (TyCon "String")) (field "ggMembers" (TyApp (TyCon "List") (TyCon "GroupMember")))))) ())
 (DTypeSig false "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
@@ -453,8 +527,10 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "runGroupBuildCmd" ((PList (PVar "dir") (PVar "nonce") (PVar "target"))) (EMatch (EApp (EApp (EApp (EVar "buildGroup") (EVar "dir")) (EVar "nonce")) (EVar "target")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "why"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
 (DFunDef false "runGroupBuildCmd" (PWild) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "usage: medaka test --group-probe <dir> <nonce> <target>")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 2))))))
 (DTypeSig false "buildGroup" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "buildGroup" ((PVar "dir") (PVar "nonce") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "scratchProbeManifest") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_test"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "dir")) (fa "spLinks" (EVar "True"))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "Ok") (EVar "text"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EVar "fault"))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))))) (ELam ((PVar "manifest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml")))) (EVar "manifest"))) (ELam (PWild) (ELet false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "dispatcherFile"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (ELet false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boStandIns" (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "standInFile")))))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "NativeProbe")) (EVar "paths")) (EVar "dir")) (EVar "options")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report")))))) (ELam (PWild) (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))) (ELit (LString ""))))))))))))
-(DData Public "GroupOffer" () ((variant "GroupOffer" (ConNamed (field "goLabel" (TyCon "String")) (field "goMember" (TyCon "Int")) (field "goNonce" (TyCon "String")) (field "goSource" (TyCon "String")) (field "goBinary" (TyCon "String")) (field "goBuilt" (TyCon "String"))))) ())
+(DFunDef false "buildGroup" ((PVar "dir") (PVar "nonce") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "scratchProbeManifest") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_test"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "dir")) (fa "spLinks" (EVar "True"))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "Ok") (EVar "text"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EVar "fault"))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))))) (ELam ((PVar "manifest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml")))) (EVar "manifest"))) (ELam (PWild) (ELet false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "dispatcherFile"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (ELet false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib"))) (ELet false (PVar "extraRoots") (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "noteSources") (EVar "dir")) (EFieldAccess (EVar "paths") "bpInput")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EFieldAccess (EVar "paths") "bpInput")) (EVar "extraRoots")) (EListLit (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "compiler"))) (EVar "stdlibDir"))))) (ELam (PWild) (ELet false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EVar "extraRoots")) (fa "boStandIns" (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "standInFile")))))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "NativeProbe")) (EVar "paths")) (EVar "dir")) (EVar "options")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report")))))) (ELam (PWild) (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))) (ELit (LString ""))))))))))))))))
+(DTypeSig false "noteSources" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "noteSources" ((PVar "dir") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "rows") (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesE") (ELam (PWild) (EVar "None"))) (EVar "entry")) (EVar "roots")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "digest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EVar "path")))) (ELit (LString ""))))) (EApp (EVar "loadedDigests") (ELit LUnit)))))) (DoExpr (EApp (EApp (EVar "writeNamed") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "sourcesFile"))) (EApp (EVar "joinNl") (EVar "rows"))))))
+(DData Public "GroupOffer" () ((variant "GroupOffer" (ConNamed (field "goLabel" (TyCon "String")) (field "goMember" (TyCon "Int")) (field "goNonce" (TyCon "String")) (field "goReal" (TyCon "String")) (field "goSource" (TyCon "String")) (field "goSources" (TyCon "String")) (field "goBinary" (TyCon "String")) (field "goBuilt" (TyCon "String"))))) ())
 (DTypeSig true "offersEnv" (TyCon "String"))
 (DFunDef false "offersEnv" () (ELit (LString "MEDAKA_TEST_GROUP_OFFERS")))
 (DTypeSig true "offersText" (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyEffect ("IO") None (TyCon "String"))))
@@ -466,6 +542,8 @@ offerHolds offer member = match readFile offer.goSource
 (DTypeSig false "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "offerIn" ((PVar "label") (PVar "target") (PVar "text")) (EApp (EApp (EDictApp "find") (ELam ((PVar "offer")) (EBinOp "==" (EFieldAccess (EVar "offer") "goLabel") (EVar "label")))) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "offerOf") (EVar "target"))) (EApp (EVar "splitNl") (EVar "text")))))
 (DTypeSig false "offerOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer")))))
-(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goReal" (EVar "real")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goSources" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "sourcesFile"))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "offerHolds" (TyFun (TyCon "GroupOffer") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "offerHolds" ((PVar "offer") (PVar "member")) (EMatch (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSource")) (arm (PCon "Ok" (PVar "compiled")) () (EBinOp "==" (EVar "compiled") (EVar "member"))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DFunDef false "offerHolds" ((PVar "offer") (PVar "member")) (EMatch (ETuple (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSource")) (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSources"))) (arm (PTuple (PCon "Ok" (PVar "compiled")) (PCon "Ok" (PVar "rows"))) () (EBinOp "&&" (EBinOp "==" (EVar "compiled") (EVar "member")) (EApp (EApp (EApp (EVar "sourcesAgree") (EFieldAccess (EVar "offer") "goReal")) (EVar "rows")) (EApp (EVar "loadedDigests") (ELit LUnit))))) (arm PWild () (EVar "False"))))
+(DTypeSig false "sourcesAgree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "sourcesAgree" ((PVar "own") (PVar "text") (PVar "loaded")) (EBlock (DoLet false false (PVar "compiled") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "line")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "digest") (PVar "path"))) (ETuple (EVar "path") (EVar "digest")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "\t"))) (EVar "line"))))) (EApp (EVar "splitNl") (EVar "text")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PTuple (PVar "path") (PVar "digest"))) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "real") (EVar "own")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "real")) (EVar "compiled")) (EApp (EVar "Some") (EVar "digest")))))))) (EVar "loaded")))))

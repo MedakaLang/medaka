@@ -1,5 +1,5 @@
 # META
-source_lines=96
+source_lines=98
 stages=DESUGAR,MARK
 # SOURCE
 -- The profile a built program hands to the kernel before its `main` runs
@@ -22,7 +22,9 @@ import types.capability_manifest.{
   ManifestRequirement(..),
   lookupManifest,
 }
-import types.effect_domain.{Param(..), canonParam}
+import types.effect_domain.{
+  Param(..), canonParam, pathSpelling, programSpelling
+}
 import string.{byteLength, contains, join}
 
 -- The variable `medaka build` sets for its emitter child when the binary is
@@ -47,7 +49,7 @@ programProfile (CheckedEntry entry protocol) outputs =
 
 -- One line for each thing [manifest] performs that the kernel can hold: `R`,
 -- `W`, `X` for `FileRead`, `FileWrite`, `Exec` performed at any element and
--- `r`, `w`, `x` before one element, as the runtime's own bound receives it;
+-- `r`, `w`, `x` before one element, spelled as `medaka manifest` prints it;
 -- `N` for `Net`, `L` for `FileLink`, `F` for `FFI`.  An authority with no
 -- element spelling counts as the whole label, and so does one with an
 -- element the runtime would not read back as one line: the profile may be
@@ -90,9 +92,9 @@ readsAsOneLine element =
 -- or has no element spelling.
 authorityElements : FrozenAuthority -> Option (List String)
 authorityElements (FrozenConst p) = match canonParam p
-  PPath (Some s) => Some [s]
+  PPath (Some s) => Some [pathSpelling s]
   PPrefix (Some s) => Some [s]
-  PProgram (Some s) => Some [s]
+  PProgram (Some s) => Some [programSpelling s]
   _ => None
 authorityElements (FrozenJoin parts) =
   map (flatMap identity) (traverse authorityElements parts)
@@ -102,7 +104,7 @@ authorityElements (FrozenProduct _) = None
 (DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "InvocationProtocol" true) (mem "ManifestLookup" true) (mem "ManifestRequest" true) (mem "ManifestRequirement" true) (mem "lookupManifest" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
 (DUse false (UseGroup ("string") ((mem "byteLength" false) (mem "contains" false) (mem "join" false))))
 (DTypeSig true "confineEmitEnv" (TyCon "String"))
 (DFunDef false "confineEmitEnv" () (ELit (LString "MEDAKA_EMIT_CONFINE")))
@@ -119,7 +121,7 @@ authorityElements (FrozenProduct _) = None
 (DTypeSig false "readsAsOneLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "readsAsOneLine" ((PVar "element")) (EBinOp "&&" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "element")) (EApp (EApp (EVar "contains") (ELit (LString "\0"))) (EVar "element")))) (EBinOp "<" (EApp (EVar "byteLength") (EVar "element")) (ELit (LInt 4000)))))
 (DTypeSig false "authorityElements" (TyFun (TyCon "FrozenAuthority") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "authorityElements" ((PCon "FrozenConst" (PVar "p"))) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm PWild () (EVar "None"))))
+(DFunDef false "authorityElements" ((PCon "FrozenConst" (PVar "p"))) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EApp (EVar "pathSpelling") (EVar "s"))))) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EApp (EVar "programSpelling") (EVar "s"))))) (arm PWild () (EVar "None"))))
 (DFunDef false "authorityElements" ((PCon "FrozenJoin" (PVar "parts"))) (EApp (EApp (EVar "map") (EApp (EVar "flatMap") (EVar "identity"))) (EApp (EApp (EVar "traverse") (EVar "authorityElements")) (EVar "parts"))))
 (DFunDef false "authorityElements" ((PCon "FrozenVar" PWild)) (EVar "None"))
 (DFunDef false "authorityElements" ((PCon "FrozenProduct" PWild)) (EVar "None"))
@@ -127,7 +129,7 @@ authorityElements (FrozenProduct _) = None
 (DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "InvocationProtocol" true) (mem "ManifestLookup" true) (mem "ManifestRequest" true) (mem "ManifestRequirement" true) (mem "lookupManifest" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
 (DUse false (UseGroup ("string") ((mem "byteLength" false) (mem "contains" false) (mem "join" false))))
 (DTypeSig true "confineEmitEnv" (TyCon "String"))
 (DFunDef false "confineEmitEnv" () (ELit (LString "MEDAKA_EMIT_CONFINE")))
@@ -144,7 +146,7 @@ authorityElements (FrozenProduct _) = None
 (DTypeSig false "readsAsOneLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "readsAsOneLine" ((PVar "element")) (EBinOp "&&" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "element")) (EApp (EApp (EVar "contains") (ELit (LString "\0"))) (EVar "element")))) (EBinOp "<" (EApp (EVar "byteLength") (EVar "element")) (ELit (LInt 4000)))))
 (DTypeSig false "authorityElements" (TyFun (TyCon "FrozenAuthority") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "authorityElements" ((PCon "FrozenConst" (PVar "p"))) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm PWild () (EVar "None"))))
+(DFunDef false "authorityElements" ((PCon "FrozenConst" (PVar "p"))) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EApp (EVar "pathSpelling") (EVar "s"))))) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EApp (EVar "programSpelling") (EVar "s"))))) (arm PWild () (EVar "None"))))
 (DFunDef false "authorityElements" ((PCon "FrozenJoin" (PVar "parts"))) (EApp (EApp (EMethodRef "map") (EApp (EDictApp "flatMap") (EVar "identity"))) (EApp (EApp (EMethodRef "traverse") (EVar "authorityElements")) (EVar "parts"))))
 (DFunDef false "authorityElements" ((PCon "FrozenVar" PWild)) (EVar "None"))
 (DFunDef false "authorityElements" ((PCon "FrozenProduct" PWild)) (EVar "None"))

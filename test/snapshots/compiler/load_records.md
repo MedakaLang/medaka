@@ -1,5 +1,5 @@
 # META
-source_lines=142
+source_lines=155
 stages=DESUGAR,MARK
 # SOURCE
 -- A module as the loader hands it over (`LoadedDecls`), and what the latest loads
@@ -11,6 +11,7 @@ import support.ordmap.{
   OrdMap,
   omEmpty,
   omInsert,
+  omKeys,
   omLookup,
   omFromPairs,
 }
@@ -97,6 +98,18 @@ loadedSourceDigest path src = match omLookup path (!loadedSourcesRef).sources
       digest
   _ => sha256Hex src
 
+-- Each file of the latest load with the digest of the text the load parsed.
+export
+loadedDigests : Unit -> List (String, String)
+loadedDigests () =
+  let sources = (!loadedSourcesRef).sources
+  filterMap
+    (path =>
+      map
+        (row => (path, loadedSourceDigest path row.source))
+        (omLookup path sources))
+    (omKeys sources)
+
 export
 loadedHomeOf : String -> Option (String, String)
 loadedHomeOf key = omLookup key (!loadedSourcesRef).homes
@@ -146,7 +159,7 @@ loadedHomes mods =
     mods
 # DESUGAR
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DData Private "LoadedText" () ((variant "LoadedText" (ConNamed (field "source" (TyCon "String")) (field "digest" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
 (DData Private "LoadRecords" () ((variant "LoadRecords" (ConNamed (field "sources" (TyApp (TyCon "OrdMap") (TyCon "LoadedText"))) (field "homes" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String")))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
@@ -168,6 +181,8 @@ loadedHomes mods =
 (DFunDef false "loadedSourceOf" ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "source"))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources"))))
 (DTypeSig true "loadedSourceDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "loadedSourceDigest" ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (arm (PCon "Some" (PVar "row")) ((GBool (EBinOp "==" (EFieldAccess (EVar "row") "source") (EVar "src")))) (EMatch (EUnOp "!" (EFieldAccess (EVar "row") "digest")) (arm (PCon "Some" (PVar "digest")) () (EVar "digest")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "digest") (EApp (EVar "sha256Hex") (EVar "src"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "row") "digest")) (EApp (EVar "Some") (EVar "digest")))) (DoExpr (EVar "digest")))))) (arm PWild () (EApp (EVar "sha256Hex") (EVar "src")))))
+(DTypeSig true "loadedDigests" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "loadedDigests" ((PLit LUnit)) (EBlock (DoLet false false (PVar "sources") (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EVar "path") (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EFieldAccess (EVar "row") "source"))))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources"))))) (EApp (EVar "omKeys") (EVar "sources"))))))
 (DTypeSig true "loadedHomeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "loadedHomeOf" ((PVar "key")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "homes")))
 (DData Public "LoadedDecls" () ((variant "LoadedDecls" (ConNamed (field "modId" (TyCon "String")) (field "path" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
@@ -183,7 +198,7 @@ loadedHomes mods =
 (DFunDef false "loadedHomes" ((PVar "mods")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EVar "toList") (EApp (EApp (EVar "map") (ELam ((PVar "home")) (ETuple (EFieldAccess (EVar "m") "modId") (EVar "home")))) (EApp (EVar "loadedHomeOf") (EFieldAccess (EVar "m") "modId")))))) (EVar "mods")))
 # MARK
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DData Private "LoadedText" () ((variant "LoadedText" (ConNamed (field "source" (TyCon "String")) (field "digest" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
 (DData Private "LoadRecords" () ((variant "LoadRecords" (ConNamed (field "sources" (TyApp (TyCon "OrdMap") (TyCon "LoadedText"))) (field "homes" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String")))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
@@ -205,6 +220,8 @@ loadedHomes mods =
 (DFunDef false "loadedSourceOf" ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "source"))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources"))))
 (DTypeSig true "loadedSourceDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "loadedSourceDigest" ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (arm (PCon "Some" (PVar "row")) ((GBool (EBinOp "==" (EFieldAccess (EVar "row") "source") (EVar "src")))) (EMatch (EUnOp "!" (EFieldAccess (EVar "row") "digest")) (arm (PCon "Some" (PVar "digest")) () (EVar "digest")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "digest") (EApp (EVar "sha256Hex") (EVar "src"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "row") "digest")) (EApp (EVar "Some") (EVar "digest")))) (DoExpr (EVar "digest")))))) (arm PWild () (EApp (EVar "sha256Hex") (EVar "src")))))
+(DTypeSig true "loadedDigests" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "loadedDigests" ((PLit LUnit)) (EBlock (DoLet false false (PVar "sources") (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EVar "path") (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EFieldAccess (EVar "row") "source"))))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources"))))) (EApp (EVar "omKeys") (EVar "sources"))))))
 (DTypeSig true "loadedHomeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "loadedHomeOf" ((PVar "key")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "homes")))
 (DData Public "LoadedDecls" () ((variant "LoadedDecls" (ConNamed (field "modId" (TyCon "String")) (field "path" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl")))))) ())

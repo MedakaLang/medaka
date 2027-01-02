@@ -1,3 +1,5 @@
+argumentLabel : EffParamTy -> List (String, TyConOrigin)
+argumentTerms : Ty -> List EffParamTy
 arithDispatchMethod : String -> Option String
 armHasOr : Pat -> List Guard -> Bool
 authTermNames : List EffParamTy -> List String
@@ -80,6 +82,7 @@ isWrittenLoc : Loc -> Bool
 kindAnnArg : KindAnn -> String
 kindAnnSource : KindAnn -> String
 kindAuthorityUnstamped : String -> Bool -> Option Loc -> KindAnn
+labelledTerms : List EffParamTy -> List EffParamTy
 letBindName : LetBind -> String
 locLine : Loc -> Int
 locateTyAt : Option Loc -> Ty -> Ty
@@ -194,3 +197,4 @@ variantFieldOrder : Variant -> List (String, List String)
 variantFieldTys : Variant -> List Ty
 variantName : Variant -> String
 writtenLoc : Loc -> Option Loc
+writtenTerms : List EffParamTy -> List EffParamTy

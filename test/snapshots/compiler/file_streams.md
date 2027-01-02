@@ -1,5 +1,5 @@
 # META
-source_lines=221
+source_lines=218
 stages=DESUGAR,MARK
 # SOURCE
 -- The externs over an open file, which check the path the file was opened at as well
@@ -8,7 +8,7 @@ stages=DESUGAR,MARK
 import eval.canonical_path.{resolveElement, formAdmits, canonPath}
 import eval.confine.{
   fileBounds, holdsNul, nulMessage, Confined(..), confineFileBounds,
-  confineCanonical, refusal
+  confineStream, refusal
 }
 import eval.file_place.{Leaf(..)}
 import eval.marshal.{unString, vIntArray, unIntArray}
@@ -93,8 +93,8 @@ openedStream _ refused = refused
 -- An operation on an open stream.  The name given may since stand for another
 -- file, so the grant and the bounds must admit both what it names now and the
 -- path the stream was opened at, as `mdk_file_stream_check`
--- (runtime/medaka_rt.c) requires.  Both are judged by the canonical form: the
--- file is already open, and no call is made by the name.  A handle no longer
+-- (runtime/medaka_rt.c) requires.  The file is already open, and no call is
+-- made by the name (`confineStream`).  A handle no longer
 -- open is asked of the host before any path is judged, as the runtime asks: it
 -- holds no such stream, so it reaches no file and answers what the handle is.
 export
@@ -120,10 +120,7 @@ streamNamed write (VList elems) path k =
   if holdsNul path then
     nulStreamErr
   else
-    let named = asEvaluator (_ =>
-      let text = unString path
-      confineCanonical text write Followed (map unString elems) text)
-    streamAnswer (refusal named) k
+    streamAnswer (confineStream write (map unString elems) (unString path)) k
 streamNamed _ _ _ _ = panic "file stream: the granted authority is not a List"
 
 streamIsOpen : Value <IO> -> Bool
@@ -226,7 +223,7 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("eval" "canonical_path") ((mem "resolveElement" false) (mem "formAdmits" false) (mem "canonPath" false))))
-(DUse false (UseGroup ("eval" "confine") ((mem "fileBounds" false) (mem "holdsNul" false) (mem "nulMessage" false) (mem "Confined" true) (mem "confineFileBounds" false) (mem "confineCanonical" false) (mem "refusal" false))))
+(DUse false (UseGroup ("eval" "confine") ((mem "fileBounds" false) (mem "holdsNul" false) (mem "nulMessage" false) (mem "Confined" true) (mem "confineFileBounds" false) (mem "confineStream" false) (mem "refusal" false))))
 (DUse false (UseGroup ("eval" "file_place") ((mem "Leaf" true))))
 (DUse false (UseGroup ("eval" "marshal") ((mem "unString" false) (mem "vIntArray" false) (mem "unIntArray" false))))
 (DUse false (UseGroup ("eval" "performed_log") ((mem "asEvaluator" false))))
@@ -270,7 +267,7 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 (DTypeSig true "grantedStream" (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))) (TyApp (TyCon "Value") (TyRow ("IO") None)))))
 (DFunDef false "grantedStream" ((PVar "write") (PVar "f")) (EApp (EVar "VPrim") (ELam ((PVar "a")) (EApp (EVar "VPrim") (ELam ((PVar "b")) (EApp (EVar "VPrim") (ELam ((PVar "c")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EIf (EApp (EVar "not") (EApp (EVar "streamIsOpen") (EVar "b"))) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c")) (EApp (EApp (EApp (EApp (EVar "streamNamed") (EVar "write")) (EVar "g")) (EVar "a")) (ELam (PWild) (EApp (EApp (EVar "streamAnswer") (EApp (EVar "refusal") (EApp (EApp (EApp (EVar "openedOutside") (EVar "write")) (EVar "g")) (EVar "b")))) (ELam (PWild) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c"))))))))))))))))
 (DTypeSig false "streamNamed" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None))))))))
-(DFunDef false "streamNamed" ((PVar "write") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EVar "nulStreamErr") (EBlock (DoLet false false (PVar "named") (EApp (EVar "asEvaluator") (ELam (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "unString") (EVar "path"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "confineCanonical") (EVar "text")) (EVar "write")) (EVar "Followed")) (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (EVar "text"))))))) (DoExpr (EApp (EApp (EVar "streamAnswer") (EApp (EVar "refusal") (EVar "named"))) (EVar "k"))))))
+(DFunDef false "streamNamed" ((PVar "write") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EVar "nulStreamErr") (EApp (EApp (EVar "streamAnswer") (EApp (EApp (EApp (EVar "confineStream") (EVar "write")) (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (EApp (EVar "unString") (EVar "path")))) (EVar "k"))))
 (DFunDef false "streamNamed" (PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "file stream: the granted authority is not a List"))))
 (DTypeSig false "streamIsOpen" (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyCon "Bool")))
 (DFunDef false "streamIsOpen" ((PCon "VInt" (PVar "token"))) (EApp (EApp (EVar "HM.has") (EVar "token")) (EVar "streamPaths")))
@@ -318,7 +315,7 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("eval" "canonical_path") ((mem "resolveElement" false) (mem "formAdmits" false) (mem "canonPath" false))))
-(DUse false (UseGroup ("eval" "confine") ((mem "fileBounds" false) (mem "holdsNul" false) (mem "nulMessage" false) (mem "Confined" true) (mem "confineFileBounds" false) (mem "confineCanonical" false) (mem "refusal" false))))
+(DUse false (UseGroup ("eval" "confine") ((mem "fileBounds" false) (mem "holdsNul" false) (mem "nulMessage" false) (mem "Confined" true) (mem "confineFileBounds" false) (mem "confineStream" false) (mem "refusal" false))))
 (DUse false (UseGroup ("eval" "file_place") ((mem "Leaf" true))))
 (DUse false (UseGroup ("eval" "marshal") ((mem "unString" false) (mem "vIntArray" false) (mem "unIntArray" false))))
 (DUse false (UseGroup ("eval" "performed_log") ((mem "asEvaluator" false))))
@@ -362,7 +359,7 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 (DTypeSig true "grantedStream" (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))) (TyApp (TyCon "Value") (TyRow ("IO") None)))))
 (DFunDef false "grantedStream" ((PVar "write") (PVar "f")) (EApp (EVar "VPrim") (ELam ((PVar "a")) (EApp (EVar "VPrim") (ELam ((PVar "b")) (EApp (EVar "VPrim") (ELam ((PVar "c")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EIf (EApp (EVar "not") (EApp (EVar "streamIsOpen") (EVar "b"))) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c")) (EApp (EApp (EApp (EApp (EVar "streamNamed") (EVar "write")) (EVar "g")) (EVar "a")) (ELam (PWild) (EApp (EApp (EVar "streamAnswer") (EApp (EVar "refusal") (EApp (EApp (EApp (EVar "openedOutside") (EVar "write")) (EVar "g")) (EVar "b")))) (ELam (PWild) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c"))))))))))))))))
 (DTypeSig false "streamNamed" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None))))))))
-(DFunDef false "streamNamed" ((PVar "write") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EVar "nulStreamErr") (EBlock (DoLet false false (PVar "named") (EApp (EVar "asEvaluator") (ELam (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "unString") (EVar "path"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "confineCanonical") (EVar "text")) (EVar "write")) (EVar "Followed")) (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (EVar "text"))))))) (DoExpr (EApp (EApp (EVar "streamAnswer") (EApp (EVar "refusal") (EVar "named"))) (EVar "k"))))))
+(DFunDef false "streamNamed" ((PVar "write") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EVar "nulStreamErr") (EApp (EApp (EVar "streamAnswer") (EApp (EApp (EApp (EVar "confineStream") (EVar "write")) (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (EApp (EVar "unString") (EVar "path")))) (EVar "k"))))
 (DFunDef false "streamNamed" (PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "file stream: the granted authority is not a List"))))
 (DTypeSig false "streamIsOpen" (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyCon "Bool")))
 (DFunDef false "streamIsOpen" ((PCon "VInt" (PVar "token"))) (EApp (EApp (EVar "HM.has") (EVar "token")) (EVar "streamPaths")))
