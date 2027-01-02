@@ -15,6 +15,7 @@ def main (args : List String) : IO UInt32 := do
     let table ← IO.FS.Handle.mk (System.FilePath.mk dir / "cases.tsv") .write
     let units ← IO.FS.Handle.mk (System.FilePath.mk dir / "units.tsv") .write
     for i in [0:count.toNat!] do
+      let _ := Gen.orderOf (first + i)
       let (c, src) := Gen.build (first + i) (rest != ["plain"])
       -- The source before the case is judged, and a line as soon as it is, so a
       -- run that is stopped shows which case it was on and leaves it to read.

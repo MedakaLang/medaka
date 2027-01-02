@@ -15,12 +15,13 @@
   goes to the checker, which alone says whether the function is accepted: a solution
   larger than it had to be, or a `let` past `dup`'s limits, can only lose an
   acceptance.  That term is the function's body up to the copies `dup` makes, which
-  are of values and so change no run.  `Gen.judge` runs each driver on these terms
+  are of values, and the grouping of a run of appends (`regroup`): neither changes a
+  run.  `Gen.judge` runs each driver on these terms
   as well as on the bodies printed, and `test/formal_agreement.sh` fails on a
   difference, and on a driver whose run leaves its row though the model accepts it
   and every function it can reach.
 -/
-import EffectCore.Typing
+import EffectCore.Soundness
 namespace EffectCore.Solve
 open EffectCore
 
@@ -135,6 +136,28 @@ def dup : Tm → Tm
   | .print a => .print (dup a)
   | t => t
 
+-- A run of appends.
+
+/-- `a ++ b` with a run of appends in `a` grouped to the right. -/
+def append : Tm → Tm → Tm
+  | .cat a b, c => .cat a (append b c)
+  | a, b => .cat a b
+
+/-- The term with each run of appends grouped to the right: `(a ++ b) ++ c` is
+    `a ++ (b ++ c)`.  The compiler reads a run as one however it is grouped, and the
+    checker each append by itself, from the authority of its two sides: it knows
+    that `dir ++ ("/" ++ name)` goes on past a `/`, and not that `(dir ++ "/") ++ name`
+    does. -/
+def regroup : Tm → Tm
+  | .lam t b => .lam t (regroup b)
+  | .app f a => .app (regroup f) (regroup a)
+  | .letE a b => .letE (regroup a) (regroup b)
+  | .cat a b => append (regroup a) (regroup b)
+  | .ite c a b => .ite (regroup c) (regroup a) (regroup b)
+  | .read a => .read (regroup a)
+  | .print a => .print (regroup a)
+  | t => t
+
 -- A local function nothing uses.
 
 /-- The term with each variable above `d` one binder nearer: what stood under a
@@ -199,10 +222,19 @@ structure St where
   nA : Nat := 0
   nR : Nat := 0
   cs : List C := []
+  /-- The unknown authorities in the types a use writes for type variables, and in those of
+      the parameters of lambdas. -/
+  inTypes : List Nat := []
+  inParams : List Nat := []
 
 abbrev M := StateM St
 
 def newA : M ATm := modifyGet fun s => (.var (U + s.nA), { s with nA := s.nA + 1 })
+/-- What `m` gives, and the unknown authorities it makes. -/
+def making {α : Type} (m : M α) : M (α × List Nat) := do
+  let first := (← get).nA
+  let a ← m
+  return (a, (List.range ((← get).nA - first)).map (first + ·))
 def newR : M Row := modifyGet fun s => (⟨ATm.bot, false, [U + s.nR]⟩, { s with nR := s.nR + 1 })
 def emit (c : C) : M Unit := modify fun s => { s with cs := c :: s.cs }
 
@@ -250,7 +282,8 @@ def gen (S : List FunDef) : List Ty → Tm → M (Tm × Ty × Row)
     | _, _ => pure ()
     return (.cat a' b', .str u, ra.join rb)
   | Γ, .lam t b => do
-    let t' ← fresh t
+    let (t', made) ← making (fresh t)
+    modify fun s => { s with inParams := s.inParams ++ made }
     let (b', tb, rb) ← gen S (t' :: Γ) b
     return (.lam t' b', .arr t' rb tb, Row.empty)
   | Γ, .app f a => do
@@ -279,7 +312,8 @@ def gen (S : List FunDef) : List Ty → Tm → M (Tm × Ty × Row)
       let sig : Ty := .arr fd.param fd.row fd.res
       let as' ← fd.bounds.mapM fun _ => newA
       let rs' ← (List.range (span (rowVars sig))).mapM fun _ => newR
-      let ts' ← (List.range (span (tvars sig))).mapM fun k => fresh (ts.getD k .unit)
+      let (ts', made) ← making ((List.range (span (tvars sig))).mapM fun k => fresh (ts.getD k .unit))
+      modify fun s => { s with inTypes := s.inTypes ++ made }
       return (.fn g as' rs' ts', sig.subst as' rs' ts', Row.empty)
     | none => return (.fn g as rs ts, .unit, Row.empty)
   | Γ, .read a => do
@@ -339,7 +373,7 @@ def Sol.tm (s : Sol) : Tm → Tm
 def text : Pat → Str
   | .exact s => s
   | .pre s => s
-  | .dir _ => []
+  | .dir _ | .stem _ _ | .file _ => []
 
 /-- The longest text that begins both. -/
 def common : Str → Str → Str
@@ -397,18 +431,31 @@ def iterate (B : List Auth) (cs : List C) (wide : Bool) : Nat → Sol → Sol
 
 /-- The function with the types its body does not write filled in.  The unknowns are
     raised until they settle; one that has not after twelve rounds is then raised
-    past the join (`widen`). -/
-def solve (S : List FunDef) (fd : FunDef) : FunDef :=
+    past the join (`widen`).  Those `loose` picks begin at the whole domain. -/
+def solveFrom (loose : St → List Nat) (S : List FunDef) (fd : FunDef) : FunDef :=
   let act : M Tm := do
-    let (b, tb, rb) ← gen S [fd.param] (dup fd.body)
+    let (b, tb, rb) ← gen S [fd.param] (dup (regroup fd.body))
     within true tb fd.res
     emit (.r rb fd.row)
     return b
   let (b, st) := act.run {}
   let cs := st.cs.reverse
   let s := iterate fd.bounds cs false 12
-    ⟨Array.replicate st.nA ATm.bot, Array.replicate st.nR Row.empty⟩
+    ⟨(Array.range st.nA).map fun k => if (loose st).contains k then ATm.top else ATm.bot,
+     Array.replicate st.nR Row.empty⟩
   let s := iterate fd.bounds cs true 400 s
   { fd with body := s.tm b }
+
+/-- The function with the least solution filled in. -/
+def solve : List FunDef → FunDef → FunDef := solveFrom (fun _ => [])
+
+/-- Whether the checker accepts a solution with the texts of type variables, of lambdas'
+    parameters or of both at the whole domain.  The compiler takes a text that goes through
+    a generic function or a lambda within an append for one not seen.  More can be known of a
+    text than helps it: after `"a/b"`, a text not seen stays within `a/b*`, and `"/.."` does
+    not (`"a/b" ++ same "/.."`, which the run refuses). -/
+def unseenOk (S : List FunDef) (fd : FunDef) : Bool :=
+  [St.inTypes, St.inParams, fun st => st.inTypes ++ st.inParams].any
+    fun loose => checkFun S (solveFrom loose S fd)
 
 end EffectCore.Solve

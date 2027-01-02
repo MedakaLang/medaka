@@ -92,6 +92,22 @@ instance : Inhabited DataDef := ⟨⟨0, 0, 0, .unit⟩⟩
 instance : Inhabited ATm := ⟨ATm.bot⟩
 instance : Inhabited Row := ⟨Row.empty⟩
 
+-- The order the patterns of a case are of (`Surface.Order`).  It is read by what
+-- makes a pattern a signature writes, by what picks texts and by the printer: the
+-- bodies and the verdicts are made the same way in both.
+variable [o : Surface.Order]
+
+/-- A pattern as a signature of the case's order writes it.  In the path order that is
+    the directory or the stem a text begun so is spelled by, and an exact path. -/
+def ordered : Pat → Pat
+  | .pre [] => .pre []
+  | .pre t => if o.paths then .begun t else .pre t
+  | .exact t => if o.paths then .file t else .exact t
+  | p => p
+
+/-- The pattern of a text that begins with `x`. -/
+def pat (x : String) : ATm := .lit [ordered (.pre (s x))]
+
 -- Simple types, and the model's inference without its comparisons.
 
 inductive Sh where
@@ -413,7 +429,8 @@ def instOf (D : List DataDef) (fd : FunDef) (args : List (Option Ty)) (dflt : Li
 
 def texts : List String :=
   ["cfg/", "cfg/a", "cfg/app.toml", "data/x", "a", "", "etc/pw", "b", "cfg", "/a", "..", "cfg/../etc/pw",
-   "../", "cfg/", "cfg/a"]
+   "../", "cfg/", "cfg/a"] ++
+  (if o.paths then ["/", "/a", "./cfg/a", "cfg//a", "cfg/./", ".", "/b/"] else [])
 
 def letTypes : List Ty := [.unit, strT, strT, strT, .arr .unit Row.empty strT, .arr strT Row.empty strT]
 
@@ -430,6 +447,17 @@ def closedOf (d : Nat) (dd : DataDef) (t : Ty := strT) : Ty :=
     here are filled in from the value. -/
 def dataLets (D : List DataDef) : List Ty :=
   (List.range D.length).map fun d => closedOf d D[d]!
+
+/-- The variables in scope typed at a pattern or a binder, in the path order alone: a
+    text appended to one is where that order has rules of its own. -/
+def placed (c : Ctx) : List Nat :=
+  if !o.paths then [] else (List.range c.Γ.length).filter fun i =>
+    match c.Γ[i]! with
+    | .str q => !q.vars.isEmpty || (!q.lits.isEmpty && q.lits != [.pre []])
+    | _ => false
+
+/-- What follows such a variable. -/
+def suffixes : List String := ["/x", "/", "x", "/a/b", "/./x", "/../x", "/..", "..", "."]
 
 mutual
 partial def leaf (c : Ctx) (target : Ty) (fuel : Nat := 3) : G Tm := do
@@ -491,7 +519,7 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
     [(2, 0), (1, 2)] ++ (if hs.isEmpty then [] else [(6, 1)]) ++
       (if pos = .block then [(5, 3)] else []) ++
       (match target with
-       | .str _ => [(2, 4), (3, 5)]
+       | .str _ => [(2, 4), (3, 5)] ++ (if (placed c).isEmpty then [] else [(12, 8)])
        | .unit => [(3, 6)]
        | .arr .. => [(5, 7)]
        | _ => [])
@@ -510,6 +538,10 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
   | 4 => return .cat (← gen c (n - 1) .inline strT) (← gen c (n - 1) .inline strT)
   | 5 => return .read (← gen c (n - 1) .inline strT)
   | 6 => return .print (← gen c (n - 1) .inline strT)
+  | 8 =>
+    let v : Tm := .var (← pick (placed c))
+    let e : Tm := .cat v (← if (← chance 2 3) then return .lit (← pick suffixes).toList else gen c (n - 1) .inline strT)
+    return if (← chance 1 2) then .read e else e
   | _ =>
     match target with
     | .arr a _ b =>
@@ -568,7 +600,7 @@ end
 def writable (a : Auth) : Auth :=
   a.map fun p => match p with
     | .exact [] => .pre []
-    | p => p
+    | p => ordered p
 
 /-- An authority in the one form a signature writes: its patterns, then its variable. -/
 def normATm (q : ATm) : ATm :=
@@ -624,7 +656,7 @@ def plainTy : Ty → Ty
   | .tapp f a => .tapp (plainTy f) (plainTy a)
 
 inductive PK where
-  | str | qual | bind | bindB | unit | cbU | cbS | fnClosed | cbPure | cbOut | fnTop
+  | str | qual | qualStem | qualFile | bind | bindB | unit | cbU | cbS | fnClosed | cbPure | cbOut | fnTop
   | gA | gCb | gCbSame | gThunk
   /-- A value of the data type `d` at the function's own variables. -/
   | dSelf (d : Nat)
@@ -632,11 +664,16 @@ inductive PK where
   | dClosed (d : Nat) (i : Nat)
   deriving Inhabited, Repr
 
+/-- The pattern of the one text `x`. -/
+def exactly (x : String) : ATm := .lit [ordered (.exact (s x))]
+
 def paramOf (D : List DataDef) : PK → List Auth × Ty
   | .str => ([], strT)
   | .qual => ([], .str (pat "cfg/"))
+  | .qualStem => ([], .str (pat "cfg/a"))
+  | .qualFile => ([], .str (exactly "cfg/a"))
   | .bind => ([Auth.top], .str (.var 0))
-  | .bindB => ([[.pre (s "cfg/")]], .str (.var 0))
+  | .bindB => ([(pat "cfg/").lits], .str (.var 0))
   | .unit => ([], .unit)
   | .cbU => ([], .arr .unit ⟨ATm.bot, false, [0]⟩ .unit)
   | .cbS => ([], .arr .unit ⟨ATm.bot, false, [0]⟩ strT)
@@ -651,7 +688,7 @@ def paramOf (D : List DataDef) : PK → List Auth × Ty
   | .dSelf d => (List.replicate D[d]!.auths Auth.top, D[d]!.self d)
   | .dClosed d i =>
     let dd := D[d]!
-    let auth : ATm := [pat "cfg/", ATm.top, pat "cfg/", .lit [.exact (s "cfg/a")]][i % 4]!
+    let auth : ATm := [pat "cfg/", ATm.top, pat "cfg/", exactly "cfg/a"][i % 4]!
     let row : Row := [out, fr (pat "cfg/"), Row.empty, out.join (fr (pat "cfg/")), out][(i / 4) % 5]!
     let ty : Ty := [strT, .str (pat "cfg/"), strT, .unit, .arr .unit out .unit,
                     .arr .unit Row.empty .unit, .arr .unit (fr (pat "cfg/")) strT][(i / 20) % 7]!
@@ -661,7 +698,8 @@ def paramOf (D : List DataDef) : PK → List Auth × Ty
 def paramKinds : List (Nat × PK) :=
   [(4, .str), (2, .qual), (4, .bind), (3, .bindB), (2, .unit), (3, .cbU), (3, .cbS),
    (2, .fnClosed), (1, .cbPure), (1, .cbOut), (1, .fnTop),
-   (2, .gA), (2, .gCb), (1, .gCbSame), (1, .gThunk)]
+   (2, .gA), (2, .gCb), (1, .gCbSame), (1, .gThunk)] ++
+  (if o.paths then [(2, .qualStem), (2, .qualFile)] else [])
 
 def resultTypes : List (Nat × Ty) :=
   [(4, .unit), (6, strT), (2, .arr strT Row.empty strT), (2, .arr .unit Row.empty strT),
@@ -839,10 +877,12 @@ def withLits (r : Row) (ls : Auth) : Row :=
   ⟨if r.fr.vars.isEmpty then .lit ls else .join (.lit ls) (.var 0), r.out, r.tail⟩
 
 def narrowPat (i : Nat) : Pat → Pat
-  | .pre [] => .pre (s "cfg/")
+  | .pre [] => ordered (.pre (s "cfg/"))
   | .pre t => [Pat.exact t, .exact (t ++ ['a']), .pre (t ++ ['a'])][i % 3]!
   | .exact t => .exact (t ++ ['x'])
-  | .dir d => .dir (d ++ ['/', 'a'])
+  | .dir d => [Pat.file (d ++ ['/', 'a']), .dir (d ++ ['/', 'a']), .stem d ['a']][i % 3]!
+  | .stem d st => .stem d (st ++ ['a'])
+  | .file t => .file (t ++ ['x'])
 
 inductive Mut where
   | dropOut | dropLit | narrowLit | dropVar | dropTail | qualRes | swapRows | toVar | addOut
@@ -873,8 +913,8 @@ def applyMut (m : Mut) (fd : FunDef) (k : Nat) (i : Nat) : Option FunDef :=
   | .dropTail => if r.tail.isEmpty then none else some (mapRow fd k fun r => { r with tail := [] })
   | .qualRes =>
     let res := Ty.mapFinal (fun t => match t with
-      | .str _ => .str (if i % 2 = 0 then pat "cfg/" else .lit [.exact (s "cfg/a")])
-      | .data d as rs => .data d (as.map fun _ => if i % 2 = 0 then pat "cfg/" else .lit [.exact (s "cfg/a")]) rs
+      | .str _ => .str (if i % 2 = 0 then pat "cfg/" else exactly "cfg/a")
+      | .data d as rs => .data d (as.map fun _ => if i % 2 = 0 then pat "cfg/" else exactly "cfg/a") rs
       | t => t) fd.res
     if res = fd.res then none else some { fd with res }
   | .swapRows =>
@@ -940,6 +980,10 @@ partial def honestArg (P : List FunDef) (shapes : List Shape) (D : List DataDef)
     | [.exact t] => .lit t
     | [.pre []] => .lit (if alt then [] else s "data/q")
     | [.pre t] => .lit (t ++ (if alt then [] else ['q']))
+    -- The directory itself: a text appended to it lengthens its name.
+    | [.dir d] => .lit (if alt then d else d ++ s "/q")
+    | [.stem d st] => .lit (d ++ ['/'] ++ st ++ (if alt then [] else ['q']))
+    | [.file t] => .lit t
     | _ => .lit (s "data/q")
   | .arr a r b =>
     let free := !r.tail.isEmpty
@@ -952,6 +996,9 @@ partial def honestArg (P : List FunDef) (shapes : List Shape) (D : List DataDef)
           | _ => some (.read (.lit (s "data/z"))))
         | [.pre t] => some (.read (.lit (t ++ ['z'])))
         | [.exact t] => some (.read (.lit t))
+        | [.dir d] => some (.read (.lit (d ++ s "/z")))
+        | [.stem d st] => some (.read (.lit (d ++ ['/'] ++ st ++ ['z'])))
+        | [.file t] => some (.read (.lit t))
         | _ => if free then some (.read (.lit (s "data/z"))) else none
     let body : Tm := match b with
       | .unit => if (r.out || free) && !quiet then .print (.lit (s "z")) else .unit
@@ -1143,6 +1190,19 @@ def named : Tm → List Nat
   | .print a => named a
   | _ => []
 
+/-- Whether a type writes a pattern with a stem or an exact path, which only the path
+    order has. -/
+def hasPath : Ty → Bool
+  | .str q => q.lits.any named
+  | .arr a r b => hasPath a || r.fr.lits.any named || hasPath b
+  | .data _ as rs => as.any (·.lits.any named) || rs.any (·.fr.lits.any named)
+  | .tapp f a => hasPath f || hasPath a
+  | _ => false
+where
+  named : Pat → Bool
+    | .stem .. | .file _ => true
+    | _ => false
+
 /-- Whether a type names a data type. -/
 def hasData : Ty → Bool
   | .data .. => true
@@ -1163,12 +1223,25 @@ def takesApart (shapes : List Shape) : Tm → Bool
   | .app f _ => isApart shapes f || takesApart shapes f
   | _ => false
 
+/-- Whether a body appends to the variable `k`. -/
+def appendsTo (k : Nat) : Tm → Bool
+  | .cat (.var j) b => j == k || appendsTo k b
+  | .cat a b => appendsTo k a || appendsTo k b
+  | .app f a => appendsTo k f || appendsTo k a
+  | .letE a b => appendsTo k a || appendsTo (k + 1) b
+  | .lam _ b => appendsTo (k + 1) b
+  | .ite c a b => appendsTo k c || appendsTo k a || appendsTo k b
+  | .read a | .print a => appendsTo k a
+  | _ => false
+
 /-- The line of a case in the table of units: its interfaces, its functions with a
     context, those of them whose body names the method of the context, its data
     types, its functions whose signature names a data type or whose body
     builds a value of one or takes one apart, and those of them whose signature
-    names one, and its drivers that take a result of a data type apart and apply
-    or read what it held. -/
+    names one, its drivers that take a result of a data type apart and apply
+    or read what it held, whether its patterns are of paths, its functions whose
+    signature writes a stem or an exact path, and its functions that append to a
+    parameter typed at a path pattern. -/
 def Case.units (c : Case) (seed : Nat) : String :=
   let given := (List.range c.n).filter fun i => c.shapes.getD i .fn matches .given _
   let k := 2 * c.datas.length
@@ -1179,7 +1252,16 @@ def Case.units (c : Case) (seed : Nat) : String :=
      toString (given.filter fun i => mentions 0 c.P[i]!.body).length,
      toString c.datas.length, toString usesData.length,
      toString (c.driven.filter fun i => hasData c.P[i]!.param || hasData c.P[i]!.res).length,
-     toString ((c.P.drop c.n).filter fun fd => takesApart c.shapes fd.body).length]
+     toString ((c.P.drop c.n).filter fun fd => takesApart c.shapes fd.body).length,
+     if o.paths then "1" else "0",
+     toString (c.driven.filter fun i =>
+       hasPath c.P[i]!.param || c.P[i]!.row.fr.lits.any hasPath.named || hasPath c.P[i]!.res).length,
+     toString (c.driven.filter fun i =>
+       (match c.P[i]!.param with
+        | .str q => q.lits.any (fun p => match p with
+          | .dir _ | .stem .. | .file _ => true
+          | _ => false)
+        | _ => false) && appendsTo 0 c.P[i]!.body).length]
 
 /-- How the source names what a term names: a method for the function of an impl. -/
 def Case.surface (c : Case) : Surface.Names :=
@@ -1281,7 +1363,7 @@ def genCase (bounded : Bool) (nd : Nat := 0) : G Case := do
       let di0 ← if datas.isEmpty then pure 0 else below 140
       -- The type argument that writes a pattern after `@` is left out with the others.
       let di := if !bounded && (di0 / 20) % 7 == 1 then di0 + 20 else di0
-      let kinds := (paramKinds.filter fun (_, k) => bounded || !(k matches .bindB | .qual)) ++ dataKinds datas di
+      let kinds := (paramKinds.filter fun (_, k) => bounded || !(k matches .bindB | .qual | .qualStem | .qualFile)) ++ dataKinds datas di
       let pk ← weighted kinds
       let results := ((resultsFor pk).filter fun (_, t) => bounded || t != .arr (.str (pat "cfg/")) Row.empty strT) ++
         dataResults datas pk
@@ -1310,12 +1392,19 @@ def accepts (P : List FunDef) (i : Nat) : Bool :=
 /-- The most characters of a text that `run` keeps. -/
 def cap : Nat := 4096
 
-/-- Whether a pattern admits the text of a request `run` made.  A text of `cap`
+/-- Whether a pattern admits the text of a request `run` made, as the checker knows
+    it: of a path pattern, by how the text is spelled (`Pat.den`).  Where the path
+    leads is for the frames of the run.  A text of `cap`
     characters may be the beginning of a longer one, which no exact pattern admits. -/
 def Pat.admits : Pat → Str → Bool
   | .exact t, p => t == p && p.length < cap
   | .pre t, p => t.isPrefixOf p
-  | .dir d, p => Path.admits d p
+  | .dir d, p => Path.led d p
+  | .stem d st, p => Path.led d p &&
+    match (Path.lex (Path.dirAbs d) (Path.comps p)).drop (Path.lex (Path.dirAbs d) (Path.comps d)).length with
+    | c :: _ => st.isPrefixOf c
+    | [] => false
+  | .file t, p => Path.same t p && p.length < cap
 
 /-- Whether a request is outside a row with no variable. -/
 def outside (r : Row) : Ev → Bool
@@ -1444,6 +1533,10 @@ structure Verdict where
       uses that name a method are taken out of it (`Solve.live`): a refusal is
       then in code no run enters. -/
   unused : Bool := false
+  /-- Whether the model accepts every function once a text that goes through a generic
+      function or a lambda is one not seen (`Solve.unseenOk`).  A fault of the compiler
+      can be the same, so such a case is for a reader to judge. -/
+  unseen : Bool := false
   /-- The first driver whose run asks for something outside its row. -/
   escapes : Option Nat
   /-- Whether a read is among the requests outside a row, and whether a print is. -/
@@ -1498,6 +1591,7 @@ def judge (c : Case) : Verdict :=
     else "ran"
   { refused := all.find? fun i => !oks[i]!
     unused := liveOk && !oks.all id
+    unseen := !oks.all id && all.all fun i => oks[i]! || Solve.unseenOk (P.take i) P[i]!
     escapes := (runs.find? fun (i, r) => leaves i r.1.2 (fun _ => true)).map (·.1)
     reads := out fun ev => ev matches .read _
     prints := out fun ev => ev matches .print
@@ -1511,6 +1605,9 @@ def build (seed : Nat) (bounded : Bool := true) : Case × String :=
   let (c, _) := (genCase bounded (dataCount seed)).run (seeded seed)
   (c, Surface.programS c.surface c.decls)
 
+/-- The order of the case of a seed: paths in one case in two. -/
+@[reducible] def orderOf (seed : Nat) : Surface.Order := ⟨seed % 2 == 1⟩
+
 /-- The line of a case in the table of cases. -/
 def lineOf (seed : Nat) (c : Case) : String :=
   let v := judge c
@@ -1520,7 +1617,7 @@ def lineOf (seed : Nat) (c : Case) : String :=
     | none => "-"
   "\t".intercalate
     ["p" ++ toString seed, if v.refused.isNone then "accept" else "refuse",
-     nameOf v.refused ++ (if v.unused then ":unused" else ""),
+     nameOf v.refused ++ (if v.unused then ":unused" else if v.unseen then ":unseen" else ""),
      c.mutation, if v.escapes.isNone then "inside" else "escapes",
      nameOf v.escapes ++ (if v.reads then "/read" else "") ++ (if v.prints then "/print" else ""),
      v.state]
