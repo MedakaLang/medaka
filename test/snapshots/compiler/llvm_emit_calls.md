@@ -1,38 +1,30 @@
 # META
-source_lines=212
+source_lines=187
 stages=DESUGAR,MARK
 # SOURCE
 -- Direct and indirect `call` lines, checked against the callee's registered
--- prototype and recorded for the text audit, and the bridge from the closure
--- convention to a function of another module.
+-- prototype and recorded for the text audit.
 
 import backend.emit_support.{isTailCall}
 import backend.llvm_emit_state.{TailDefine, Emit}
-import backend.llvm_emit_text.{
-  withProgramScope, freshReg, liftDefine, emit, registerL, DefineSite(..),
-  defineHeaderAs
-}
-import backend.llvm_symbol_names as LN
+import backend.llvm_emit_text.{freshReg, emit, registerL}
 import backend.llvm_symbols.{
-  CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..), checkRef,
-  checkCall, CallShape(..)
+  CallConvention(..), LlvmParam, LlvmSymbol(..), Prototype(..), checkRef
 }
 import backend.llvm_text_coverage.{
   CallModifier(..), checkedCallWithConvention, checkedNativeIndirectCall
 }
+import backend.llvm_word_places.{WordPlace(..), placeWords, spills}
 import ir.core_ir.{CExpr}
 import list.{zip}
-import support.ordmap.{omInsert, omHasKey}
-import support.util.{filterList, joinWith, listLen}
 
 -- A function returning an i64 word, with no attributes.
 export
 wordProto : List LlvmParam -> Prototype
 wordProto ps = FuncProto TailCC "i64" ps ""
 
--- C calls cannot inherit tail position: AArch64 sibling-call lowering can
--- omit the incoming tailcc stack-argument cleanup. Explicit native musttail
--- transfers retain their convention and cleanup contract.
+-- C calls cannot inherit tail position: a tailcc function returns by popping an
+-- argument area, which a C function called in its place does not do.
 export
 directCallWith : Emit ->
   CallModifier ->
@@ -40,23 +32,56 @@ directCallWith : Emit ->
   String ->
   List (String, String) ->
   String
+directCallWith e _ (sym@(Foreign _)) ret ops =
+  checkedDirectCall e NoTailCall CCall sym ret ops
 directCallWith e requested sym ret ops =
-  let modifier = match sym
-    Generated _ => effectiveNativeModifier e requested
-    Foreign _ => NoTailCall
-  let convention = match sym
-    Generated _ => TailCC
-    Foreign _ => CCall
-  if convention == TailCC && bridgeRequired modifier ops then
-    registerL
-      e
-      (checkCall sym (CallShape TailCC ret (map fst ops)) !e.symOrigin)
-    let pointer = match sym
-      Generated name => "@" ++ symRef e name
-      Foreign name => "@" ++ name
-    nativeBridgeCall e pointer ret ops
-  else
-    checkedDirectCall e modifier convention sym ret ops
+  let modifier = effectiveNativeModifier e requested
+  checkedDirectCall e modifier TailCC sym ret ops
+
+-- The operands [ops] of a native call as `placeWords` places them: the lines
+-- this writes move each word that leaves its own register.
+placedOperands : Emit -> List (String, String) -> List (String, String)
+placedOperands e ops =
+  let places = placeWords (map fst ops)
+  let cell = if spills places then emitSpillCell e places ops else []
+  flatMap (placedOperand e) (zip ops places) ++ cell
+
+placedOperand : Emit -> ((String, String), WordPlace) -> List (String, String)
+placedOperand _ (op, OwnRegister) = [op]
+placedOperand _ (_, SpillCell _) = []
+placedOperand e ((ty, value), FloatRegister) =
+  let moved = freshReg e
+  emit e "  \{moved} = bitcast \{ty} \{value} to double"
+  [("double", moved)]
+
+-- The cell of the operands that no register holds, as the operand that passes it.
+-- Its header is the tag of no type.
+emitSpillCell : Emit ->
+  List WordPlace ->
+  List (String, String) ->
+  List (String, String)
+emitSpillCell e places ops =
+  let fields =
+    filterMap
+      ((op, place) => match place
+        SpillCell field => Some (field, op)
+        _ => None)
+      (zip ops places)
+  let cell = freshReg e
+  let bytes = intToString (8 * (length fields + 1))
+  emit e (rtLine e cell "ptr" "mdk_alloc_fields" [("i64", bytes)])
+  emit e "  store i64 0, ptr \{cell}"
+  each
+    ((field, (ty, value)) =>
+      let at = freshReg e
+      emit
+        e
+        "  \{at} = getelementptr i64, ptr \{cell}, i64 \{intToString field}"
+      emit e "  store \{ty} \{value}, ptr \{at}")
+    fields
+  let word = freshReg e
+  emit e "  \{word} = ptrtoint ptr \{cell} to i64"
+  [("i64", word)]
 
 export
 checkedDirectCall : Emit ->
@@ -66,7 +91,8 @@ checkedDirectCall : Emit ->
   String ->
   List (String, String) ->
   String
-checkedDirectCall e modifier convention sym ret ops =
+checkedDirectCall e modifier convention sym ret given =
+  let ops = if convention == TailCC then placedOperands e given else given
   match (checkedCallWithConvention
     !e.symbols
     modifier
@@ -129,11 +155,7 @@ export
 closureCall : Emit -> CallModifier -> String -> List String -> String
 closureCall e requested pointer words =
   let modifier = effectiveNativeModifier e requested
-  let ops = i64Ops words
-  if bridgeRequired modifier ops then
-    nativeBridgeCall e pointer "i64" ops
-  else
-    nativeIndirectCall e modifier pointer "i64" ops
+  nativeIndirectCall e modifier pointer "i64" (i64Ops words)
 
 export
 nativeIndirectCall : Emit ->
@@ -142,7 +164,8 @@ nativeIndirectCall : Emit ->
   String ->
   List (String, String) ->
   String
-nativeIndirectCall e modifier pointer ret ops =
+nativeIndirectCall e modifier pointer ret given =
+  let ops = placedOperands e given
   match (checkedNativeIndirectCall
     modifier
     pointer
@@ -157,54 +180,6 @@ nativeIndirectCall e modifier pointer ret ops =
       e.symbolDefects := defect :: !e.symbolDefects
       ""
 
--- AArch64 reloads caller spills before correcting tailcc's callee-pop stack
--- adjustment. A non-inlined C bridge has no work after that call except return.
--- Integers and doubles have eight argument registers each.
-bridgeRequired : CallModifier -> List (String, String) -> Bool
-bridgeRequired MustTailCall _ = False
-bridgeRequired _ ops =
-  let doubles = listLen (filterList (op => fst op == "double") ops)
-  doubles > 8 || listLen ops - doubles > 8
-
-nativeBridgeCall : Emit -> String -> String -> List (String, String) -> String
-nativeBridgeCall e pointer ret ops =
-  let types = map fst ops
-  let sym = LN.llvmName (LN.LNativeCallBridge (joinWith "," (ret :: types)))
-  if omHasKey sym !e.sharedCallHelpers then
-    ()
-  else
-    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
-    withProgramScope e (_ => emitNativeCallBridge e sym ret types)
-  checkedDirectCall
-    e
-    NoTailCall
-    CCall
-    (Generated sym)
-    ret
-    (("ptr", pointer) :: ops)
-
-emitNativeCallBridge : Emit -> String -> String -> List String -> Unit
-emitNativeCallBridge e sym ret types = liftDefine e (_ =>
-  let ops =
-    map
-      ((ty, i) => (ty, "%arg" ++ intToString i))
-      (zip types [0..listLen types])
-  let params = map ((ty, name) => LlvmParam ty name) ops
-  defineHeaderAs
-    e
-    "define internal"
-    LiftedDefine
-    sym
-    (FuncProto CCall ret (LlvmParam "ptr" "%callee" :: params) " noinline")
-  emit e "entry:"
-  let call = nativeIndirectCall e NoTailCall "%callee" ret ops
-  if ret == "void" then
-    emit e ("  " ++ call)
-    emit e "  ret void"
-  else
-    emit e ("  %result = " ++ call)
-    emit e "  ret \{ret} %result")
-
 -- Native word definitions share tailcc, which permits differing parameter
 -- counts at a musttail call. The registry checks the callee's full prototype.
 export
@@ -218,20 +193,27 @@ emitDirectTailCall e _ sym ops =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "isTailCall" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "TailDefine" false) (mem "Emit" false))))
-(DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "withProgramScope" false) (mem "freshReg" false) (mem "liftDefine" false) (mem "emit" false) (mem "registerL" false) (mem "DefineSite" true) (mem "defineHeaderAs" false))))
-(DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "checkRef" false) (mem "checkCall" false) (mem "CallShape" true))))
+(DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshReg" false) (mem "emit" false) (mem "registerL" false))))
+(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" false) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "checkRef" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallModifier" true) (mem "checkedCallWithConvention" false) (mem "checkedNativeIndirectCall" false))))
+(DUse false (UseGroup ("backend" "llvm_word_places") ((mem "WordPlace" true) (mem "placeWords" false) (mem "spills" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false) (mem "listLen" false))))
 (DTypeSig true "wordProto" (TyFun (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "Prototype")))
 (DFunDef false "wordProto" ((PVar "ps")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "TailCC")) (ELit (LString "i64"))) (EVar "ps")) (ELit (LString ""))))
 (DTypeSig true "directCallWith" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))))
-(DFunDef false "directCallWith" ((PVar "e") (PVar "requested") (PVar "sym") (PVar "ret") (PVar "ops")) (EBlock (DoLet false false (PVar "modifier") (EMatch (EVar "sym") (arm (PCon "Generated" PWild) () (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (arm (PCon "Foreign" PWild) () (EVar "NoTailCall")))) (DoLet false false (PVar "convention") (EMatch (EVar "sym") (arm (PCon "Generated" PWild) () (EVar "TailCC")) (arm (PCon "Foreign" PWild) () (EVar "CCall")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "convention") (EVar "TailCC")) (EApp (EApp (EVar "bridgeRequired") (EVar "modifier")) (EVar "ops"))) (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "checkCall") (EVar "sym")) (EApp (EApp (EApp (EVar "CallShape") (EVar "TailCC")) (EVar "ret")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "ops")))) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))))) (DoLet false false (PVar "pointer") (EMatch (EVar "sym") (arm (PCon "Generated" (PVar "name")) () (EBinOp "++" (ELit (LString "@")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "name")))) (arm (PCon "Foreign" (PVar "name")) () (EBinOp "++" (ELit (LString "@")) (EVar "name"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "nativeBridgeCall") (EVar "e")) (EVar "pointer")) (EVar "ret")) (EVar "ops")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "modifier")) (EVar "convention")) (EVar "sym")) (EVar "ret")) (EVar "ops"))))))
+(DFunDef false "directCallWith" ((PVar "e") PWild (PAs "sym" (PCon "Foreign" PWild)) (PVar "ret") (PVar "ops")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "NoTailCall")) (EVar "CCall")) (EVar "sym")) (EVar "ret")) (EVar "ops")))
+(DFunDef false "directCallWith" ((PVar "e") (PVar "requested") (PVar "sym") (PVar "ret") (PVar "ops")) (EBlock (DoLet false false (PVar "modifier") (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "modifier")) (EVar "TailCC")) (EVar "sym")) (EVar "ret")) (EVar "ops")))))
+(DTypeSig false "placedOperands" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "placedOperands" ((PVar "e") (PVar "ops")) (EBlock (DoLet false false (PVar "places") (EApp (EVar "placeWords") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "ops")))) (DoLet false false (PVar "cell") (EIf (EApp (EVar "spills") (EVar "places")) (EApp (EApp (EApp (EVar "emitSpillCell") (EVar "e")) (EVar "places")) (EVar "ops")) (EListLit))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "placedOperand") (EVar "e"))) (EApp (EApp (EVar "zip") (EVar "ops")) (EVar "places"))) (EVar "cell")))))
+(DTypeSig false "placedOperand" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "WordPlace")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "placedOperand" (PWild (PTuple (PVar "op") (PCon "OwnRegister"))) (EListLit (EVar "op")))
+(DFunDef false "placedOperand" (PWild (PTuple PWild (PCon "SpillCell" PWild))) (EListLit))
+(DFunDef false "placedOperand" ((PVar "e") (PTuple (PTuple (PVar "ty") (PVar "value")) (PCon "FloatRegister"))) (EBlock (DoLet false false (PVar "moved") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "moved"))) (ELit (LString " = bitcast "))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString " to double"))))) (DoExpr (EListLit (ETuple (ELit (LString "double")) (EVar "moved"))))))
+(DTypeSig false "emitSpillCell" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "WordPlace")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "emitSpillCell" ((PVar "e") (PVar "places") (PVar "ops")) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "op") (PVar "place"))) (EMatch (EVar "place") (arm (PCon "SpillCell" (PVar "field")) () (EApp (EVar "Some") (ETuple (EVar "field") (EVar "op")))) (arm PWild () (EVar "None"))))) (EApp (EApp (EVar "zip") (EVar "ops")) (EVar "places")))) (DoLet false false (PVar "cell") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "bytes") (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EApp (EVar "length") (EVar "fields")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "cell")) (ELit (LString "ptr"))) (ELit (LString "mdk_alloc_fields"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "bytes")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 0, ptr ")) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "field") (PTuple (PVar "ty") (PVar "value")))) (EBlock (DoLet false false (PVar "at") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString " = getelementptr i64, ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "field")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store ")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "")))))))) (EVar "fields"))) (DoLet false false (PVar "word") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString " = ptrtoint ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString " to i64"))))) (DoExpr (EListLit (ETuple (ELit (LString "i64")) (EVar "word"))))))
 (DTypeSig true "checkedDirectCall" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "CallConvention") (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))))
-(DFunDef false "checkedDirectCall" ((PVar "e") (PVar "modifier") (PVar "convention") (PVar "sym") (PVar "ret") (PVar "ops")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedCallWithConvention") (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EVar "modifier")) (EVar "convention")) (EVar "sym")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "reg") (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbols")) (EVar "reg"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))
+(DFunDef false "checkedDirectCall" ((PVar "e") (PVar "modifier") (PVar "convention") (PVar "sym") (PVar "ret") (PVar "given")) (EBlock (DoLet false false (PVar "ops") (EIf (EBinOp "==" (EVar "convention") (EVar "TailCC")) (EApp (EApp (EVar "placedOperands") (EVar "e")) (EVar "given")) (EVar "given"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedCallWithConvention") (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EVar "modifier")) (EVar "convention")) (EVar "sym")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "reg") (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbols")) (EVar "reg"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))))
 (DTypeSig false "effectiveNativeModifier" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyCon "CallModifier"))))
 (DFunDef false "effectiveNativeModifier" ((PVar "e") (PCon "OrdinaryCall")) (EUnOp "!" (EFieldAccess (EVar "e") "nativeCallModifier")))
 (DFunDef false "effectiveNativeModifier" (PWild (PVar "modifier")) (EVar "modifier"))
@@ -248,36 +230,36 @@ emitDirectTailCall e _ sym ops =
 (DTypeSig true "sourceCallModifier" (TyFun (TyCon "CExpr") (TyCon "CallModifier")))
 (DFunDef false "sourceCallModifier" ((PVar "ex")) (EIf (EApp (EVar "isTailCall") (EVar "ex")) (EVar "TailCall") (EVar "NoTailCall")))
 (DTypeSig true "closureCall" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "closureCall" ((PVar "e") (PVar "requested") (PVar "pointer") (PVar "words")) (EBlock (DoLet false false (PVar "modifier") (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (DoLet false false (PVar "ops") (EApp (EVar "i64Ops") (EVar "words"))) (DoExpr (EIf (EApp (EApp (EVar "bridgeRequired") (EVar "modifier")) (EVar "ops")) (EApp (EApp (EApp (EApp (EVar "nativeBridgeCall") (EVar "e")) (EVar "pointer")) (ELit (LString "i64"))) (EVar "ops")) (EApp (EApp (EApp (EApp (EApp (EVar "nativeIndirectCall") (EVar "e")) (EVar "modifier")) (EVar "pointer")) (ELit (LString "i64"))) (EVar "ops"))))))
+(DFunDef false "closureCall" ((PVar "e") (PVar "requested") (PVar "pointer") (PVar "words")) (EBlock (DoLet false false (PVar "modifier") (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "nativeIndirectCall") (EVar "e")) (EVar "modifier")) (EVar "pointer")) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "words"))))))
 (DTypeSig true "nativeIndirectCall" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))))
-(DFunDef false "nativeIndirectCall" ((PVar "e") (PVar "modifier") (PVar "pointer") (PVar "ret") (PVar "ops")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedNativeIndirectCall") (EVar "modifier")) (EVar "pointer")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))
-(DTypeSig false "bridgeRequired" (TyFun (TyCon "CallModifier") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "bridgeRequired" ((PCon "MustTailCall") PWild) (EVar "False"))
-(DFunDef false "bridgeRequired" (PWild (PVar "ops")) (EBlock (DoLet false false (PVar "doubles") (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "op")) (EBinOp "==" (EApp (EVar "fst") (EVar "op")) (ELit (LString "double"))))) (EVar "ops")))) (DoExpr (EBinOp "||" (EBinOp ">" (EVar "doubles") (ELit (LInt 8))) (EBinOp ">" (EBinOp "-" (EApp (EVar "listLen") (EVar "ops")) (EVar "doubles")) (ELit (LInt 8)))))))
-(DTypeSig false "nativeBridgeCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))
-(DFunDef false "nativeBridgeCall" ((PVar "e") (PVar "pointer") (PVar "ret") (PVar "ops")) (EBlock (DoLet false false (PVar "types") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "ops"))) (DoLet false false (PVar "sym") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LNativeCallBridge") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EBinOp "::" (EVar "ret") (EVar "types")))))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "sym")) (EUnOp "!" (EFieldAccess (EVar "e") "sharedCallHelpers"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "sharedCallHelpers")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ELit LUnit)) (EUnOp "!" (EFieldAccess (EVar "e") "sharedCallHelpers"))))) (DoExpr (EApp (EApp (EVar "withProgramScope") (EVar "e")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "emitNativeCallBridge") (EVar "e")) (EVar "sym")) (EVar "ret")) (EVar "types")))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "NoTailCall")) (EVar "CCall")) (EApp (EVar "Generated") (EVar "sym"))) (EVar "ret")) (EBinOp "::" (ETuple (ELit (LString "ptr")) (EVar "pointer")) (EVar "ops"))))))
-(DTypeSig false "emitNativeCallBridge" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "emitNativeCallBridge" ((PVar "e") (PVar "sym") (PVar "ret") (PVar "types")) (EApp (EApp (EVar "liftDefine") (EVar "e")) (ELam (PWild) (EBlock (DoLet false false (PVar "ops") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "ty") (PVar "i"))) (ETuple (EVar "ty") (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i")))))) (EApp (EApp (EVar "zip") (EVar "types")) (ERangeList (ELit (LInt 0)) (EApp (EVar "listLen") (EVar "types")) false)))) (DoLet false false (PVar "params") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "ty") (PVar "name"))) (EApp (EApp (EVar "LlvmParam") (EVar "ty")) (EVar "name")))) (EVar "ops"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "defineHeaderAs") (EVar "e")) (ELit (LString "define internal"))) (EVar "LiftedDefine")) (EVar "sym")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (EVar "ret")) (EBinOp "::" (EApp (EApp (EVar "LlvmParam") (ELit (LString "ptr"))) (ELit (LString "%callee"))) (EVar "params"))) (ELit (LString " noinline"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "nativeIndirectCall") (EVar "e")) (EVar "NoTailCall")) (ELit (LString "%callee"))) (EVar "ret")) (EVar "ops"))) (DoExpr (EIf (EBinOp "==" (EVar "ret") (ELit (LString "void"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ")) (EVar "call")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void"))))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  %result = ")) (EVar "call")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  ret ")) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " %result"))))))))))))
+(DFunDef false "nativeIndirectCall" ((PVar "e") (PVar "modifier") (PVar "pointer") (PVar "ret") (PVar "given")) (EBlock (DoLet false false (PVar "ops") (EApp (EApp (EVar "placedOperands") (EVar "e")) (EVar "given"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedNativeIndirectCall") (EVar "modifier")) (EVar "pointer")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))))
 (DTypeSig true "emitDirectTailCall" (TyFun (TyCon "Emit") (TyFun (TyCon "TailDefine") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "emitDirectTailCall" ((PVar "e") PWild (PVar "sym") (PVar "ops")) (EBlock (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "MustTailCall")) (EApp (EVar "Generated") (EVar "sym"))) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "ops")))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "r"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "isTailCall" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "TailDefine" false) (mem "Emit" false))))
-(DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "withProgramScope" false) (mem "freshReg" false) (mem "liftDefine" false) (mem "emit" false) (mem "registerL" false) (mem "DefineSite" true) (mem "defineHeaderAs" false))))
-(DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "checkRef" false) (mem "checkCall" false) (mem "CallShape" true))))
+(DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshReg" false) (mem "emit" false) (mem "registerL" false))))
+(DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" false) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "checkRef" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallModifier" true) (mem "checkedCallWithConvention" false) (mem "checkedNativeIndirectCall" false))))
+(DUse false (UseGroup ("backend" "llvm_word_places") ((mem "WordPlace" true) (mem "placeWords" false) (mem "spills" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false) (mem "listLen" false))))
 (DTypeSig true "wordProto" (TyFun (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "Prototype")))
 (DFunDef false "wordProto" ((PVar "ps")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "TailCC")) (ELit (LString "i64"))) (EVar "ps")) (ELit (LString ""))))
 (DTypeSig true "directCallWith" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))))
-(DFunDef false "directCallWith" ((PVar "e") (PVar "requested") (PVar "sym") (PVar "ret") (PVar "ops")) (EBlock (DoLet false false (PVar "modifier") (EMatch (EVar "sym") (arm (PCon "Generated" PWild) () (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (arm (PCon "Foreign" PWild) () (EVar "NoTailCall")))) (DoLet false false (PVar "convention") (EMatch (EVar "sym") (arm (PCon "Generated" PWild) () (EVar "TailCC")) (arm (PCon "Foreign" PWild) () (EVar "CCall")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "convention") (EVar "TailCC")) (EApp (EApp (EVar "bridgeRequired") (EVar "modifier")) (EVar "ops"))) (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "checkCall") (EVar "sym")) (EApp (EApp (EApp (EVar "CallShape") (EVar "TailCC")) (EVar "ret")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "ops")))) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))))) (DoLet false false (PVar "pointer") (EMatch (EVar "sym") (arm (PCon "Generated" (PVar "name")) () (EBinOp "++" (ELit (LString "@")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "name")))) (arm (PCon "Foreign" (PVar "name")) () (EBinOp "++" (ELit (LString "@")) (EVar "name"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "nativeBridgeCall") (EVar "e")) (EVar "pointer")) (EVar "ret")) (EVar "ops")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "modifier")) (EVar "convention")) (EVar "sym")) (EVar "ret")) (EVar "ops"))))))
+(DFunDef false "directCallWith" ((PVar "e") PWild (PAs "sym" (PCon "Foreign" PWild)) (PVar "ret") (PVar "ops")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "NoTailCall")) (EVar "CCall")) (EVar "sym")) (EVar "ret")) (EVar "ops")))
+(DFunDef false "directCallWith" ((PVar "e") (PVar "requested") (PVar "sym") (PVar "ret") (PVar "ops")) (EBlock (DoLet false false (PVar "modifier") (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "modifier")) (EVar "TailCC")) (EVar "sym")) (EVar "ret")) (EVar "ops")))))
+(DTypeSig false "placedOperands" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "placedOperands" ((PVar "e") (PVar "ops")) (EBlock (DoLet false false (PVar "places") (EApp (EVar "placeWords") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "ops")))) (DoLet false false (PVar "cell") (EIf (EApp (EVar "spills") (EVar "places")) (EApp (EApp (EApp (EVar "emitSpillCell") (EVar "e")) (EVar "places")) (EVar "ops")) (EListLit))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "placedOperand") (EVar "e"))) (EApp (EApp (EVar "zip") (EVar "ops")) (EVar "places"))) (EVar "cell")))))
+(DTypeSig false "placedOperand" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "WordPlace")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "placedOperand" (PWild (PTuple (PVar "op") (PCon "OwnRegister"))) (EListLit (EVar "op")))
+(DFunDef false "placedOperand" (PWild (PTuple PWild (PCon "SpillCell" PWild))) (EListLit))
+(DFunDef false "placedOperand" ((PVar "e") (PTuple (PTuple (PVar "ty") (PVar "value")) (PCon "FloatRegister"))) (EBlock (DoLet false false (PVar "moved") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "moved"))) (ELit (LString " = bitcast "))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString " to double"))))) (DoExpr (EListLit (ETuple (ELit (LString "double")) (EVar "moved"))))))
+(DTypeSig false "emitSpillCell" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "WordPlace")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "emitSpillCell" ((PVar "e") (PVar "places") (PVar "ops")) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "op") (PVar "place"))) (EMatch (EVar "place") (arm (PCon "SpillCell" (PVar "field")) () (EApp (EVar "Some") (ETuple (EVar "field") (EVar "op")))) (arm PWild () (EVar "None"))))) (EApp (EApp (EVar "zip") (EVar "ops")) (EVar "places")))) (DoLet false false (PVar "cell") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "bytes") (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EApp (EMethodRef "length") (EVar "fields")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "cell")) (ELit (LString "ptr"))) (ELit (LString "mdk_alloc_fields"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "bytes")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 0, ptr ")) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "field") (PTuple (PVar "ty") (PVar "value")))) (EBlock (DoLet false false (PVar "at") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString " = getelementptr i64, ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "field")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store ")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "")))))))) (EVar "fields"))) (DoLet false false (PVar "word") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString " = ptrtoint ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString " to i64"))))) (DoExpr (EListLit (ETuple (ELit (LString "i64")) (EVar "word"))))))
 (DTypeSig true "checkedDirectCall" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "CallConvention") (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))))
-(DFunDef false "checkedDirectCall" ((PVar "e") (PVar "modifier") (PVar "convention") (PVar "sym") (PVar "ret") (PVar "ops")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedCallWithConvention") (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EVar "modifier")) (EVar "convention")) (EVar "sym")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "reg") (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbols")) (EVar "reg"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))
+(DFunDef false "checkedDirectCall" ((PVar "e") (PVar "modifier") (PVar "convention") (PVar "sym") (PVar "ret") (PVar "given")) (EBlock (DoLet false false (PVar "ops") (EIf (EBinOp "==" (EVar "convention") (EVar "TailCC")) (EApp (EApp (EVar "placedOperands") (EVar "e")) (EVar "given")) (EVar "given"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedCallWithConvention") (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EVar "modifier")) (EVar "convention")) (EVar "sym")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "reg") (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbols")) (EVar "reg"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))))
 (DTypeSig false "effectiveNativeModifier" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyCon "CallModifier"))))
 (DFunDef false "effectiveNativeModifier" ((PVar "e") (PCon "OrdinaryCall")) (EUnOp "!" (EFieldAccess (EVar "e") "nativeCallModifier")))
 (DFunDef false "effectiveNativeModifier" (PWild (PVar "modifier")) (EVar "modifier"))
@@ -294,15 +276,8 @@ emitDirectTailCall e _ sym ops =
 (DTypeSig true "sourceCallModifier" (TyFun (TyCon "CExpr") (TyCon "CallModifier")))
 (DFunDef false "sourceCallModifier" ((PVar "ex")) (EIf (EApp (EVar "isTailCall") (EVar "ex")) (EVar "TailCall") (EVar "NoTailCall")))
 (DTypeSig true "closureCall" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "closureCall" ((PVar "e") (PVar "requested") (PVar "pointer") (PVar "words")) (EBlock (DoLet false false (PVar "modifier") (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (DoLet false false (PVar "ops") (EApp (EVar "i64Ops") (EVar "words"))) (DoExpr (EIf (EApp (EApp (EVar "bridgeRequired") (EVar "modifier")) (EVar "ops")) (EApp (EApp (EApp (EApp (EVar "nativeBridgeCall") (EVar "e")) (EVar "pointer")) (ELit (LString "i64"))) (EVar "ops")) (EApp (EApp (EApp (EApp (EApp (EVar "nativeIndirectCall") (EVar "e")) (EVar "modifier")) (EVar "pointer")) (ELit (LString "i64"))) (EVar "ops"))))))
+(DFunDef false "closureCall" ((PVar "e") (PVar "requested") (PVar "pointer") (PVar "words")) (EBlock (DoLet false false (PVar "modifier") (EApp (EApp (EVar "effectiveNativeModifier") (EVar "e")) (EVar "requested"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "nativeIndirectCall") (EVar "e")) (EVar "modifier")) (EVar "pointer")) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "words"))))))
 (DTypeSig true "nativeIndirectCall" (TyFun (TyCon "Emit") (TyFun (TyCon "CallModifier") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))))
-(DFunDef false "nativeIndirectCall" ((PVar "e") (PVar "modifier") (PVar "pointer") (PVar "ret") (PVar "ops")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedNativeIndirectCall") (EVar "modifier")) (EVar "pointer")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))
-(DTypeSig false "bridgeRequired" (TyFun (TyCon "CallModifier") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "bridgeRequired" ((PCon "MustTailCall") PWild) (EVar "False"))
-(DFunDef false "bridgeRequired" (PWild (PVar "ops")) (EBlock (DoLet false false (PVar "doubles") (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "op")) (EBinOp "==" (EApp (EVar "fst") (EVar "op")) (ELit (LString "double"))))) (EVar "ops")))) (DoExpr (EBinOp "||" (EBinOp ">" (EVar "doubles") (ELit (LInt 8))) (EBinOp ">" (EBinOp "-" (EApp (EVar "listLen") (EVar "ops")) (EVar "doubles")) (ELit (LInt 8)))))))
-(DTypeSig false "nativeBridgeCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))
-(DFunDef false "nativeBridgeCall" ((PVar "e") (PVar "pointer") (PVar "ret") (PVar "ops")) (EBlock (DoLet false false (PVar "types") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "ops"))) (DoLet false false (PVar "sym") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LNativeCallBridge") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EBinOp "::" (EVar "ret") (EVar "types")))))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "sym")) (EUnOp "!" (EFieldAccess (EVar "e") "sharedCallHelpers"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "sharedCallHelpers")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ELit LUnit)) (EUnOp "!" (EFieldAccess (EVar "e") "sharedCallHelpers"))))) (DoExpr (EApp (EApp (EVar "withProgramScope") (EVar "e")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "emitNativeCallBridge") (EVar "e")) (EVar "sym")) (EVar "ret")) (EVar "types")))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedDirectCall") (EVar "e")) (EVar "NoTailCall")) (EVar "CCall")) (EApp (EVar "Generated") (EVar "sym"))) (EVar "ret")) (EBinOp "::" (ETuple (ELit (LString "ptr")) (EVar "pointer")) (EVar "ops"))))))
-(DTypeSig false "emitNativeCallBridge" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "emitNativeCallBridge" ((PVar "e") (PVar "sym") (PVar "ret") (PVar "types")) (EApp (EApp (EVar "liftDefine") (EVar "e")) (ELam (PWild) (EBlock (DoLet false false (PVar "ops") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "ty") (PVar "i"))) (ETuple (EVar "ty") (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i")))))) (EApp (EApp (EVar "zip") (EVar "types")) (ERangeList (ELit (LInt 0)) (EApp (EVar "listLen") (EVar "types")) false)))) (DoLet false false (PVar "params") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "ty") (PVar "name"))) (EApp (EApp (EVar "LlvmParam") (EVar "ty")) (EVar "name")))) (EVar "ops"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "defineHeaderAs") (EVar "e")) (ELit (LString "define internal"))) (EVar "LiftedDefine")) (EVar "sym")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (EVar "ret")) (EBinOp "::" (EApp (EApp (EVar "LlvmParam") (ELit (LString "ptr"))) (ELit (LString "%callee"))) (EVar "params"))) (ELit (LString " noinline"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "nativeIndirectCall") (EVar "e")) (EVar "NoTailCall")) (ELit (LString "%callee"))) (EVar "ret")) (EVar "ops"))) (DoExpr (EIf (EBinOp "==" (EVar "ret") (ELit (LString "void"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ")) (EVar "call")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void"))))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  %result = ")) (EVar "call")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  ret ")) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " %result"))))))))))))
+(DFunDef false "nativeIndirectCall" ((PVar "e") (PVar "modifier") (PVar "pointer") (PVar "ret") (PVar "given")) (EBlock (DoLet false false (PVar "ops") (EApp (EApp (EVar "placedOperands") (EVar "e")) (EVar "given"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedNativeIndirectCall") (EVar "modifier")) (EVar "pointer")) (EVar "ret")) (EVar "ops")) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (arm (PCon "Ok" (PTuple (PVar "coverage") (PVar "text"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "coverage")) (EVar "coverage"))) (DoExpr (EVar "text")))) (arm (PCon "Err" (PVar "defect")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "symbolDefects")) (EBinOp "::" (EVar "defect") (EUnOp "!" (EFieldAccess (EVar "e") "symbolDefects"))))) (DoExpr (ELit (LString "")))))))))
 (DTypeSig true "emitDirectTailCall" (TyFun (TyCon "Emit") (TyFun (TyCon "TailDefine") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "emitDirectTailCall" ((PVar "e") PWild (PVar "sym") (PVar "ops")) (EBlock (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "MustTailCall")) (EApp (EVar "Generated") (EVar "sym"))) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "ops")))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "r"))))))

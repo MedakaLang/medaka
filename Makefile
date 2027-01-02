@@ -435,7 +435,7 @@ inlang-backend-wasm-symbols-test:
 ## The LLVM physical-symbol registry (backend/llvm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-llvm-symbols-test:
-	./medaka test compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
+	./medaka test compiler/backend/llvm_word_places_test.mdk compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
 
 ## #3908: match-arm self tail calls must lower to musttail. The sibling is
 ## native-only (the claim is about emitted code) and has no other runner.
@@ -480,7 +480,7 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/clang_flags_test.mdk compiler/driver/find_libgc_test.mdk compiler/driver/scratch_dir_test.mdk compiler/driver/link_inputs_test.mdk compiler/driver/scratch_project_test.mdk compiler/driver/build_output_test.mdk compiler/driver/builder_probe_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/region_placement_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
+	./medaka test compiler/driver/clang_flags_test.mdk compiler/driver/source_read_test.mdk compiler/driver/find_libgc_test.mdk compiler/driver/scratch_dir_test.mdk compiler/driver/link_inputs_test.mdk compiler/driver/scratch_project_test.mdk compiler/driver/build_output_test.mdk compiler/driver/builder_probe_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/region_placement_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
 
 inlang-tools-run-cache-test:
 	./medaka test --native compiler/tools/run_cache_test.mdk
