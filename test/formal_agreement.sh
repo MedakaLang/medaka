@@ -29,8 +29,8 @@
 #     diagnostic (a crash looks like that);
 #   * the run could not have found a hole: more than 1 case in 200 is refused
 #     with a diagnostic outside the effect rules (a code other than
-#     T-AUTHORITY, T-AUTHORITY-INDEX-MISMATCH, T-FILE-BOUND-VALUE and
-#     T-EFFECT-*), the compiler
+#     T-AUTHORITY, T-AUTHORITY-*, T-FILE-BOUND-VALUE and T-EFFECT-*), the
+#     compiler
 #     accepts fewer than half of the cases the model accepts, fewer than 1
 #     case in 10 has a run that leaves its row by a read or fewer than 1 in
 #     50 by a print, fewer than 1 in 4 has a changed signature, fewer than 1
@@ -58,6 +58,9 @@
 #     the model (formal/effect-core/scripts/PathCases.lean) says of the
 #     same text what its checker says, and whether the frames it puts in
 #     force hold the read in that working directory.
+#   * an engine that runs the accepted cases asks the runtime for other reads or
+#     writes than the model's runs of them, or the engines differ (the part
+#     after the cases);
 #   * the compiler answers otherwise than the model for an append it does not
 #     see whole (the part after the paths): scripts/UnseenCases.lean writes
 #     a text before, between and after a name nothing is known of and a
@@ -82,10 +85,12 @@
 #         FORMAL_AGREEMENT_COUNT   cases to judge (default 2000)
 #         FORMAL_AGREEMENT_FIRST   first seed (default 1000); a case is p<seed>
 #         FORMAL_AGREEMENT_JOBS    compiler runs in flight (default 4)
+#         FORMAL_AGREEMENT_RUN_CASES  the accepted cases an engine runs, at most
+#                                  (default 1000)
 #         FORMAL_AGREEMENT_PATH_LENGTH  the longest name of the path part
 #                                  (default 7: 3,280 names a shape)
 #         FORMAL_AGREEMENT_KEEP    a directory to leave the cases in; its
-#                                  subdirectories s0, s1, ... are replaced
+#                                  subdirectories s0, r0, ... are replaced
 #         MEDAKA                   the compiler (default ./medaka)
 # Exit:   0 no failing case; 1 otherwise, or there is no `lake` or no compiler.
 
@@ -225,7 +230,7 @@ while [ "$i" -lt "$k" ]; do
 done | awk -F '\t' '{
   n = split($9, c, ","); kind = "own"
   for (i = 1; i <= n; i++)
-    if (c[i] != "-" && c[i] != "T-AUTHORITY" && c[i] != "T-FILE-BOUND-VALUE" && c[i] != "T-AUTHORITY-INDEX-MISMATCH" && c[i] !~ /^T-EFFECT-/) kind = "other"
+    if (c[i] != "-" && c[i] != "T-AUTHORITY" && c[i] != "T-FILE-BOUND-VALUE" && c[i] !~ /^T-AUTHORITY-/ && c[i] !~ /^T-EFFECT-/) kind = "other"
   print $0 "\t" kind
 }' > "$WORK/joined.tsv"
 total="$(grep -c . "$WORK/joined.tsv" || true)"
@@ -297,8 +302,14 @@ paths_signed="$(ucount '$9 == 1 && $10 > 0')"
 paths_appended="$(ucount '$9 == 1 && $11 > 0')"
 paths_accept="$(pcount '$2 == "accept" && $8 == "accept"')"
 paths_escape="$(pcount '$6 ~ /\/read/')"
+# Of programs with a binder over patterns: in how many a function uses it, and how the two sides answer.
+bcount() { awk -F '\t' "NR == FNR { if (\$13 > 0) b[\$1] = 1; next } b[\$1] && $1 { n++ } END { print n + 0 }" "$WORK/units.tsv" "$WORK/joined.tsv"; }
+with_ranged="$(ucount '$12 > 0')"
+ranged_used="$(ucount '$13 > 0')"
+ranged_accept="$(bcount '$2 == "accept" && $8 == "accept"')"
+ranged_refuse="$(bcount '$2 == "refuse" && $8 == "refuse"')"
 
-echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a changed signature ($arg_changed at a row in a type argument of a data type); $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $with_data with a data type ($data_used where a function uses one, $data_signed where a signature names one, $data_apart where a driver takes a result of one apart and uses what it held); $with_paths of the path order ($paths_signed with a stem or an exact path in a signature, $paths_appended where a function appends to a parameter typed at a path pattern, $paths_accept accepted by both, $paths_escape with a run that leaves its row by a read); $cut with a text of a run cut short, $long with a run stopped at a limit"
+echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a changed signature ($arg_changed at a row in a type argument of a data type); $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $with_data with a data type ($data_used where a function uses one, $data_signed where a signature names one, $data_apart where a driver takes a result of one apart and uses what it held); $with_paths of the path order ($paths_signed with a stem or an exact path in a signature, $paths_appended where a function appends to a parameter typed at a path pattern, $paths_accept accepted by both, $paths_escape with a run that leaves its row by a read); $with_ranged with a binder over patterns ($ranged_used where a function uses one, $ranged_accept of those accepted by both, $ranged_refuse refused by both); $cut with a text of a run cut short, $long with a run stopped at a limit"
 echo "  both accept                          $both_accept"
 echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row; in $impl_first the model refuses an impl first; in $driver_first it refuses a driver and no function)"
 echo "  model accepts, compiler refuses      $coarse  (reported, not a failure; $coarse_data of them have a data type)"
@@ -313,6 +324,7 @@ echo "  compiler accepts, a run leaves the row  $holes"
 echo "  compiler accepts, model refuses         $suspects"
 echo "  compiler accepts, model refuses in unused code  $unused  (reported, not a failure: only in local functions nothing uses that name a method)"
 echo "  compiler accepts, model refuses by a text the compiler takes as unseen  $unseen  (reported, and to be read: a fault of the compiler can look the same)"
+fail=0
 if [ "$unseen" -gt 0 ]; then
   awk -F '\t' '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unseen$/ { print "           " $1 " " $3 }' "$WORK/joined.tsv"
 fi
@@ -321,7 +333,6 @@ if [ $((unseen * 500)) -gt "$COUNT" ] && [ "$unseen" -gt 1 ]; then
   fail=1
 fi
 
-fail=0
 if [ "$holes" -gt 0 ]; then
   echo "formal_agreement: FAIL: the compiler accepts $holes case(s) whose run asks for something outside the declared row."
   show '$5 == "escapes" && $8 == "accept"'
@@ -381,11 +392,123 @@ if [ "$COUNT" -ge 200 ]; then
     echo "formal_agreement: FAIL: of $COUNT cases, $with_paths are of the path order (fewer than 1 in 3 fails); of those $paths_signed write a stem or an exact path in a signature (fewer than 1 in 3 fails), in $paths_appended a function appends to a parameter typed at a path pattern (fewer than 1 in 20 fails), $paths_accept are accepted by both (fewer than 1 in 5 fails) and $paths_escape have a run that leaves its row by a read (fewer than 1 in 10 fails): the run says little of the rules for paths."
     fail=1
   fi
+  if [ $((ranged_used * 40)) -lt "$COUNT" ] || [ $((ranged_accept * 5)) -lt "$ranged_used" ] || [ $((ranged_refuse * 5)) -lt "$ranged_used" ]; then
+    echo "formal_agreement: FAIL: of $COUNT cases, $with_ranged have a binder over patterns and in $ranged_used a function uses one (fewer than 1 in 40 fails); of those $ranged_accept are accepted by both and $ranged_refuse refused by both (fewer than 1 in 5 of either fails): the run says little of such a binder."
+    fail=1
+  fi
   if [ $((with_iface * 4)) -lt "$COUNT" ] || [ $((with_context * 20)) -lt "$COUNT" ] || [ $((context_used * 25)) -lt "$COUNT" ]; then
     echo "formal_agreement: FAIL: of $COUNT cases, $with_iface have an interface (fewer than 1 in 4 fails), $with_context a function under a context (fewer than 1 in 20 fails) and in $context_used such a function uses the method of its context (fewer than 1 in 25 fails): the generator no longer makes them, so the run says nothing of the rules for interfaces."
     fail=1
   fi
 fi
+# What an engine asks the runtime for (formal/effect-core/README.md, "What a
+# program's run asks for"). A case exports `drives`, which applies its drivers in
+# turn, and the generator writes beside it the lines the runtime's log would have
+# for the model's runs of them. The cases the compiler accepts, up to $RUN_CASES in
+# all, are imported by one program for each stream, which marks each case with a
+# read of its name and runs on the bytecode machine, the tree evaluator and as a
+# built binary, in a directory that has the directories the texts name and no file.
+RUN_CASES="${FORMAL_AGREEMENT_RUN_CASES:-1000}"
+requests() {
+  r="$WORK/r$1"
+  rm -rf "$r"
+  mkdir -p "$r/src" "$r/up/up/up/up/up/up/cwd"
+  cwd="$r/up/up/up/up/up/up/cwd"
+  mkdir "$cwd/cfg" "$cwd/data" "$cwd/etc" "$cwd/a" "$cwd/b"
+  awk -F "$TAB" '$8 == "accept" { print $1 }' "$WORK/s$1/joined.tsv" | while IFS= read -r p; do
+    [ -f "$WORK/s$1/$p.log" ] && echo "$p"
+  done | head -n "$2" > "$r/cases"
+  : > "$r/want"
+  : > "$r/src/imports"
+  : > "$r/src/body"
+  while IFS= read -r p; do
+    cp "$WORK/s$1/$p.mdk" "$r/src/"
+    echo "import $p as P${p#p}" >> "$r/src/imports"
+    printf '  let _ = readFile "case %s"\n  let _ = P%s.drives ()\n' "$p" "${p#p}" >> "$r/src/body"
+    printf 'call\treadFile\t=case %s\n' "$p" >> "$r/want"
+    cat "$WORK/s$1/$p.log" >> "$r/want"
+  done < "$r/cases"
+  { cat "$r/src/imports"; printf '\nmain =\n'; cat "$r/src/body"; echo "  ()"; } > "$r/src/main.mdk"
+  for engine in vm eval built; do
+    case "$engine" in
+      built)
+        (cd "$cwd" && run_t 600 "$MEDAKA_BIN" build "$r/src/main.mdk" -o "$r/main.bin") > "$r/$engine.err" 2>&1 &&
+          (cd "$cwd" && MEDAKA_PERFORMED_LOG="$r/$engine.log" run_t 300 "$r/main.bin") >> "$r/$engine.err" 2>&1 ;;
+      *)
+        (cd "$cwd" && MEDAKA_NO_RUN_CACHE=1 MEDAKA_PERFORMED_LOG="$r/$engine.log" run_t 600 "$MEDAKA_BIN" run --engine="$engine" "$r/src/main.mdk") > "$r/$engine.err" 2>&1 ;;
+    esac || echo "$engine" >> "$r/stopped"
+    [ -f "$r/$engine.log" ] || : > "$r/$engine.log"
+    # The lines outside `begin` and `end` are the compiler's own calls.  Within them
+    # nothing is left out, so that a call no case makes is a difference.
+    awk -F "$TAB" -v on="$([ "$engine" = built ] && echo 1 || echo 0)" '
+      $1 == "begin" { on = 1; next }
+      $1 == "end" { on = 0; next }
+      on && $0 !~ /^log [0-9]+$/' \
+      "$r/$engine.log" > "$r/$engine.run"
+  done
+  # Asked: every call but the second one `load` makes for a path the authority in
+  # force refused, with the case before it. Made: each read but the ones with
+  # `refused` after them. Held: those second calls.
+  by_case() { awk -F "$TAB" -v OFS="$TAB" '$3 ~ /^=case / { c = substr($3, 7) } { print c, $0 }'; }
+  by_case < "$r/want" > "$r/model.asked"
+  for engine in vm built; do
+    grep -v "^refused\|^call${TAB}readFileBytes${TAB}" "$r/$engine.run" | by_case > "$r/$engine.asked"
+  done
+  for engine in vm eval built; do
+    awk -F "$TAB" '
+      $1 == "refused" { held = ""; next }
+      { if (held != "") print held; held = "" }
+      $2 == "readFile" { held = $0 }
+      END { if (held != "") print held }' "$r/$engine.run" > "$r/$engine.made"
+  done
+  grep "readFileBytes" "$r/built.run" > "$r/held"
+  : > "$r/done"
+}
+i=0
+while [ "$i" -lt "$k" ]; do
+  requests "$i" $(( (RUN_CASES + k - 1) / k )) &
+  i=$((i + 1))
+done
+wait
+run_cases=0; run_asked=0; run_held=0
+i=0
+while [ "$i" -lt "$k" ]; do
+  r="$WORK/r$i"
+  if [ ! -f "$r/done" ] || [ -f "$r/stopped" ]; then
+    echo "formal_agreement: FAIL: requests, stream $i: the program of its cases did not build or did not run to its end ($(tr '\n' ' ' < "$r/stopped" 2>/dev/null))."
+    tail -n 5 "$r"/*.err
+    fail=1
+  fi
+  for pair in "model.asked vm.asked" "model.asked built.asked" "built.run vm.run" "built.made eval.made"; do
+    left="${pair% *}"; right="${pair#* }"
+    if ! cmp -s "$r/$left" "$r/$right"; then
+      echo "formal_agreement: FAIL: requests, stream $i: \`$left\` and \`$right\` differ (asked: what the model's runs ask for, and every call an engine made; run: with the refusals; made: the reads it carried out). The first lines that do:"
+      diff "$r/$left" "$r/$right" | head -6
+      fail=1
+    fi
+  done
+  # The theorem seen_granted (Frames/Refusal.lean): a path that is not empty and holds no `..` is refused by
+  # no frame in a program that checks.
+  if awk -F "$TAB" '$3 != "=" && $3 !~ /\.\./' "$r/held" | grep . > "$r/wrongly"; then
+    echo "formal_agreement: FAIL: requests, stream $i: the runtime refused a path with no \`..\` in a program the compiler accepts:"
+    head -5 "$r/wrongly"
+    fail=1
+  fi
+  run_cases=$((run_cases + $(wc -l < "$r/cases")))
+  run_asked=$((run_asked + $(wc -l < "$r/want") - $(wc -l < "$r/cases")))
+  run_held=$((run_held + $(wc -l < "$r/held")))
+  i=$((i + 1))
+done
+echo "requests: $run_asked reads and writes asked for by $run_cases accepted cases on each engine against the model's runs; $run_held reads refused by the authority in force"
+if [ "$COUNT" -ge 200 ] && { [ $((run_cases * 5)) -lt "$COUNT" ] && [ "$run_cases" -lt $((RUN_CASES / 2)) ] || [ "$run_asked" -lt "$run_cases" ]; }; then
+  echo "formal_agreement: FAIL: requests: too few cases or requests to show anything."
+  fail=1
+fi
+if [ "$COUNT" -ge 2000 ] && [ "$run_cases" -ge 500 ] && [ "$run_held" -eq 0 ]; then
+  echo "formal_agreement: FAIL: requests: the authority in force refused no read, so nothing shows that an engine is given any."
+  fail=1
+fi
+
 # The goals an instance serves (formal/effect-core/README.md, "The goals an
 # instance serves"). Each file holds a share of the cases; the compiler
 # refuses a case with T-AUTHORITY at the line the model's table gives for it.
@@ -459,7 +582,10 @@ PATHS_ROOT="$(cd "$WORK/paths" && pwd -P)"
 # $1 a name for the shape, $2 the directory of the pattern the program
 # declares, $3 the lead, $4 `run`, or `-` for a lead the checker lets no
 # unseen name follow (the shape is then judged seen only),
-# $5 `few` where the runtime refuses few names of the shape by its nature.
+# $5 `few` where the runtime refuses few names of the shape by its nature, or
+# `binder` where the program passes the lead, without the `/` it ends in, as an exact path
+# to a function with a pattern-ranging binder, which appends the `/` and the name: the path
+# closes to the pattern of its directory, and the frames are those of the lead.
 path_shape() {
   pw="$PATHS_ROOT/$1"
   rm -rf "$pw"
@@ -519,13 +645,18 @@ path_shape() {
     return
   fi
   cut -f2 "$pw/model" > "$pw/names"
+  reads="readFile (\"$3\" ++ name)"
+  [ "${5:-}" != "binder" ] || reads="beneath \"${3%/}\" name"
   cat > "$cwd/case.mdk" <<PATHS_EOF
 import fs.{readFile}
-import io_error.{Kind(..)}
+import io_error.{IoError, Kind(..)}
 import string.{lines, stripPrefix}
 
+beneath : (root : String @FileRead*) -> String -> <FileRead root> Result IoError String
+beneath root name = readFile (root ++ "/" ++ name)
+
 within : String -> <FileRead "$2/*"> Bool
-within name = match readFile ("$3" ++ name)
+within name = match $reads
   Ok _ => True
   Err e => match e.kind
     NotCapable => False
@@ -587,6 +718,9 @@ path_shape stem-here . a run
 path_shape stem-dot . .a run
 path_shape stem-up .. ../a run
 path_shape stop-dot d d/. run
+path_shape binder d d/ run binder
+path_shape binder-up .. ../ run binder
+path_shape binder-pops d/.. d/../ run binder
 path_shape bare d d -
 path_shape apart a "" -
 path_shape root-dots "" /../ -
@@ -604,10 +738,10 @@ if ! (cd "$DIR" && "$LAKE" env lean --run scripts/UnseenCases.lean "$UN" 5) > "$
 fi
 MEDAKA_NO_CHECK_STORE=1 run_t 600 "$MEDAKA_BIN" check --json "$UN/unseen.mdk" > "$UN/out.json" 2> "$UN/out.err"
 un_rc=$?
-un_codes="$(grep -o '"code": *"[A-Z0-9-]*"' "$UN/out.json" | grep -v '"T-EFFECT-LEAK"' | sort -u | tr '\n' ' ')"
+un_codes="$(grep -o '"code": *"[A-Z0-9-]*"' "$UN/out.json" | grep -Ev '"(T-EFFECT-LEAK|T-AUTHORITY)"' | sort -u | tr '\n' ' ')"
 if [ "$un_rc" -gt 1 ] || [ -n "$un_codes" ] || ! grep -q '"diagnostics"' "$UN/out.json"; then
   head -5 "$UN/out.err"
-  echo "formal_agreement: FAIL: appends: \`medaka check\` exited $un_rc and gave the codes '$un_codes' beside T-EFFECT-LEAK, or no list of diagnostics: the generated file is not what was meant."
+  echo "formal_agreement: FAIL: appends: \`medaka check\` exited $un_rc and gave the codes '$un_codes' beside T-EFFECT-LEAK and T-AUTHORITY, or no list of diagnostics: the generated file is not what was meant."
   fail=1
 fi
 grep -o '"line": *[0-9]*' "$UN/out.json" | grep -o '[0-9]*$' | sort -un > "$UN/lines"

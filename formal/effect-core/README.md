@@ -3,7 +3,8 @@
 A small model of Medaka's effect rules in Lean 4, with machine-checked proofs. The design is
 `docs/design/EFFECTS-FORMALIZATION-DESIGN.md`; read that first. This is its stage 1 and the
 first three features of its stage 2 and the start of the fourth: the model covers computed
-paths, the order of a path pattern `d/*`, bounded authority binders, row variables, callbacks,
+paths, the order of a path pattern `d/*`, authority binders with a bound or over patterns, row
+variables, callbacks,
 type variables, interfaces, data types of one constructor
 and one field, and the run-time file bound, and nothing else yet.
 
@@ -250,8 +251,26 @@ What a path pattern holds to the checker, each rule proved for these meanings:
 - Where a pattern is asked, an exact text stands for the pattern of everything beneath
   it, spelled from the text as written, a `..` included (`Pat.close`, `Pat.close_sound`).
   The empty text stands for the whole domain. This is the rule for an exact path at a
-  pattern-ranging binder. The model has no such binder yet, so no rule of its checker
-  uses `Pat.close`: what is proved is that the pattern holds the path.
+  pattern-ranging binder.
+
+A binder `(root : String @FileRead*)` ranges over patterns, and one on a label with the
+text order does too. A variable is declared with a `Bound`, which has its range (`Range`)
+beside the authority it stays within:
+
+- What a use writes for such a variable is patterns only, or variables of the same range
+  (`ATm.inRange`, which `boundsOk` asks). An exact path there is closed first, by the
+  solver (`Solve.closeIn`, `Range.close`), and the checker judges what the solver writes.
+  A variable of no range may stand for an exact path, and is closed to its bound, closed in
+  the same way; with no bound that is the whole domain. In the text order a text with a `..`,
+  or that stops on a `.`, closes to the whole domain too.
+- A text appended to its value leaves the variable in the authority where every pattern
+  of the range keeps such a text: in the path order, one that begins with `/` and has no
+  `..` the checker sees; in the text order, one with no `..`. With any other text after it
+  the variable stands for its bound. `Range.keeps_sound` says that the rule is sound, and
+  would say it of a rule that let a `..` through: a pattern of the model holds a path by how
+  it is spelled, `a/../x` under `a/*` too. That the compiler refuses a `..` there is
+  measured, by the appends below for `FileRead` and by generated programs for a label with
+  the text order.
 
 What the run does is in `EffectCore/Frames/Refusal.lean`. A request is carried out where
 every frame in force holds its path (`Frames.Ev.granted`). A frame's element holds a path
@@ -284,13 +303,13 @@ model's verdicts on every name over `a`, `.` and `/` up to seven characters, 3,2
 names, read after a lead. Each shape runs in a directory of its own named `a`, so a
 name can climb out of the working directory and come back in.
 
-- The compiler, for 21 shapes of pattern and lead, among them the root, a pattern
+- The compiler, for 24 shapes of pattern and lead, among them the root, a pattern
   that climbs above the working directory and one with a `..` after a named directory:
   a generated file has one function for each name, which reads the lead and the name
   as one literal under the bound, and `medaka check` accepts the function or refuses
   it. The script fails on a text the compiler and `Path.within` answer differently, and
   on a shape where either answer is given to too few texts to show anything.
-- The runtime, for eighteen of the shapes: a program reads the lead, which the checker
+- The runtime, for 21 of the shapes: a program reads the lead, which the checker
   sees, and then the name, which it does not, under the bound, and the runtime refuses
   the read (`NotCapable`) or does not. The model puts two frames in force, what the lead
   begins and the row, and the script fails on a name the two answer differently, on the
@@ -299,10 +318,14 @@ name can climb out of the working directory and come back in.
   absolute text to a relative pattern, since the checker lets no such read through. The
   lead spells its own stem, so of a pattern with a stem the measurement shows that a `..`
   is refused and not that the next name is compared. And no frame is an exact path.
+  In three of the shapes the program passes the lead as an exact path to a function with a
+  pattern-ranging binder, which appends `/` and the name.
 - The compiler again, for paths it does not see whole: `scripts/UnseenCases.lean` writes
-  116,149 functions. Each reads a text before, between or after a name and a value typed at a
-  directory, a stem or an exact path, under a row that writes one of the three. In 65,952
-  the text is a branch between two, with a text after it or not. The script
+  121,516 functions. Each reads a text before, between or after a name and a value typed at a
+  directory, a stem or an exact path, under a row that writes one of the three, or appends
+  to a pattern-ranging binder under a row that names it, or passes a text or a value to a
+  function with such a binder. In 65,952 the text is a branch between two, with a text
+  after it or not. The script
   fails where the compiler and `ATm.cat` answer differently, and where a shape of 300 cases
   or more has fewer than 50 on either side. Most cases are grouped in the source as the
   model is asked them; 27,018 are grouped to the left in the source and asked grouped to the
@@ -335,7 +358,6 @@ Not in the model yet:
   run refuses such a path where it leads out.
 - What a program does after a refusal. A read of the model gives the empty text whether
   it is carried out or not.
-- A pattern-ranging binder, and so the checker's use of `Pat.close`.
 - The file system. `Path.beneath` is the place where no component is a link. For a
   pattern whose directory has a `..` after a named directory, the runtime also asks
   the system where that directory is and admits a text beneath that place, which
@@ -345,8 +367,12 @@ Not in the model yet:
   such a pattern have the directory there and read a lead that spells the pattern's
   directory, where the two agree.
 - Where a generated program's requests lead. The model's judge of a run holds a request to
-  the spelling its row names, as the checker does, and the runs are the model's: no
-  generated program is run by an engine.
+  the spelling its row names, as the checker does. An engine runs the programs too ("What a
+  program's run asks for"), and which of the reads it refuses is counted and not foretold:
+  the language with frames has no interfaces and no data types.
+- A range anywhere but on a binder of a function: on an authority parameter of a data type
+  (`Authority L*`) and on a type that hides an authority. And no generated method of an
+  interface has such a binder.
 
 ## The hole corpus
 
@@ -407,8 +433,8 @@ model's file label is written as a user label of the `Prefix` domain, `Store`, w
 pattern compares text. In an odd one it is `FileRead`, and a signature writes `d/*`,
 `d/st*` and exact paths: a pattern inferred for a body is written as the directory or the
 stem a text begun so is spelled by (`Pat.begun`). Everything else is made in the same way in
-both. `load` is an ordinary function with the row `<FileRead path>` that returns the empty
-text, so no program reads a file.
+both. `load` is an ordinary function with the row of its path: in the path order it reads the
+file, and gives the empty text where there is none, and in the text order it does nothing.
 One case in two declares one or two data types before its units (`dataCount`), each with
 one constructor of one field: a thunk, a value, a text of an authority, a reader, a
 consumer, an action, a function that takes a callback, a step, or another data type. Its
@@ -476,7 +502,8 @@ writes a stem or an exact path in a signature or fewer than 1 in 20 of them has 
 that appends to a parameter typed at a path pattern (all read from
 `units.tsv`, which the generator writes beside its verdicts), both accept fewer than 1 in 5
 of those of the path order or fewer than 1 in 10 of them has a run that leaves its row by a
-read, fewer than 1 in 100 a
+read, fewer than 1 in 40 has a function that uses one with a binder over patterns or either
+both accept or both refuse fewer than 1 in 5 of those, fewer than 1 in 100 a
 signature changed at a row in a type argument of a data type, more than 1 in 200 is
 refused for a reason outside the effect rules, the
 compiler accepts fewer than half of what the model accepts, or in more than 1 case in 100
@@ -522,6 +549,36 @@ A seed gives the same case only on the same generator: a change to the model's r
 
 `effectgen <first seed> <count> <dir> plain` writes cases with no pattern after `@` in a
 signature, for a compiler older than that syntax; the script does not drive those.
+
+### What a program's run asks for
+
+The rows are about what a program asks its runtime for, and the model's runs are only the
+model's. So the cases the compiler accepts, up to 1,000 of a run, are run by the engines
+too. A case ends in a function `drives` that applies its drivers in turn. Each stream of the
+script imports its cases in one program and runs it on the bytecode machine, on the tree
+evaluator and as a built binary with `MEDAKA_PERFORMED_LOG` set, so that the runtime writes
+a line for each call it is asked for and one for each it refuses. The program runs in a
+directory with no file, where a read is the empty text, as the model's is. The script
+fails where
+
+- a program makes another call than the model's runs of its drivers, or makes them in
+  another order (on the bytecode machine and built; the tree evaluator keeps its writes to
+  the end and makes no call it refuses, so it has neither in its log);
+- the bytecode machine and the built binary differ in a call or in a refusal;
+- the tree evaluator carries out other reads than they do;
+- the runtime refuses by its authority a path that is not empty and has no `..`, which
+  `Frames.seen_granted` rules out for the language with frames;
+- the runtime refuses no read at all, in a run of 2,000 cases or more.
+
+The last is what shows that a program is given frames. In most programs, and in the paths
+above, the grant passed to the read refuses what a frame would, so a compiler that made no
+frame would pass the rest. That each frame is the right one these programs do not show.
+
+Of `f a b`, where `f` is defined with one parameter and returns a function, an engine
+evaluates `a` and `b` and then calls `f`, and `eval` runs `f a` before it evaluates `b`. The
+run these calls are compared with is the model's in the engines' order (`Gen.call`), a second
+evaluator with nothing proved of it. A case of the text order asks only for writes, since its
+label is the program's own.
 
 ## History
 

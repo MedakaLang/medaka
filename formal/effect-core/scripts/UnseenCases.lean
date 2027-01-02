@@ -23,6 +23,10 @@
     branch        : an `if` between a text, with a name after it or not, and a text; then
                     a text after the `if` (`joined`)
 
+  And with a binder `(p : String @FileRead*)` (`ranged`): what
+  may follow its value under a row that names it, and what an argument at it stands
+  for.
+
   The compiler reads a run of appends as one and the model reads each append by
   itself.  A case is grouped in the source as the model is asked it, but for those of
   `grouped`, which the model is asked grouped to the right.
@@ -34,7 +38,7 @@
 
   Run after a build:  lake env lean --run scripts/UnseenCases.lean <directory> 5
 -/
-import EffectCore.Basic
+import EffectCore.Solve
 open EffectCore
 
 def exactly : Nat → List String
@@ -52,6 +56,10 @@ structure Case where
   under : String := ""
   /-- The signature's pattern. -/
   sig : Pat := .dir under.toList
+  /-- Whether the row names the binder `p`, which ranges over patterns, in place of `sig`. -/
+  binder : Bool := false
+  /-- The function that reads the path. -/
+  via : String := "readFile"
   text : String
   /-- The types of the parameters, and their names. -/
   takes : String
@@ -185,20 +193,45 @@ def joined (n : Nat) : List Case :=
 where
   firsts : List String := ["a", "a/", "a/a", "a/..", "a/../a", "a/../../a", "a/.", "./a", "..", "../a", "/a", "aa"]
 
+/-- A binder that ranges over the patterns of the label: what may follow a value of
+    it, under a row that names it; and, at a call of `reads`, what an argument closes
+    to. -/
+def ranged (n : Nat) : List Case :=
+  let v : ATm := .var 0
+  let at_ (shape text takes args body : String) (term : ATm) : Case :=
+    { shape, text, takes := s!"(p : String @FileRead*){takes}", args := s!"p{args}", body, term, binder := true }
+  ((texts n).flatMap fun t =>
+    [at_ "binder, text" s!"p ++ {t}" "" "" s!"p ++ \"{t}\"" (ATm.cat B v (lit t)),
+     at_ "binder, text, name" s!"p ++ {t} ++" " -> String" " n" s!"p ++ (\"{t}\" ++ n)" (ATm.cat B v (ATm.cat B (lit t) ATm.top)),
+     at_ "text, binder" s!"{t} ++ p" "" "" s!"\"{t}\" ++ p" (ATm.cat B (lit t) v)]) ++
+  bounds.flatMap fun b =>
+    (texts n).flatMap (fun t =>
+      [typed "closed text" b t "Unit" "_" s!"\"{t}\"" (Solve.closeIn [] .paths (lit t)) |> reads,
+       typed "closed text, name" b s!"{t} ++" "String" "n" s!"\"{t}\" ++ n" (Solve.closeIn [] .paths (ATm.cat [] (lit t) ATm.top)) |> reads]) ++
+    values.flatMap fun q =>
+      let at_ := s!"String @FileRead \"{spelled q}\""
+      [typed "closed value" b (spelled q) at_ "v" "v" (Solve.closeIn [] .paths (.lit [q])) |> reads,
+       typed "closed value" b s!"{spelled q} ++ /b" at_ "v" "v ++ \"/b\"" (Solve.closeIn [] .paths (ATm.cat [] (.lit [q]) (lit "/b"))) |> reads]
+where
+  reads (c : Case) : Case := { c with via := "reads" }
+  B : List Bound := [{ auth := Auth.top, range := .paths }]
+
 def main (args : List String) : IO Unit := do
   match args with
   | [out, n] =>
     let n := n.toNat!
     let cases := leads n ++ tails (n - 1) ++ belows (n - 1) ++ fronts (n - 1) ++ pasts (n - 1) ++
       inners (n - 1) ++ twices ++ bounded (n - 1) ++ valued (n - 3) ++ grouped (n - 2) ++
-      joined (n - 3)
+      joined (n - 3) ++ ranged (n - 1)
     let mut src := #[]
     let mut tsv := #[]
     for (c, i) in cases.zipIdx do
-      let ok := ATm.le [] c.term (.lit [c.sig])
-      tsv := tsv.push s!"{3 * i + 1}\t{if ok then 1 else 0}\t{c.shape}\t{spelled c.sig}\t={c.text}"
+      let row := if c.binder then "p" else s!"\"{spelled c.sig}\""
+      let ok := if c.binder then ATm.le (ranged.B) c.term (.var 0) else ATm.le [] c.term (.lit [c.sig])
+      tsv := tsv.push s!"{3 * i + 1}\t{if ok then 1 else 0}\t{c.shape}\t{row}\t={c.text}"
       src := src.push
-        s!"u{i} : {c.takes} -> <FileRead \"{spelled c.sig}\"> Result String String\nu{i} {c.args} = readFile ({c.body})\n"
-    IO.FS.writeFile (out ++ "/unseen.mdk") ("\n".intercalate src.toList ++ "\nmain = println 1\n")
+        s!"u{i} : {c.takes} -> <FileRead {row}> Result String String\nu{i} {c.args} = {c.via} ({c.body})\n"
+    IO.FS.writeFile (out ++ "/unseen.mdk") ("\n".intercalate src.toList ++
+      "\nreads : (p : String @FileRead*) -> <FileRead p> Result String String\nreads p = readFile p\n\nmain = println 1\n")
     IO.FS.writeFile (out ++ "/unseen.tsv") ("\n".intercalate tsv.toList ++ "\n")
   | _ => throw (IO.userError "usage: UnseenCases <directory> <length>")

@@ -38,7 +38,7 @@ def verdict (P : List FunDef) (main : Tm) : String :=
 
 -- 0: rd : (a : String @FileRead "cfg/*") -> <FileRead a> String
 def rd : FunDef :=
-  { bounds := [[.pre (s "cfg/")]], param := .str (.var 0), row := fr (.var 0), res := strT,
+  { bounds := [([.pre (s "cfg/")] : Auth)], param := .str (.var 0), row := fr (.var 0), res := strT,
     body := .read (.var 0) }
 
 -- 1: under : String -> <FileRead "cfg/*"> String ;  under n = rd ("cfg/" ++ n)
@@ -75,9 +75,22 @@ def good : List FunDef := [rd, under, twice, own]
 -- refused function: a text appended to a binder's value, read under the binder's authority
 --   ext : (a : String @FileRead "cfg/*") -> <FileRead a> String ;  ext a = rd (a ++ "/../x")
 def ext : FunDef :=
-  { bounds := [[.pre (s "cfg/")]], param := .str (.var 0), row := fr (.var 0), res := strT,
+  { bounds := [([.pre (s "cfg/")] : Auth)], param := .str (.var 0), row := fr (.var 0), res := strT,
     body := .app (.fn 0 [.var 0] [] []) (.cat (.var 0) (.lit (s "/../x"))) }
 #eval verdict [rd, ext] .unit
+
+-- A binder over patterns: what it stands for keeps a text that begins with `/`.
+--   beneath : (root : String @FileRead*) -> <FileRead root> String ;  beneath root = readFile (root ++ "/x")
+def beneath (suffix : String) : FunDef :=
+  { bounds := [{ auth := Auth.top, range := .paths }], param := .str (.var 0), row := fr (.var 0), res := strT,
+    body := .read (.cat (.var 0) (.lit (s suffix))) }
+def dirD : ATm := .lit [.dir (s "d")]
+-- accepted: used at the pattern `d/*`, which the exact path "d" closes to
+#eval verdict [beneath "/x"] (.app (.fn 0 [dirD] [] []) (.lit (s "d")))
+-- main refused: used at the exact path itself, which is no pattern
+#eval verdict [beneath "/x"] (.app (.fn 0 [.lit [.file (s "d")]] [] []) (.lit (s "d")))
+-- refused functions: a suffix that lengthens the last name, and one that climbs out
+#eval (verdict [beneath "x"] .unit, verdict [beneath "/../x"] .unit)
 
 -- refused function: a body with an effect of its own under a row that is only the callback's
 --   each : (Unit -> <e> Unit) -> <e> Unit ;  each f = println "x"; f ()

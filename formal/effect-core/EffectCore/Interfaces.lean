@@ -64,7 +64,7 @@ def Ty.aspan : Ty → Nat
     variables are the method's own. -/
 structure Iface where
   arity : Nat
-  bounds : List Auth
+  bounds : List Bound
   param : Ty
   row : Row
   res : Ty
@@ -75,7 +75,7 @@ def Iface.ty (I : Iface) : Ty := .arr I.param I.row I.res
     variable the heads name. -/
 structure Impl where
   iface : Nat
-  bounds : List Auth
+  bounds : List Bound
   heads : List Ty
   body : Tm
 

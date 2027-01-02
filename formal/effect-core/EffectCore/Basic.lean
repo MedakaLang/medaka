@@ -452,19 +452,84 @@ theorem ATm.eval_den (δ : Nat → Auth) (q : ATm) (t : Str) :
       · exact Or.inl (Or.inr ⟨k, hk, h⟩)
       · exact Or.inr (Or.inr ⟨k, hk, h⟩)
 
+/-- Which patterns a variable may stand for: any, or only those a text may be appended
+    to.  `(p : String @Store*)` is of `texts` and `(p : String @FileRead*)` of `paths`. -/
+inductive Range where
+  | any
+  | texts
+  | paths
+  deriving DecidableEq, Repr
+
+/-- Whether a pattern is in a range.  An exact element is in neither of the last two. -/
+def Range.has : Range → Pat → Bool
+  | .any, _ => true
+  | .texts, .pre _ => true
+  | .paths, .pre _ | .paths, .dir _ | .paths, .stem _ _ => true
+  | _, _ => false
+
+def Range.holds (r : Range) (a : Auth) : Bool := a.all r.has
+
+/-- Whether everything in the first range is in the second. -/
+def Range.within : Range → Range → Bool
+  | _, .any => true
+  | .texts, .paths => true
+  | r, s => r == s
+
+theorem Range.within_holds {r s : Range} (h : r.within s = true) {a : Auth} (ha : r.holds a = true) :
+    s.holds a = true := by
+  simp only [Range.holds, List.all_eq_true] at ha ⊢
+  intro p hp
+  have := ha p hp
+  cases r <;> cases s <;> cases p <;> simp_all [Range.within, Range.has]
+
+/-- Whether each pattern of a range still holds a text within it once a text that
+    begins with `t` follows.  A pattern of the text order does, and one of the path order where
+    `t` begins with `/`; a `..` in `t` leads out of any. -/
+def Range.keeps : Range → Str → Bool
+  | .any, _ => false
+  | .texts, t => !Path.hasDots (Path.comps t)
+  | .paths, t => Path.ledNoDots t
+
+theorem Range.keeps_sound {r : Range} {t : Str} (h : r.keeps t = true) {a : Auth}
+    (ha : r.holds a = true) {x : Str} (hx : a.den x) (y : Str) : a.den (x ++ (t ++ y)) := by
+  obtain ⟨p, hp, hd⟩ := hx
+  refine ⟨p, hp, ?_⟩
+  have hr : r.has p = true := List.all_eq_true.mp ha p hp
+  cases r with
+  | any => simp [Range.keeps] at h
+  | texts =>
+    cases p with
+    | pre s => exact List.IsPrefix.trans hd (List.prefix_append _ _)
+    | exact _ | dir _ | stem _ _ | file _ => simp [Range.has] at hr
+  | paths =>
+    obtain ⟨z, rfl, _⟩ := Path.ledNoDots_iff.mp h
+    cases p with
+    | pre s => exact List.IsPrefix.trans hd (List.prefix_append _ _)
+    | dir d => exact Path.led_append hd (z ++ y)
+    | stem d st => exact Path.ledStem_append hd _
+    | exact _ | file _ => simp [Range.has] at hr
+
+/-- What a variable is declared with: the authority it stays within, and its range. -/
+structure Bound where
+  auth : Auth
+  range : Range := .any
+  deriving DecidableEq, Repr
+
+instance : Coe Auth Bound := ⟨fun a => { auth := a }⟩
+
 /-- A valuation respects the bounds its variables were declared with. -/
-def Bounded (B : List Auth) (δ : Nat → Auth) : Prop :=
-  ∀ k b, B[k]? = some b → ∀ t, (δ k).den t → b.den t
+def Bounded (B : List Bound) (δ : Nat → Auth) : Prop :=
+  ∀ k b, B[k]? = some b → (∀ t, (δ k).den t → b.auth.den t) ∧ b.range.holds (δ k) = true
 
 /-- The order check on terms, under the bounds of the variables in scope. -/
-def ATm.le (B : List Auth) (a b : ATm) : Bool :=
+def ATm.le (B : List Bound) (a b : ATm) : Bool :=
   Auth.le a.lits b.lits &&
     a.vars.all (fun k => b.vars.contains k ||
       (match B[k]? with
-       | some bd => Auth.le bd b.lits
+       | some bd => Auth.le bd.auth b.lits
        | none => false))
 
-theorem ATm.le_sound {B : List Auth} {a b : ATm} (h : ATm.le B a b = true)
+theorem ATm.le_sound {B : List Bound} {a b : ATm} (h : ATm.le B a b = true)
     {δ : Nat → Auth} (hδ : Bounded B δ) (t : Str) (ha : (a.eval δ).den t) : (b.eval δ).den t := by
   simp only [ATm.le, Bool.and_eq_true] at h
   obtain ⟨hl, hv⟩ := h
@@ -479,7 +544,7 @@ theorem ATm.le_sound {B : List Auth} {a b : ATm} (h : ATm.le B a b = true)
       | none => simp [hB] at hb
       | some bd =>
         simp only [hB] at hb
-        exact Or.inl (Auth.le_sound hb t (hδ k bd hB t hkd))
+        exact Or.inl (Auth.le_sound hb t ((hδ k bd hB).1 t hkd))
 
 /-- The patterns two authority terms both write.  A variable is left out: nothing
     says what it shares with the other side. -/
@@ -492,23 +557,27 @@ theorem ATm.inter_sound {a b : ATm} {δ : Nat → Auth} {x : Str}
   exact ⟨(ATm.eval_den δ a x).mpr (Or.inl this.1), (ATm.eval_den δ b x).mpr (Or.inl this.2)⟩
 
 /-- Patterns every text within `a` is within: its own, and for each variable the
-    bound it was declared with (the whole domain where it has none). -/
-def ATm.hull (B : List Auth) (a : ATm) : Auth :=
-  a.lits ++ a.vars.flatMap (fun k => (B[k]?).getD Auth.top)
+    bound it was declared with (the whole domain where it has none).  The variables
+    `ks` are left out. -/
+def ATm.hull (B : List Bound) (a : ATm) (ks : List Nat := []) : Auth :=
+  a.lits ++ (a.vars.filter (!ks.contains ·)).flatMap (fun k => ((B[k]?).map (·.auth)).getD Auth.top)
 
-theorem ATm.hull_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a : ATm} {x : Str}
-    (hx : (a.eval δ).den x) : (ATm.hull B a).den x := by
+theorem ATm.hull_sound {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ) {a : ATm} {x : Str}
+    (hx : (a.eval δ).den x) (ks : List Nat := []) :
+    (ATm.hull B a ks).den x ∨ ∃ k, k ∈ ks ∧ (δ k).den x := by
   rw [ATm.eval_den] at hx
   rw [ATm.hull, Auth.den_append]
   rcases hx with h | ⟨k, hk, hkd⟩
-  · exact Or.inl h
-  · right
-    have hin : ((B[k]?).getD Auth.top).den x := by
+  · exact Or.inl (Or.inl h)
+  by_cases hks : k ∈ ks
+  · exact Or.inr ⟨k, hks, hkd⟩
+  · left; right
+    have hin : (((B[k]?).map (·.auth)).getD Auth.top).den x := by
       cases hB : B[k]? with
       | none => simpa using Auth.top_den x
-      | some bd => simpa using hδ k bd hB x hkd
+      | some bd => simpa using (hδ k bd hB).1 x hkd
     obtain ⟨p, hp, hpd⟩ := hin
-    exact ⟨p, List.mem_flatMap.mpr ⟨k, hk, hp⟩, hpd⟩
+    exact ⟨p, List.mem_flatMap.mpr ⟨k, by simp [hk, hks], hp⟩, hpd⟩
 
 /-- A term with no variable stands for its patterns. -/
 theorem ATm.lits_den {a : ATm} (h : a.vars = []) {δ : Nat → Auth} {x : Str}
@@ -556,6 +625,48 @@ theorem Pat.absorbs_sound {p q : Pat} (h : p.absorbs q = true) (t : Str) (hd : q
   · exact h ▸ hd
   · exact Pat.covers_sound h.1 t hd
 
+/-- What a pattern stands for where one of a range is asked: itself, or the pattern it
+    begins.  A text with a `..`, or that stops on a `.`, begins none but the whole domain. -/
+def Range.close : Range → Pat → Pat
+  | .any, p => p
+  | .texts, .exact e =>
+    if Path.hasDots (Path.comps e) || (Path.split e).2 == ['.'] then .pre [] else .pre e
+  | .texts, .pre e => .pre e
+  | .texts, _ => .pre []
+  | .paths, p => p.close
+
+theorem Range.close_has (r : Range) (p : Pat) : r.has (r.close p) = true := by
+  cases r with
+  | any => rfl
+  | texts =>
+    cases p with
+    | exact e =>
+      simp only [Range.close]
+      split <;> rfl
+    | _ => rfl
+  | paths =>
+    cases p with
+    | exact e | file e =>
+      simp only [Range.close, Pat.close]
+      split <;> rfl
+    | _ => rfl
+
+theorem Range.close_sound (r : Range) {p : Pat} {t : Str} (h : p.den t) : (r.close p).den t := by
+  cases r with
+  | any => exact h
+  | paths => exact Pat.close_sound h
+  | texts =>
+    cases p with
+    | exact e =>
+      simp only [Pat.den] at h
+      subst h
+      simp only [Range.close]
+      split
+      · exact List.nil_prefix
+      · exact List.prefix_refl _
+    | pre e => exact h
+    | dir _ | stem _ _ | file _ => simp [Range.close, Pat.den]
+
 /-- An authority with no pattern another of its patterns absorbs.  Of two that absorb
     each other, as two spellings of one path do, the first stays. -/
 def Auth.norm (a : Auth) : Auth := go [] a
@@ -602,23 +713,78 @@ theorem Auth.norm_sound {a : Auth} {t : Str} (h : a.den t) : a.norm.den t :=
 /-- The most patterns `ATm.cat` writes out one by one. -/
 def ATm.catMax : Nat := 1024
 
+/-- The text the checker sees a value within a pattern to begin with.  One it knows by
+    its type at a path it sees nothing of. -/
+def Pat.lead : Pat → Str
+  | .exact t | .pre t => t
+  | _ => []
+
+theorem Pat.lead_sound {p : Pat} {y : Str} (h : p.den y) : ∃ z, y = p.lead ++ z := by
+  cases p with
+  | exact t => exact ⟨[], by simpa [Pat.lead, Pat.den] using h⟩
+  | pre t =>
+    obtain ⟨z, hz⟩ := h
+    exact ⟨z, hz.symm⟩
+  | dir _ | stem _ _ | file _ => exact ⟨y, rfl⟩
+
+/-- The variables of `a` that a text within `h` may follow. -/
+def ATm.kept (B : List Bound) (a : ATm) (h : Auth) : List Nat :=
+  a.vars.filter fun k =>
+    match B[k]? with
+    | some b => h.all (fun q => b.range.keeps q.lead)
+    | .none => false
+
+theorem ATm.kept_sound {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ) {a : ATm} {h : Auth}
+    {k : Nat} (hk : k ∈ ATm.kept B a h) {x y : Str} (hx : (δ k).den x) (hy : h.den y) :
+    (δ k).den (x ++ y) := by
+  obtain ⟨q, hq, hqy⟩ := hy
+  obtain ⟨z, rfl⟩ := Pat.lead_sound hqy
+  simp only [ATm.kept, List.mem_filter] at hk
+  cases hB : B[k]? with
+  | none => simp [hB] at hk
+  | some b =>
+    simp only [hB] at hk
+    exact Range.keeps_sound (List.all_eq_true.mp hk.2 q hq) (hδ k b hB).2 hx z
+
+/-- A term and some variables beside it. -/
+def ATm.withVars (a : ATm) (ks : List Nat) : ATm := ks.foldl (fun acc k => .join acc (.var k)) a
+
+theorem ATm.withVars_den {δ : Nat → Auth} (ks : List Nat) (a : ATm) {x : Str}
+    (h : (a.eval δ).den x ∨ ∃ k, k ∈ ks ∧ (δ k).den x) : ((a.withVars ks).eval δ).den x := by
+  induction ks generalizing a with
+  | nil =>
+    rcases h with h | ⟨k, hk, _⟩
+    · exact h
+    · cases hk
+  | cons j ks ih =>
+    apply ih (.join a (.var j))
+    rcases h with h | ⟨k, hk, hd⟩
+    · exact Or.inl ((Auth.den_append _ _ _).mpr (Or.inl h))
+    · rcases List.mem_cons.mp hk with e | hk
+      · subst e
+        exact Or.inl ((Auth.den_append _ _ _).mpr (Or.inr hd))
+      · exact Or.inr ⟨k, hk, hd⟩
+
 /-- The authority of `e₁ ++ e₂` from those of its parts.  A side that admits no text
     gives none.  A side that is only the empty text leaves the other side as it is.
-    Otherwise a variable stands for its bound (it is not kept, since nothing says
-    what it stands for is a pattern), and each pattern of the left is extended by
+    Otherwise a variable on the left stays where its range says that what it stands
+    for keeps the suffix (`ATm.kept`).  Any other variable stands for its bound, since it
+    may stand for an exact text, and each pattern of the left is extended by
     each of the right; where that would be more than `catMax` patterns, the left
     side's patterns are opened instead, which is every text that begins as one of
     them does.  A pattern another one covers is left out first, so that the limit
     counts what an authority is and not how it is written. -/
-def ATm.cat (B : List Auth) (a b : ATm) : ATm :=
+def ATm.cat (B : List Bound) (a b : ATm) : ATm :=
   if a.none || b.none then .lit []
   else if a.onlyEmpty then b
   else if b.onlyEmpty then a
-  else if (ATm.hull B a).norm.length * (ATm.hull B b).norm.length ≤ ATm.catMax then
-    .lit (Auth.cat (ATm.hull B a).norm (ATm.hull B b).norm)
-  else .lit (ATm.hull B a).norm.open
+  else
+    let right := (ATm.hull B b).norm
+    let ks := ATm.kept B a right
+    let left := (ATm.hull B a ks).norm
+    (ATm.lit (if left.length * right.length ≤ ATm.catMax then Auth.cat left right else left.open)).withVars ks
 
-theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a b : ATm} {x y : Str}
+theorem ATm.cat_sound {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ) {a b : ATm} {x y : Str}
     (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) :
     ((ATm.cat B a b).eval δ).den (x ++ y) := by
   unfold ATm.cat
@@ -636,10 +802,17 @@ theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {
   · rename_i h
     rw [ATm.onlyEmpty_den h hy, List.append_nil]
     exact hx
-  split
-  · simp only [ATm.eval]
-    exact Auth.cat_sound (Auth.norm_sound (ATm.hull_sound hδ hx)) (Auth.norm_sound (ATm.hull_sound hδ hy))
-  · simp only [ATm.eval]
-    exact Auth.open_sound (Auth.norm_sound (ATm.hull_sound hδ hx)) y
+  have hr : (ATm.hull B b).norm.den y := by
+    rcases ATm.hull_sound hδ hy with h | ⟨_, h, _⟩
+    · exact Auth.norm_sound h
+    · cases h
+  apply ATm.withVars_den
+  rcases ATm.hull_sound hδ hx (ATm.kept B a (ATm.hull B b).norm) with h | ⟨k, hk, hd⟩
+  · left
+    simp only [ATm.eval]
+    split
+    · exact Auth.cat_sound (Auth.norm_sound h) hr
+    · exact Auth.open_sound (Auth.norm_sound h) y
+  · exact Or.inr ⟨k, hk, ATm.kept_sound hδ hk hd hr⟩
 
 end EffectCore

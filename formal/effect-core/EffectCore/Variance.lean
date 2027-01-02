@@ -94,20 +94,20 @@ theorem Carries.sound (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) 
 
 /-- Whether evidence built at the type `h` of a parameter serves a goal at `g`, the
     parameter being the variable `k` of the methods' types. -/
-def servesAt (B : List Auth) (methods : List Ty) (k : Nat) (h g : Ty) : Bool :=
+def servesAt (B : List Bound) (methods : List Ty) (k : Nat) (h g : Ty) : Bool :=
   h == g || (methods.all (Ty.only k false) && Ty.sub B g h) ||
     (methods.all (Ty.only k true) && Ty.sub B h g) ||
     (methods.all (Ty.only k false) && methods.all (Ty.only k true))
 
 /-- The rule, every parameter judged by itself. -/
-def serves (B : List Auth) (methods heads goals : List Ty) : Bool :=
+def serves (B : List Bound) (methods heads goals : List Ty) : Bool :=
   heads.length == goals.length &&
     (List.range heads.length).all fun k =>
       servesAt B methods k (heads.getD k .unit) (goals.getD k .unit)
 
 /-- Evidence at the heads is evidence at the goal: where the rule holds, a value
     that is a method at the heads is that method at the goal. -/
-theorem evidence_serves (P : List FunDef) {B : List Auth} {methods heads goals : List Ty}
+theorem evidence_serves (P : List FunDef) {B : List Bound} {methods heads goals : List Ty}
     (hs : serves B methods heads goals = true) {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) (ρ : TEnv) (σa : List ATm) (σr : List Row) {m : Ty} (hm : m ∈ methods)
     (v : Val) (hv : V P δ η ρ (m.subst σa σr heads) v) : V P δ η ρ (m.subst σa σr goals) v := by
