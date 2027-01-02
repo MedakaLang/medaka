@@ -35,7 +35,7 @@ import types.tc_signatures.{
 import types.tc_unify.{bindFrom, refStored, unifyIn}
 import types.tc_goals.{GoalKind(..), SiteKind(..), UObligation(..)}
 import types.tc_types.{
-  DoCtx(..), DynCtx(..), TcEnv(..), ModuleCtx, ArgumentRead(..)
+  CopiedBase(..), DoCtx(..), DynCtx(..), TcEnv(..), ModuleCtx, ArgumentRead(..)
 }
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, ppTypeHere}
 import types.tc_infer_records.{
@@ -121,7 +121,7 @@ import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   patLoc, stripLocP, OpPlace(..), stripLocE, Arm(..), BinderId(..), DoStmt(..),
   EvId(..), Expr(..), FieldAssign(..), Guard(..), LetBind(..), Loc(..), Pat(..),
-  Ty(..), TyConOrigin(..), letBindName
+  Ty(..), TyConOrigin(..), isPathThrough, letBindName, sameSource
 }
 import types.effect_rows.{
   Atom(..), EffRow(..), collectRows, effrowLabels, pureRow
@@ -449,14 +449,24 @@ flowFieldAssign env rname ri subst fn val known =
 -- records, the read waits for the receiver's type (`holdFieldRead`).  `value`
 -- is also the `Ref` read (`inferValueField`).
 inferFieldAccess : TcEnv -> Expr -> String -> EvId -> Mono
-inferFieldAccess env e fname ev
-  | fname == "value" = inferValueField env e ev
-  | otherwise =
+inferFieldAccess env e fname ev = match env.teCopiedBase
+  Some copied if sameSource copied.cbBase e =>
+    readCopiedField env copied (infer env e) fname ev
+  _ if fname == "value" => inferValueField env e ev
+  _ =>
     let te = normalize (infer env e)
     if fieldReadWaits env.teDyn.dcModule te fname then
       holdFieldRead env te False (t => readFieldOf env t fname ev)
     else
       readFieldOf env te fname ev
+
+-- `.fname` of a copy of a variant update's base: of the constructor the update names, so
+-- what the type's other constructors declare has no say.
+readCopiedField : TcEnv -> CopiedBase -> Mono -> String -> EvId -> Mono
+readCopiedField env copied te fname ev =
+  siteHeadCell env.teDyn.dcModule.mcGraph ev :=
+    stampedRecordHead copied.cbCtor copied.cbRecord
+  inferFieldOfRecord env.teDyn te copied.cbCtor copied.cbRecord fname
 
 -- The type of `.fname` read off a receiver of type [te], which resolves the
 -- record that owns the field and stamps it on the node.
@@ -551,7 +561,18 @@ inferVariantUpdate env cname org base fields =
     Some ri =>
       let name = baseName (stripLocE base)
       variantUpdateBase env (exprSpanLoc base) name cname org ri base fields
-      inferRecordUpdateWith env cname base fields ri
+      let reading =
+        if any (isPathThrough base) fields then
+          { env |
+            teCopiedBase = Some CopiedBase {
+              cbBase = base,
+              cbCtor = cname,
+              cbRecord = ri,
+            },
+          }
+        else
+          env
+      inferRecordUpdateWith reading cname base fields ri
 
 -- receiver-directed, like inferFieldAccess: infer base first, then
 -- pick the owning record by the base's head tycon, falling back to the first

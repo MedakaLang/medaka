@@ -197,6 +197,7 @@ withCtors mctx cs = TcEnv {
   teCtors = cs,
   teAlphaLets = [],
   teIsLocal = omEmpty,
+  teCopiedBase = None,
   teDyn = dynFor mctx,
 }
 

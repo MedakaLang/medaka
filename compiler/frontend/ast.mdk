@@ -687,6 +687,8 @@ isPathThrough base (FieldAssign _ (ERecordUpdate (EFieldAccess copy _ _) _ _)) =
   sameSource base copy
 isPathThrough _ _ = False
 
+-- Whether [b] is a copy the parser made of [a], by where the source writes it.
+export
 sameSource : Expr -> Expr -> Bool
 sameSource (ELoc (a@(Loc _ line col endLine endCol)) _) (ELoc b _) =
   a == b && (line, col) /= (endLine, endCol)
